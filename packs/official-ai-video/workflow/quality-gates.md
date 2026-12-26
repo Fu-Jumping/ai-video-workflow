@@ -176,7 +176,7 @@ Step 4 正文与总表摘要中，以下问题直接判定为失败：
 
 ### 4.6 模型执行参数门槛（模型差异；区块名沿用 `平台执行参数`）
 
-- 仅默认生图模型需要模型特定参数时生效；当前为 `midjourney`、`gpt-image-2` 与 `dreamina`（`nanobanana` / `gpt-image` / `libtv` / `none` 按配置输出对应平台块）。
+- 仅默认生图模型需要模型特定参数时生效；当前为 `midjourney`、`gpt-image-2` 与 `dreamina`（`openai` / `nanobanana` / `gpt-image` / `libtv` / `none` 按配置输出对应平台块）。
 - 关键帧策略受 `workflow.keyframe_mode` 控制：
   - `skip`：跳过 Step 4 关键帧合同与追踪校验；
   - `on_demand`：标注「尚未写 / 画布自生 / 画面锚点 / 按需」的帧免除 Midjourney / dreamina / gpt-image-2 硬校验，仅保留结构、禁词与链接安全检查；
@@ -223,7 +223,7 @@ dreamina 项目（均机器 ✅，另见下方通用人工项）：
 > 模型差异：`Seedance 2.x`（默认 `Seedance 2.0` 或项目声明的 `Seedance 2.5`）与 `全能参考模式` 标记仅对默认生视频模型为 `seedance` 的项目强制要求；默认生视频平台配置为 `dreamina` 时，须在 Step 5 声明 `dreamina`，可通过 `dreamina-canvas` 对接 Seedance 2.5 全能参考（`m2v`）与首尾帧（`first_last_frame`），但不强制要求写死字面 `Seedance 2.0` 与 `全能参考模式`；其他非 seedance 模型（veo / runway / luma / minimax / midjourney）同样不要求这两个标记。所有项目的 Step 5 正式文件都必须显式写出默认生视频模型/平台名（取值与 `project.config.yaml` 的 `platforms.video.default` 一致），其余门槛（五区块、`无配乐、无字幕`、负面约束、继承链）对所有模型一律生效。
 
 - Step 5 不得写入生图模型参数：`--v 8.2`、`--ar`、`--style raw`、`--stylize`（机器 ✅）。
-- `content assemble` 会在 `## 参考素材映射` 之后、`## 自检` 之前自动维护 `## 画布执行卡`（含 `{{Mixed N}}` 上传顺序对照与专属负面约束；`dreamina` 项目同时附即梦画布节点映射指引）；`{{Mixed N}}` 以及执行期画布节点占位（如 `{{node:<id>}}`、`{{res:<id>}}`）严禁出现在 `## 可复制提示词` 或 `## 平台执行设置` 冲突位置，也不得写回项目事实源。
+- `content assemble` 会在 `参考素材映射` 之后自动维护 `画布执行卡`（含 `{{Mixed N}}` 上传顺序对照与专属负面约束；`dreamina` 项目同时附即梦画布节点映射指引）；`{{Mixed N}}` 以及执行期画布节点占位（如 `{{node:<id>}}`、`{{res:<id>}}`）严禁出现在 `## 可复制提示词` 或 `## 平台执行设置` 冲突位置，也不得写回项目事实源。
 - 内置 `Prompt Linter`（默认 `warn` 级别，可经 `lint.rules.<ruleId>: "off" | "warn" | "error"` 调整）检查 7 条质量信号：罗盘方位词（`prompt-compass-word`）、元语言（`prompt-meta-language`）、正向此地无银否定句（`prompt-negative-in-positive`）、上传槽位过载（`prompt-slot-overload`）、剧本台词覆盖率（`dialogue-coverage-check`）、正文与提示词方位冲突（`prompt-body-drift`）、方言口音提醒（`dialect-reminder-check`）。
 
 D64 模式下，Step 5 顶部只保留一份只读发片总单 `05_视频生成/00_视频发片提示词总单.md`（不生成逐镜 `.md` 文件）。每个镜头区块的 `可复制提示词` 由各分镜的「视频提示词正文片段」按分镜序号拼装而成，必须与 `03_分镜与镜头/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/00_镜头-NNN[_短标题].md` 自动区块 `完整视频提示词预览` 中的正文逐字一致（叠加 `.cranefilm/shot-overrides.json` 临时覆盖/锁定除外）；不一致报 `content-summary-execution-mismatch`。整镜的公共说明、参考素材映射、自定义负面约束与执行参数在镜头汇总层维护，单分镜文件只维护属于本段的那一段。
@@ -233,7 +233,7 @@ D64 模式下，Step 5 顶部只保留一份只读发片总单 `05_视频生成/
 ### 5.1 默认承载门槛
 
 - 单个发片区块默认只承载 1 镜（D64 模式指 `05_视频生成/00_视频发片提示词总单.md` 中的对应镜头区块，不要求逐镜拆独立 `.md` 文件；旧版/可选单文件模式指单文件）
-- 目标时长默认 15 秒，平台软上限由 `platforms.video.max_shot_seconds` 控制（可配置最高 30 秒），整镜创作硬上限为 30 秒（有效上限 `min(max_shot_seconds, 30)` 秒，且单镜各分镜 `分镜时长` 合计不得超限）；超限触发 `shot-duration-exceeded` / `invalid-shot-duration`
+- 目标时长默认软上限 15 秒、常规创作上限 30 秒，显式配置 `platforms.video.max_shot_seconds` 时最高允许 120 秒（由所选视频模型能力驱动，且单镜各分镜 `分镜时长` 合计不得超过当前生效上限）；超限触发 `shot-duration-exceeded` / `invalid-shot-duration`
 - 只有在用户显式授权且仍保持同一空间、同一目标、无明显跳变时，才允许放宽到 2 镜
 
 ### 5.2 继承门槛

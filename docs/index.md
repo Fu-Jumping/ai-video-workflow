@@ -21,7 +21,7 @@ hero:
 
 features:
   - title: Director Companion Desktop
-    details: Darkroom-styled Electron workbench with visual Script, World Settings, Storyboard, Darkroom Media Picking, Reference Library, Centralized Review, and Rough-Cut Timeline.
+    details: Darkroom-styled 6-language Electron workbench (zh-CN / zh-TW / en / ja / fr / es) with visual Script, World Settings, Storyboard, Darkroom Media Picking, Reference Library, Centralized Review, and 3-Lane Audio Rough-Cut Timeline.
     link: /en/desktop/
     linkText: Explore CraneFilm
   - title: 11 External AI Clients & Zero-Install MCP

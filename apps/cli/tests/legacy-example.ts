@@ -124,6 +124,17 @@ export async function legacyExampleRoot(): Promise<string> {
   const configPath = path.join(root, "project.config.yaml");
   const config = parseYaml(await fs.readFile(configPath, "utf8")) as Record<string, unknown>;
   delete config.content;
+  // 已迁移/ 旧版 Step 4 快照按早期默认 openai 编写（不含 gpt-image-2 专属平台执行参数区块），
+  // 旧口径副本显式恢复 platforms.image.default = "openai" 以匹配旧快照。
+  const platforms = (config.platforms && typeof config.platforms === "object"
+    ? config.platforms
+    : {}) as Record<string, unknown>;
+  const image = (platforms.image && typeof platforms.image === "object"
+    ? platforms.image
+    : {}) as Record<string, unknown>;
+  image.default = "openai";
+  platforms.image = image;
+  config.platforms = platforms;
   await fs.writeFile(configPath, stringifyYaml(config), "utf8");
   const mapLegacyRel = (rel: string): string =>
     rel

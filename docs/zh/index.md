@@ -8,7 +8,7 @@
 
 | 你的角色 | 推荐第一站 | 你将获得 |
 | --- | --- | --- |
-| **短片创作者 / 导演** | [CraneFilm 桌面端指南](./desktop/index.md) | 暗房青蓝可视化工作台：剧本、世界设定、分镜、暗房选片、参考素材库、集中审核，以及本地 MP4 / 剪映粗剪交付。 |
+| **短片创作者 / 导演** | [CraneFilm 桌面端指南](./desktop/index.md) | 6 语言暗房青蓝可视化工作台：剧本、世界设定、分镜、暗房选片、参考素材库、集中审核，以及三轨音频本地 MP4 / 剪映粗剪交付。 |
 | **外部 AI 协作用户（Cursor / Claude / Codex 等）** | [外部 AI 协作全景（11 家客户端）](./ide-integrations/external-ai-collaboration.md) | 桌面端一键复制随包免安装或全局 CLI MCP 配置、`.agents/skills/`（9 套技能）、13 项工具（12 项只读自查 + 1 项受控推审 `review_push`）、12 项静态资源 + 3 套动态模板、6 条提示模板与 `#/review` 集中审核交接。 |
 | **零代码新手** | [新手：让智能体代跑 CLI](./quickstart/beginner-agent-init.md) | 复制一段引导词，让 AI 助手代你检查工具仓库、运行 `init` 建项，并先完成 Step 1 决策访谈。 |
 | **命令行与脚本化用户** | [快速开始](./quickstart/index.md) | 完整 CLI 命令速查：`init`、`sync`、`content assemble`、`verify`、`review push`、`ref ingest`、`media ingest`、`roughcut` 与 Obsidian 审阅视图。 |
@@ -16,7 +16,7 @@
 ## 核心能力一览
 
 - **官方旗舰工作流包（`official-ai-video`）**：0–7 步结构化制片流程（默认含 Step 0 前期研究，已有剧本可用 `--start-from script`），支持敏捷直出视频与单镜关键帧灵活切换（`workflow.profile: standard | agile`、`workflow.keyframe_mode: all | on_demand | skip`）与 D64 统一目录契约。
-- **导演伴侣桌面工作台（`CraneFilm v0.1.0`）**：暗房四区 Electron 桌面端，提供 Windows x64 免管理员安装包（内置纯 LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK）、字段级集中审核、`ANN-xxx` 结构化返修单、`.cranefilm/shot-overrides.json` 手工锁定保护与本地粗剪交付。
+- **导演伴侣桌面工作台（`CraneFilm v0.1.0`）**：暗房四区 6 语言 Electron 桌面端（简体中文 / 繁體中文 / English / 日本語 / Français / Español），提供 Windows x64 免管理员安装包（内置纯 LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK）、字段级集中审核、`ANN-xxx` 结构化返修单、`.cranefilm/shot-overrides.json` 手工锁定保护与离线三轨音频（配音 / 配乐 / 音效）粗剪交付。
 - **模型优先、渠道解耦**：生成效果由具体生图/生视频模型决定，LibTV、即梦或网页手动出图 + `media ingest` 等执行渠道只负责连接，绝不锁死你的本地创作事实源。
 
 ## 文档导航

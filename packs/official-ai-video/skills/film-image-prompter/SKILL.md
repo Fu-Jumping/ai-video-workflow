@@ -25,11 +25,10 @@ description: 用于生成面向项目默认图片平台的中文图片提示词�
 
 - Step 2 的角色母本和场景母本
 - Step 3 `03_分镜与镜头/` 里的关键帧区块与镜头汇总
-- `image_prompt_dir`
+- `04_关键帧生成/`
 
 ## 输出
 
-- 锚点参考图文档
 - 关键帧图片提示词（汇总于顶层只读总单 `04_关键帧生成/00_图片发片提示词总单.md`，无逐镜 `.md` 文件）
 - Step 4 日志
 
@@ -50,12 +49,12 @@ description: 用于生成面向项目默认图片平台的中文图片提示词�
 - Step 3 声明的必带参考资产必须同时出现在 `中文完整版本` 和 `可复制提示词` 中。
 - 识别参考不等于构图约束：@xx三视图 / @xx场景图 / @xx道具图 默认用于认人物、服装、空间与器物；需要复刻构图或机位时，必须显式写清构图要求。
 - 默认图片平台为 midjourney 时，正式发片区块额外包含 `## 平台执行参数`（平台、`--v 8.2`、`--ar` 按项目 `aspect_ratio`、`--style raw`、风格方向、可选 `stylize` 仅在配置 `platforms.image.stylize` 时输出、参考资产上传方式、负面约束执行方式）。
-- midjourney 项目在 `keyframe_mode: on_demand` 下标注“画布对话自生 / 按需占位”的帧免除 MJ 英文与 180 字硬校验；正式填写时可复制提示词写成英文，7 要素 + 参数行，正文 ≤1024 字符；避免段只写单词级否定。
+- midjourney 项目在 `keyframe_mode: on_demand` 下标注“画布对话自生 / 按需占位”的帧免除 MJ 英文与 180 字硬校验；正式填写时中文完整版本须 ≥180 字（去避免段），风格方向不写死（默认实拍电影感，可按画面风格切换插画、水墨、像素、动漫等），可复制提示词写成英文，7 要素 + 参数行，正文 ≤1024 字符；避免段只写单词级否定。
 - 平台事实以当前 IDE 运行镜像的 `indexes/platform-midjourney-v82.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-midjourney-v82.md`）为准。
 - 默认图片平台为 gpt-image-2 时，正式发片区块同样包含 `## 平台执行参数`，须含 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`（平台经 LibTV 执行）；可复制提示词保持中文自然语言，不使用 Midjourney 参数；`nanobanana` / `gpt-image` / `libtv` / `none` 按配置参数块输出。启用精修分支时可选追加 `## 精修配置` 与 `## 精修负面约束`。
 - 默认图片平台为 `dreamina` 时，正式区块包含 `## 平台执行参数` 并显式标明 `dreamina`（不要求 LibTV 专属字段），`可复制提示词` 写中文自然语言、不使用 Midjourney 参数；非桌面通过 `dreamina-canvas`（支持 `t2i` / `i2i`，如 Seedream 5.5 / Seedream 5.0 Lite 等，具体以 `model ls --type image` 实时结果为准）执行时，先用纯本地零额度命令 `cranefilm dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.cranefilm/dreamina-bindings.json`，将 Step 2 参考图上传挂节点后用 `dreamina record-upload` 登记并用 `--ref node:<id>` / 执行期 `{{node:<id>}}` 关联（节点 ID 不写回事实源），严格走只读报价（`node quote` 或退出码 `10`）获用户明确同意后再生成，终态下载后用 `cranefilm media ingest --project <项目路径> --target 镜头-NNN/关键帧-NN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 留痕；批量导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`，并交用户审核选片。
 - 即梦画布公开事实与映射见当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）。
-- 收尾交付：正式关键帧提示词修改完成后运行 `content assemble` 与 `verify`（推审前可调用只读 MCP `lint_project_prompts` / `list_media_status` / `get_dreamina_status` 自查），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
+- 收尾交付：正式关键帧提示词修改完成后运行 `content assemble` 与 `verify`（推审前可调用只读 MCP `lint_project_prompts` / `list_media_status` / `get_dreamina_status` 自查），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送集中审核；处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取工单，完成修订后携带 `--resolves` 重推。
 
 ## 与总规范的关系 / 规则来源
 

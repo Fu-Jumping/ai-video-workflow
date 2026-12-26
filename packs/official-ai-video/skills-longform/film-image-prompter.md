@@ -22,12 +22,11 @@
 
 - Step 2 的角色母本和场景母本
 - Step 3 `03_分镜与镜头/` 里的关键帧区块（`03_分镜与镜头/场-XXX_<场名>/镜头组-XXX_<组名>/镜头-NNN_<镜头短标题>/分镜-NN.md`）
-- 项目映射中的 `image_prompt_dir`
+- `04_关键帧生成/`
 
 ## 输出
 
-- 锚点参考图文档
-- 关键帧图片提示词：汇总至 `04_关键帧生成/00_图片发片提示词总单.md`（由 `03_分镜与镜头/` 关键帧区块生成）
+- 关键帧图片提示词：汇总至 `04_关键帧生成/00_图片发片提示词总单.md`（由 `03_分镜与镜头/` 关键帧区块生成，无逐镜 `.md` 文件）
 - Step 4 日志
 
 ## 核心规则
@@ -53,10 +52,10 @@ Step 4 技能。负责生成面向项目默认图片平台的中文图片提示�
 - 风格方向属于内容层，机器不校验，由项目初始化时选择并记录或按单个关键帧画面决定。
 - 平台事实、写作法则与踩坑见 `workflow/indexes/platform-midjourney-v82.md`（相对路径引用）。
 
-### GPT Image 2 与其他生图模型适配（当默认图片平台为 gpt-image-2 / nanobanana / gpt-image / libtv / none 时）
+### GPT Image 2 与其他生图模型适配（当默认图片平台为 gpt-image-2 / openai / nanobanana / gpt-image / libtv / none 时）
 
 - `gpt-image-2` 经 LibTV `lib-image-2` 执行；固定交付合同同样增加 `## 平台执行参数`，须含 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`。
-- `nanobanana` / `gpt-image` / `libtv` / `none` 按配置渲染对应平台与模型名称、`画幅: <aspect_ratio>`；`可复制提示词` 保持中文自然语言，不使用任何 Midjourney 参数；`gpt-image-2` 出图质量（low / medium / high，默认 medium）与清晰度（1K / 2K / 4K，默认 2K）写入平台执行参数，比例继承项目目标画幅，风格模板默认不做。
+- `openai` / `nanobanana` / `gpt-image` / `libtv` / `none` 按配置渲染对应平台与模型名称、`画幅: <aspect_ratio>`（其中 `openai` 渲染 OpenAI 原生生图平台块，不回退为 LibTV `gpt-image-2` / `lib-image-2`）；`可复制提示词` 保持中文自然语言，不使用任何 Midjourney 参数；`gpt-image-2` 出图质量（low / medium / high，默认 medium）与清晰度（1K / 2K / 4K，默认 2K）写入平台执行参数，比例继承项目目标画幅，风格模板默认不做。
 - `@xx三视图` / `@xx场景图` / `@xx道具图` 语义引用口径不变，继续保留在中文完整版本与可复制提示词中。
 - 项目启用精修分支时，可在对应发片区块末尾可选追加 `## 精修配置` 与 `## 精修负面约束`；精修指令由执行层动态生成，不预写进 Step 4。
 
@@ -168,8 +167,8 @@ Step 4 技能。负责生成面向项目默认图片平台的中文图片提示�
 
 ### 收尾交付与集中推审
 
-- 正式关键帧提示词修改完成后，依次运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`（推荐先调用只读 MCP `lint_project_prompts`、`list_media_status` 与 `get_dreamina_status` 自查提示词与素材状态），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
-- 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新拼装、校验与推送。
+- 正式关键帧提示词修改完成后，依次运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`（推荐先调用只读 MCP `lint_project_prompts`、`list_media_status` 与 `get_dreamina_status` 自查提示词与素材状态），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送至桌面端集中审核。
+- 处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取待处理工单，修订并重新拼装、校验后携带 `--resolves <ANN-xxx>`（或 MCP `review_push({ resolves })`）再次推送。
 
 ## 与总规范的关系 / 规则来源
 

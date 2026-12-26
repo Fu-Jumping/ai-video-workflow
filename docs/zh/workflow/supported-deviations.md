@@ -61,21 +61,27 @@ cranefilm deviation set-shot-mode --project <path> --shot shot-002 --mode minima
 cranefilm deviation remove-shot-mode --project <path> --shot shot-002
 
 # 登记一条偏离
-cranefilm deviation add --project <path> \
-  --rule missing-character-triview \
-  --scope 02_世界设定/角色/<角色名>/00_<角色名>.md \
-  --reason "场景图兼任形象基准" \
+cranefilm deviation add --project <path> `
+  --rule missing-character-triview `
+  --scope 02_世界设定/角色/<角色名>/00_<角色名>.md `
+  --reason "场景图兼任形象基准" `
   --by creator
 
 # 删除一条偏离
-cranefilm deviation remove --project <path> \
-  --rule missing-character-triview \
+cranefilm deviation remove --project <path> `
+  --rule missing-character-triview `
   --scope 02_世界设定/角色/<角色名>/00_<角色名>.md
 ```
 
 ## 交互式确认
 
-在交互式终端中运行 `verify` 且项目存在未登记问题时，CLI 会逐条询问是否将问题登记为已接受偏离：
+`cranefilm verify` 默认采用非交互模式：发现未登记问题时直接失败退出，不会主动弹窗。如需在交互式终端中逐条确认偏离，必须显式传入 **`--interactive`**：
+
+```powershell
+cranefilm verify --project <path> --ide <ide> --interactive
+```
+
+在交互式终端中携带 `--interactive` 运行 `verify` 且项目存在未登记问题时，CLI 会逐条询问是否将问题登记为已接受偏离：
 
 ```text
 ? 将以下问题登记为已接受偏离？
@@ -83,7 +89,7 @@ cranefilm deviation remove --project <path> \
 ```
 
 - 选择“是”后，CLI 会写入 `deviations.yaml` 并重新校验；已登记问题变为 `Accepted deviations`。
-- 非交互环境（CI、脚本、子代理）不会弹窗，仍然直接报错退出。
+- 未传 `--interactive` 时，或在非交互环境（CI、脚本、无 TTY 的子代理）中，不会出现交互提示，直接以非零退出码报错退出。
 - `--strict` 会跳过交互确认，并忽略所有已登记偏离。
 
 ## verify 行为

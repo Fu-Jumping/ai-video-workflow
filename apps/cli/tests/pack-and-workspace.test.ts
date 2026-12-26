@@ -115,7 +115,7 @@ describe("official-ai-video pack purification and 4-way consistency", () => {
     }
     expect(templateContent).toContain("<!-- avw:dispatch:start kind=video ");
     expect(templateContent).toMatch(/^#### 画布执行卡\r?$/mu);
-    expect(templateContent).toMatch(/^#### 媒体预览\r?$/mu);
+    expect(templateContent).toMatch(/^#### 镜头视频预览\r?$/mu);
 
     const skillContent = await fs.readFile(path.join(packRoot, "skills", "film-video-prompter", "SKILL.md"), "utf8");
     const longformContent = await fs.readFile(path.join(packRoot, "skills-longform", "film-video-prompter.md"), "utf8");

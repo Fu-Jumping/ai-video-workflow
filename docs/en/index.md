@@ -8,7 +8,7 @@
 
 | Who You Are | Best First Step | What You Get |
 | --- | --- | --- |
-| **Film Creator / Director** | [CraneFilm Guide](./desktop/index.md) | Visual darkroom workbench for Script, World Settings, Storyboard, Media Picking, Reference Library, Centralized Review, and Local MP4 / Jianying Delivery. |
+| **Film Creator / Director** | [CraneFilm Guide](./desktop/index.md) | 6-language visual darkroom workbench (`zh-CN` / `zh-TW` / `en` / `ja` / `fr` / `es`) for Script, World Settings, Storyboard, Media Picking, Reference Library, Centralized Review, and 3-Lane Audio Local MP4 / Jianying Delivery. |
 | **External AI User (Cursor / Claude / Codex / etc.)** | [External AI Collaboration (11 Clients)](./ide-integrations/external-ai-collaboration.md) | One-click Bundled or Global MCP setup, `.agents/skills/` (9 skills), 13 tools (12 read-only + 1 controlled `review_push`), 12 static resources + 3 dynamic templates, 6 prompts, and `#/review` centralized diff handoff. |
 | **First-Time CLI / Non-Technical User** | [Beginner Agent Start](./quickstart/beginner-agent-init.md) | Copy-ready prompt so your AI assistant sets up the tool repo, runs `init`, and walks you through the Step 1 decision interview. |
 | **Scripted / Power User** | [Quickstart](./quickstart/index.md) | Full CLI commands for `init`, `sync`, `content assemble`, `verify`, `review push`, `ref ingest`, `media ingest`, `roughcut`, and Obsidian vault projection. |
@@ -16,7 +16,7 @@
 ## Core Capabilities
 
 - **Official Flagship Pack (`official-ai-video`)**: Steps 0–7 structured film pipeline (optional Step 0 Research or `--start-from script`), agile direct-to-video and per-shot keyframe flexibility (`workflow.profile: standard | agile`, `workflow.keyframe_mode: all | on_demand | skip`), and unified D64 directory layout.
-- **Director Desktop Workbench (`CraneFilm v0.1.0`)**: Four-zone darkroom Electron app with Windows x64 zero-elevation installer (bundled LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK), field-level review diffs, `ANN-xxx` revision tickets, `.cranefilm/shot-overrides.json` manual lock protection, and offline rough-cut timeline delivery.
+- **Director Desktop Workbench (`CraneFilm v0.1.0`)**: Four-zone darkroom 6-language Electron app (`zh-CN` / `zh-TW` / `en` / `ja` / `fr` / `es`) with Windows x64 zero-elevation installer (bundled LGPL FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK), field-level review diffs, `ANN-xxx` revision tickets, `.cranefilm/shot-overrides.json` manual lock protection, and offline 3-lane audio (Dubbing / BGM / SFX) rough-cut timeline delivery.
 - **Model-First, Channel-Agnostic**: The generation model decides visual quality; execution channels (LibTV, Dreamina, or manual web upload + `media ingest`) only connect your prompts and assets without locking in creative truth.
 
 ## Documentation Map

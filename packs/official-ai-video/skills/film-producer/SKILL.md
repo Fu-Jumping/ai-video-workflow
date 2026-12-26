@@ -23,7 +23,7 @@ description: 用于把 Step 1 到 Step 5 的正式成果转成生产清单、执
 ## 输入
 
 - Step 1 到 Step 5 的完成态文件
-- `production_dir`
+- `06_执行计划/`
 
 ## 输出
 
@@ -52,7 +52,7 @@ description: 用于把 Step 1 到 Step 5 的正式成果转成生产清单、执
 - `media ingest` / `media import-batch` 收编本地素材、`media mark-generated` 轻量回写视频进度与积分、`media prune` 清理废弃大文件；下载状态新增「已清理（未本地保留）」，只表示本地文件已瘦身，元数据与远端地址仍可追溯。镜头组改名不搬动已落盘文件，凭候选冻结目录与编号前缀定位旧候选。
 - 非桌面通过 `dreamina-canvas` 执行图片/视频批次时（公开规矩见当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`，母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`），坚持样张先行，生成前先报只读积分预估并获用户同意，终态下载后统一经 `media ingest`（或轻量 `media mark-generated`）入库对应对象或对称三级镜头目录（无 `_媒体/`）与 `素材记录/`（不堆 `outputs/`），四态分离由人选片。
 - 桌面端手工锁定记录保存在 `.cranefilm/shot-overrides.json`，外部智能体不得篡改；核对执行单与发片总单时如见锁定提示，由导演在桌面端确认锁定稿与上游分镜的一致性。
-- 收尾交付：正式生产清单修改完成后按需运行 `content assemble` 与 `verify`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
+- 收尾交付：正式生产清单修改完成后按需运行 `content assemble` 与 `verify`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送集中审核；处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取工单，完成修订后携带 `--resolves` 重推。
 
 ## 与总规范的关系 / 规则来源
 

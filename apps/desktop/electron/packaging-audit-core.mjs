@@ -8,6 +8,7 @@ export const REQUIRED_LICENSE_FILES = [
   "FreeType-FTL.txt",
   "libass-ISC.txt",
   "HarfBuzz-MIT.txt",
+  "libxml2-MIT.txt",
   "OpenH264-BSD-2-Clause.txt",
   "SIL-OFL-1.1.txt",
   "THIRD_PARTY_NOTICES.md",
@@ -420,6 +421,9 @@ export async function auditUnpackedRuntime(directory, options = {}) {
       if (licenseFile === "LGPL-2.1.txt" && !content.includes("GNU LESSER GENERAL PUBLIC LICENSE")) {
         problems.push(`LGPL-2.1.txt 缺少 GNU LESSER GENERAL PUBLIC LICENSE 正文：${rel}`);
       }
+      if (licenseFile === "libxml2-MIT.txt" && !content.includes("Daniel Veillard")) {
+        problems.push(`libxml2-MIT.txt 缺少官方版权声明（Daniel Veillard）：${rel}`);
+      }
     }
   }
 
@@ -493,7 +497,7 @@ export async function auditUnpackedRuntime(directory, options = {}) {
   return { bytes, files, asarFiles, problems };
 }
 
-/** 发布级强门禁：默认同时校验发布目录结构、8 份 LICENSES 与 BUILD_CONFIG.txt。 */
+/** 发布级强门禁：默认同时校验发布目录结构、9 份 LICENSES 与 BUILD_CONFIG.txt。 */
 export async function auditReleaseDirectory(unpackedDir, options = {}) {
   return auditUnpackedRuntime(unpackedDir, {
     requireReleaseResources: true,

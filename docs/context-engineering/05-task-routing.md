@@ -160,7 +160,7 @@ For desktop UI layout/interaction work, follow [B9 Desktop UI Design & Implement
 | --- | --- |
 | Read | [Desktop Design Guide](./desktop-review/design-guide.md), [Rollout Plan](./desktop-review/rollout-plan.md), actual routes/pages/services; for Step 3 also read [Storyboard Spec](./desktop-review/storyboard-spec.md) |
 | Edit | `apps/desktop/` modules and tests within the approved worktree scope (new file contracts, permissions, or persistence changes require approval first) |
-| Verify | `pnpm --filter cranefilm-desktop exec tsc --noEmit`, `pnpm desktop:build`, `pnpm desktop:test`, `pnpm audit:public-release:strict`, plus visual verification across dark/light themes and EN/ZH locales |
+| Verify | `pnpm --filter cranefilm-desktop exec tsc --noEmit`, `pnpm desktop:build`, `pnpm desktop:test`, `pnpm audit:public-release:strict`, plus `tests/i18n-completeness.test.ts` across all 6 locales (`zh-CN` / `zh-TW` / `en` / `ja` / `fr` / `es`) and visual verification across dark/light themes |
 
 ## Unmatched Tasks `[Universal]`
 

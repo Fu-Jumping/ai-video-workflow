@@ -71,14 +71,14 @@ Step 3 技能。负责把剧本和设定拆成“给人理解、给下游执行�
 三级目录都带短标题，取自该级 H1 标题冒号后的文字；读取端仍兼容裸编号目录（`场-001` / `镜头组-001` / `镜头-001`），给目录补标题或改名不会让已有文件失效。
 
 - 场：一场戏或一个连续时空，目录固定为 `场-XXX_<场名>/`，入口是 `00_场总览.md`。
-- 镜头组：同一场景或事件的一组 15 秒镜头，目录固定为 `镜头组-XXX_<组名>/`，入口是 `00_镜头组总览.md`。
+- 镜头组：同一场景或事件的一组镜头（单镜默认软上限 15 秒、常规创作上限 30 秒，显式配置 `platforms.video.max_shot_seconds` 最高允许 120 秒），目录固定为 `镜头组-XXX_<组名>/`，入口是 `00_镜头组总览.md`。
 - 镜头：一个镜头一个目录 `镜头-NNN_<镜头短标题>/`，`00_镜头-NNN[_短标题].md` 是镜头汇总，在 `<!-- avw:auto:start name=完整视频提示词预览 -->` 自动区块展示拼接后的整镜完整正文，并维护镜头级公共信息；支持插镜编号（如 `镜头-007a` / `shot-007a`）。若启用 `workflow.single_file_shot: true` 精简模式，也支持在镜头组下放置单镜一体化文件 `镜头-NNN[_短标题].md`。
 - 分镜：`分镜-NN.md` 是单分镜文件，只维护本段正文、本段关键帧区块、本段视频提示词片段，不重复整镜内容。
 - `镜头` 是一次视频生成任务，项目内编号全局唯一，默认软上限 15 秒、常规创作上限 30 秒，显式配置 `project.config.yaml` 的 `platforms.video.max_shot_seconds` 最高允许 120 秒（单镜头各分镜 `分镜时长` 合计不得超过当前生效上限），显式缩短可以但不得超限。
 - `分镜` 是一个镜头内部的画面段。默认 1-2 个，复杂内容可更多，硬上限 6 个，且必须从 1 连续编号。
 - Step 3 固定写“分镜 1 / 分镜 2”；Step 5 可复制提示词逐项写“镜头1：/镜头2：”。
 - 单分镜只维护属于本段的那一段视频提示词；整镜完整文本由镜头汇总按分镜顺序拼装，两边必须是同一份文本，逐字一致。
-- 镜头组说明必须记录场景、事件范围、镜头顺序和组内连续性。
+- 镜头组总览（`00_镜头组总览.md`）必须记录场景、事件范围、镜头顺序和组内连续性。
 
 ### 关键帧选择
 
@@ -170,8 +170,8 @@ Step 3 技能。负责把剧本和设定拆成“给人理解、给下游执行�
 
 ### 收尾交付与集中推审
 
-- 正式分镜文稿修改完成后，依次运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
-- 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新拼装、校验与推送。
+- 正式分镜文稿修改完成后，依次运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送至桌面端集中审核。
+- 处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取待处理工单，修订并重新拼装、校验后携带 `--resolves <ANN-xxx>`（或 MCP `review_push({ resolves })`）再次推送。
 
 ## 与总规范的关系 / 规则来源
 

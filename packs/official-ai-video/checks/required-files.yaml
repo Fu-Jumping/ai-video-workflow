@@ -1,5 +1,21 @@
+# Declarative pack metadata mirrored against apps/cli/src/lib/constants.ts
+# (runtime checks read TypeScript constants directly; parity is enforced by pack-metadata-parity.test.ts).
 requiredFiles:
   - project.config.yaml
+  - 01_概念策划/00_决策记录.md
+  - 01_概念策划/故事内核.md
+  - 01_概念策划/剧本.md
+  - 02_世界设定/00_设定总表.md
+  - 03_分镜与镜头/00_镜头总表.md
+  - 03_分镜与镜头/01_分镜总表.md
+  - 04_关键帧生成/00_图片发片提示词总单.md
+  - 05_视频生成/00_视频发片提示词总单.md
   - 06_执行计划/00_执行计划.md
   - 06_执行计划/01_图片执行计划.md
   - 06_执行计划/02_视频执行计划.md
+  - 06_执行计划/03_剪映后期剪辑清单.md
+  - 07_发布物料/00_发布总表.md
+  - 07_发布物料/01_标题.md
+  - 07_发布物料/02_简介正文.md
+  - 07_发布物料/03_话题标签.md
+  - 07_发布物料/04_封面文案.md

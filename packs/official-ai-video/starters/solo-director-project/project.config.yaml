@@ -4,7 +4,7 @@ pack: official-ai-video
 ide: codex
 platforms:
   image:
-    default: openai
+    default: gpt-image-2
   video:
     default: seedance
 workflow:

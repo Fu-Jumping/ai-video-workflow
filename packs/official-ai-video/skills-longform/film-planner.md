@@ -28,7 +28,7 @@
 
 - 用户想法、梗概、脚本或 brief
 - 若启用 Step 0：`00_前期研究/04_创作简报.md`
-- 项目映射中的 `planning_dir`
+- `01_概念策划/`
 - 工作流主规范与质量门槛
 
 ## 输出
@@ -86,7 +86,14 @@ Step 1 技能。负责把用户提供的故事想法、脚本或需求整理为�
 - 生产与平台约束（画幅、生成工具、专业内容宽口径或窄口径）
 - 版权与伦理边界
 - 来自真实资料的关键事实是否保留 `SRC-xxxx` 来源 ID（`workflow.profile: agile` 敏捷模式下不强制下游引用 `SRC-xxxx`）
-- 一致性优先级高于什么、低于什么
+
+### 次级判断（P1 决策，写作中按需登记，如 D10）
+
+- 一致性优先级高于什么、低于什么（见 `01_概念策划/00_决策记录.md` 的「二、P1 决策」，不作为阻塞动笔的 P0 关口）
+
+### V6 双向实体引用保护
+
+- 若 `01_概念策划/` 正文中已包含 `[@显示名](ref:实体编号)`（覆盖 `chr-`/`scn-`/`sta-`/`ang-`/`prop-`/`sty-` 与 `shot-`/`scene-`/`group-`），修改故事内核或剧本时**严禁剥离 `(ref:...)` 稳定编号**，也不得编造未声明编号。
 
 ### 决策访谈协议
 
@@ -107,8 +114,8 @@ Step 1 技能。负责把用户提供的故事想法、脚本或需求整理为�
 
 ### 收尾交付与集中推审
 
-- 正式策划文稿修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
-- 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新校验与推送。
+- 正式策划文稿修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送至桌面端集中审核。
+- 处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取待处理工单，修订并重新校验后携带 `--resolves <ANN-xxx>`（或 MCP `review_push({ resolves })`）再次推送。
 
 ## 与总规范的关系 / 规则来源
 

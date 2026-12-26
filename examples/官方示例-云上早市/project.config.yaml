@@ -6,7 +6,7 @@ aspect_ratio: "16:9"
 fps: 24
 platforms:
   image:
-    default: openai
+    default: gpt-image-2
   video:
     default: seedance
 libtv:

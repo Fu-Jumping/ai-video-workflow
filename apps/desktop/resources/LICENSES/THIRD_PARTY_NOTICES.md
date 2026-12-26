@@ -12,7 +12,7 @@ This software uses libraries from the FFmpeg project under the LGPLv2.1.
 | **HarfBuzz** | Complex text shaping (CJK & Latin) | Old MIT License | `LICENSES/HarfBuzz-MIT.txt` | `ffmpeg/win32-x64/bin/` |
 | **FriBidi** | Unicode bidirectional text support | LGPL-2.1-or-later | `LICENSES/LGPL-2.1.txt` | `ffmpeg/win32-x64/bin/` |
 | **OpenH264** (Cisco precompiled binary) | Fallback H.264 encoder (`libopenh264`) | BSD-2-Clause + Cisco Binary License | `LICENSES/OpenH264-BSD-2-Clause.txt` | `ffmpeg/win32-x64/bin/` |
-| **libxml2** | XML parsing for `libass` / subtitle fontconfig bindings | MIT License | `LICENSES/HarfBuzz-MIT.txt` (standard MIT terms) | `ffmpeg/win32-x64/bin/` |
+| **libxml2** | XML parsing for `libass` / subtitle fontconfig bindings | MIT License | `LICENSES/libxml2-MIT.txt` | `ffmpeg/win32-x64/bin/` |
 | **MinGW-w64 Runtime** (`libwinpthread-1.dll`, `libgcc_s_seh-1.dll`, `libstdc++-6.dll`) | Windows GCC/C++ shared runtime DLLs | ZPL-2.1 / Public Domain / GCC Runtime Library Exception | Bundled toolchain runtime notices | `ffmpeg/win32-x64/bin/` |
 | **Noto Sans CJK SC** (`NotoSansCJKsc-Regular.otf`) | Bundled Chinese/Latin subtitle font | SIL Open Font License 1.1 | `LICENSES/SIL-OFL-1.1.txt` | `ffmpeg/win32-x64/fonts/` |
 
@@ -34,5 +34,5 @@ All artwork bundled in this repository is authored specifically for CraneFilm an
 
 ## 3. Application Shell & Node Dependencies
 
-- CraneFilm is built on Electron / Chromium / Node.js and npm packages declared in `package.json`. Chromium/Electron third-party licenses ship alongside the Electron distribution (`LICENSES.chromium.html`).
+- CraneFilm is built on Electron / Chromium / Node.js and direct npm packages declared in `package.json`, `apps/cli/package.json`, and `apps/desktop/package.json` (including Apache-2.0 `class-variance-authority` and MIT/ISC packages such as `react`, `react-dom`, `lucide-react`, `react-markdown`, `remark-gfm`, `clsx`, `tailwind-merge`, `fs-extra`, `zod`, `yaml`, `commander`, and `diff`). Chromium/Electron third-party licenses ship alongside the Electron distribution (`LICENSES.chromium.html`).
 - Root application source code is licensed under the MIT License (`LICENSE`).

@@ -32,7 +32,7 @@
 | Templates (`packs/.../templates/`) | `pnpm build && pnpm test` (`template-compliance`) | `pnpm verify:v0.2` |
 | Pack rules / skills (`packs/`) | Sync longform + `SKILL.md` -> `pnpm test` | `pnpm verify:v0.2` + mirror sync check |
 | CLI code (`apps/cli/src/`) | `pnpm --filter cranefilm exec tsc --noEmit && pnpm build && pnpm test` | `pnpm verify:v0.2` + `pnpm audit:public-release:strict` + regression tests |
-| Desktop code (`apps/desktop/`) | `pnpm --filter cranefilm-desktop exec tsc --noEmit && pnpm desktop:build && pnpm desktop:test` | + live multi-viewport / dark+light / EN+ZH visual check & `pnpm audit:public-release:strict` |
+| Desktop code (`apps/desktop/`) | `pnpm --filter cranefilm-desktop exec tsc --noEmit && pnpm desktop:build && pnpm desktop:test` | + 6-language completeness gate (`tests/i18n-completeness.test.ts`) + live multi-viewport / dark+light / EN+ZH visual check & `pnpm audit:public-release:strict` |
 | Platform enums / specs | Targeted platform suites | `pnpm verify:v0.2` + doc parity grep |
 | Official example (`examples/官方示例-云上早市/`) | `pnpm example:verify` | + `pnpm example:obsidian:in-project` |
 | Adapters (Obsidian / LibTV / Dreamina / MCP) | Relevant adapter test suites | `pnpm verify:v0.2` + mock adapter suites |

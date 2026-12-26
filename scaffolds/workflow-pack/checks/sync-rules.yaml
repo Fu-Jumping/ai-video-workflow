@@ -1,9 +1,17 @@
+# Declarative pack metadata mirrored against apps/cli/src/lib/{agent-workspace,sync}.ts
+# (runtime checks read TypeScript constants directly; parity is enforced by pack-metadata-parity.test.ts).
 sharedWorkspace:
   rootEntry: "AGENTS.md"
   docsDir: "文档/智能体工作区"
   requiredDocs:
     - "入口说明.md"
     - "边界与交接.md"
+  openStandardSkillsDir: ".agents/skills"
+  managedHostPointers:
+    - "GEMINI.md"
+    - ".windsurfrules"
+    - ".clinerules"
+    - ".github/copilot-instructions.md"
 syncTargets:
   codex:
     mirrorDir: ".codex/cranefilm"

@@ -12,10 +12,10 @@ steps:
     slug: storyboard
     directory: 03_分镜与镜头
   - id: step-04
-    slug: image-prompts
+    slug: image-prompt
     directory: 04_关键帧生成
   - id: step-05
-    slug: video-prompts
+    slug: video-prompt
     directory: 05_视频生成
   - id: step-06
     slug: execution-plan

@@ -6,7 +6,7 @@ Step 6 负责统筹图片与视频生成批次、维护四态分离的素材记�
 
 - `06_执行计划/00_执行计划.md` —— 生产总控单（汇总 Step 0–7 交付状态、阻塞项、缺口、包装物料与放行条件）
 - `06_执行计划/01_图片执行计划.md` —— 可分发、可多人协作的关键帧图片执行单
-- `06_执行计划/02_视频执行计划.md` —— 可分发视频执行单（继承 `aspect_ratio`、`platforms.video.model`、`max_shot_seconds` 与 30 秒创作硬上限）
+- `06_执行计划/02_视频执行计划.md` —— 可分发视频执行单（继承 `aspect_ratio`、`platforms.video.model` 及由模型参数驱动的 `platforms.video.max_shot_seconds`：默认 15 秒软建议、30 秒常规创作参考，支持长镜头视频模型显式配置最高 120 秒）
 - `06_执行计划/03_剪映后期剪辑清单.md` —— 由 `content assemble` 从 `03_分镜与镜头/` **自动汇总生成** 的后期剪辑与包装节点清单（配套片名标题、贴图、花字等后期物料存放在 `06_执行计划/包装物料/`）
 - `06_执行计划/00_粗剪顺序表.md` —— 由 `roughcut plan` 生成或刷新的 CLI 粗剪排镜顺序表
 
@@ -50,13 +50,14 @@ cranefilm media import-batch "<local-folder>" --project <project-path> `
 - `media mark-generated --project <project-path> --shot <id> --status passed|generated|failed [--credits <n>] [--version <n>] [--note "<说明>"]`：无需先复制大体积 MP4，即可轻量记录镜头视频生成进度与积分消耗。
 - `media prune --project <project-path> --dry-run [--keep-recent N]`：先预览待清理废弃文件；确认后加 `--yes` 执行，仅删除 **「已审不可用」且未选用** 的本地大文件，绝不删已审可用、未审或当前选用文件。
 
-## 桌面端粗剪排镜与内置纯 LGPL FFmpeg 本地交付（`#/production`）
+## 桌面端粗剪排镜、三轨音频与内置纯 LGPL FFmpeg 本地交付（`#/production`）
 
-在 [CraneFilm](../desktop/index.md) 的 **「成片制作与导出」（`#/production`）** 中可完成可视化粗剪与离线出片：
+在 [CraneFilm](../desktop/index.md) 的 **「成片制作与导出」（`#/production`）** 中可完成可视化粗剪、多轨音频混音与离线出片：
 
-- **双轨时间线与 A/B 帧精确预演**：在 `.cranefilm/sequence.json` 中编排视频片段与静图占位段，支持出入点裁切、音频开关、字幕轨编辑、60 步撤销重做与双 `<video>` A/B 预卷播放。
-- **内置纯 LGPL FFmpeg 直出带中文字幕 MP4**：调用随包内置的纯 LGPL **FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK** 字体，全离线直出带中文字幕的 MP4 样片（缺视频片段可选择静图占位或跳过，绝不阻断导出）。
-- **专业剪辑软件工程导出**：一键导出 **剪映原生草稿**，或跨平台 **OpenTimelineIO（`.otio`）/ FCP7XML（`.xml`）** 工程与按序分段素材包。
+- **视频、字幕与三轨音频时间线实时混音**：在 `.cranefilm/sequence.json` 中编排视频片段与静图占位段，并同步编排 **配音**、**配乐（BGM）** 与 **音效（SFX）** 三条独立音频轨，支持单轨静音（`M`）/ 独奏（`S`）、出入点裁切、音频属性调节（0%–200% 音量、淡入淡出、循环铺满）、字幕轨编辑、60 步撤销重做与联锁双 `<video>` A/B 预卷播放的 Web Audio 实时混音。
+- **可移植项目内音频素材库（`assets/library/audio/`）**：导入 `.mp3`、`.wav`、`.m4a`、`.aac`、`.ogg` 与 `.flac` 音频并按 SHA-256 自动去重，只记录相对路径，跨机器迁移零失效。
+- **内置纯 LGPL FFmpeg 直出多轨混音与中文字幕 MP4**：调用随包内置的纯 LGPL **FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK** 字体，将配音、配乐与音效按音量、淡入淡出、循环与软限幅保护混音进成片并烧录/封装中文字幕，全离线出片、零云端费用（缺视频片段可选择静图占位或跳过，绝不阻断导出）。
+- **专业剪辑软件工程导出**：一键导出含多轨音频与淡入淡出的 **剪映原生草稿**，或跨平台 **OpenTimelineIO（`.otio`）/ FCP7XML（`.xml`）** 工程与按序分段音视频素材包。
 
 ## CLI 粗剪交付命令族（`roughcut`）
 

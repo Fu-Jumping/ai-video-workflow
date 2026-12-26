@@ -56,7 +56,7 @@ pnpm --filter cranefilm-desktop exec vitest run tests/b4-packaging-and-settings.
 ```
 
 Confirm:
-- `apps/desktop/resources/LICENSES/` retains all 8 required license/notice files (`LGPL-2.1.txt`, `FFMPEG-SOURCES-AND-BUILD.md`, `OpenH264-BSD-2-Clause.txt`, `FreeType-FTL.txt`, `HarfBuzz-MIT.txt`, `libass-ISC.txt`, `SIL-OFL-1.1.txt`, `THIRD_PARTY_NOTICES.md`).
+- `apps/desktop/resources/LICENSES/` retains all 9 required license/notice files (`LGPL-2.1.txt`, `FFMPEG-SOURCES-AND-BUILD.md`, `OpenH264-BSD-2-Clause.txt`, `FreeType-FTL.txt`, `HarfBuzz-MIT.txt`, `libxml2-MIT.txt`, `libass-ISC.txt`, `SIL-OFL-1.1.txt`, `THIRD_PARTY_NOTICES.md`).
 - Root `THIRD-PARTY-NOTICES.md` accurately lists bundled FFmpeg `7.1.1` (LGPL-2.1-or-later), Cisco OpenH264 `2.6.0` (BSD-2-Clause), Noto Sans CJK SC (OFL-1.1), Electron, VitePress, and Lucide.
 - For actual Windows installer builds (`.github/workflows/build-ffmpeg-lgpl.yml`), verify `run-packaging-audit.mjs --require-ffmpeg-binaries`, `SHA256SUMS.txt`, and matching `ffmpeg-7.1.1.tar.xz` source tarball archival.
 

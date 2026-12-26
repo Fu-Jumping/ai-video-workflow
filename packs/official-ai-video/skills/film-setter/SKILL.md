@@ -23,7 +23,7 @@ description: 用于把 Step 1 的项目基线展开成可复用的角色母本�
 ## 输入
 
 - Step 1 的故事内核与原始剧本
-- `setting_dir`
+- `02_世界设定/`
 
 ## 输出
 
@@ -57,7 +57,7 @@ description: 用于把 Step 1 的项目基线展开成可复用的角色母本�
 - 人物基底图、状态图、场景角度图进入正式素材记录；状态图引用确切基底版本，角度之间不串图。
 - 现代高几何精度对象优先考虑实拍标准图。
 - 严禁手改自动只读总表 `02_世界设定/00_设定总表.md`（修改单实体目录 `00_<对象名>.md` 后运行 `content assemble` 自动刷新）；涉及下游镜头联动时不得篡改桌面端手工锁定文件 `.cranefilm/shot-overrides.json`。
-- 收尾交付：正式设定文稿修改完成后按需运行 `content assemble` 与 `verify`（可按需调用只读 MCP `analyze_impact` / `list_media_status` 检查设定图齐备度与下游波及），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先核对处理后再重推。
+- 收尾交付：正式设定文稿修改完成后按需运行 `content assemble` 与 `verify`（可按需调用只读 MCP `analyze_impact` / `list_media_status` 检查设定图齐备度与下游波及），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送集中审核；处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取工单，完成修订后携带 `--resolves` 重推。
 
 ## 与总规范的关系 / 规则来源
 

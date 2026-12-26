@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from "vitest";
 
 import { parseShotDocument, parseStoryboardDocument } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
+import { renderJianyingEdlMarkdown } from "../src/lib/jianying-edl.js";
 import { extractReferenceAssets, findMissingCharacterTriViews, findMissingSceneReferenceImages } from "../src/lib/reference-assets.js";
 import { verifyProject } from "../src/lib/verify.js";
 
@@ -25,10 +26,57 @@ afterEach(async () => {
 });
 
 describe("template compliance", () => {
-  test("Step 4 template self-check must not contain literal reference asset placeholders", async () => {
+  test("Step 4 template matches renderStep4Section structure and contains no literal reference placeholders", async () => {
     const template = await fs.readFile(path.join(packTemplatesRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
-    const selfCheck = template.slice(template.indexOf("## 中文自检"));
-    expect(selfCheck).not.toMatch(/@[^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?(三视图|场景图)/u);
+    expect(template).not.toMatch(/@[^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?(三视图|场景图)/u);
+    expect(template).not.toContain("## 中文自检");
+    expect(template).not.toContain("清晨前的邀请");
+    expect(template).not.toContain("不能只写 `001`");
+    for (const heading of [
+      "## 关键帧发片清单",
+      "### 镜头-001 关键帧 01：",
+      "#### 快速导读",
+      "#### 维护元信息",
+      "#### 中文完整版本",
+      "#### 可复制提示词",
+      "#### 负面约束",
+      "#### 平台执行参数",
+      "#### 参考资产与目标存放目录",
+      "#### 关键帧预览"
+    ]) {
+      expect(template).toContain(heading);
+    }
+    expect(template).toContain("| 项目 | 值 |");
+    expect(template).toContain("openai");
+  });
+
+  test("Step 5 and Step 6 EDL templates match renderStep5Section and renderJianyingEdlMarkdown structure", async () => {
+    const step5 = await fs.readFile(path.join(packTemplatesRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    expect(step5).not.toContain("#### 自检");
+    expect(step5).not.toContain("清晨前的邀请");
+    expect(step5).not.toMatch(/硬上限\s*30\s*秒|最高\s*30\s*秒/u);
+    for (const heading of [
+      "## 镜头视频发片清单",
+      "#### 元信息",
+      "#### 可复制提示词",
+      "#### 负面约束",
+      "#### 平台执行设置",
+      "#### 参考素材映射",
+      "#### 画布执行卡",
+      "#### 镜头视频预览"
+    ]) {
+      expect(step5).toContain(heading);
+    }
+    expect(step5).toContain("| 项目 | 值 |");
+    expect(step5).toContain("| 默认视频平台 |");
+
+    const edlTemplate = await fs.readFile(path.join(packTemplatesRoot, "06_执行计划", "03_剪映后期剪辑清单.md"), "utf8");
+    const renderedEmptyEdl = renderJianyingEdlMarkdown([]);
+    for (const heading of ["# 剪映后期剪辑清单（EDL）", "## 汇总概览", "## 后期剪辑明细表", "## 剪映核对清单"]) {
+      expect(renderedEmptyEdl).toContain(heading);
+      expect(edlTemplate).toContain(heading);
+    }
+    expect(edlTemplate).toContain("| 观看顺序 | 场 | 镜头 | 类别 | 后期处理说明 | 来源 |");
   });
 
   test("Step 4/5 top-level templates are marked as reference templates, not execution files", async () => {
@@ -76,10 +124,14 @@ describe("template compliance", () => {
     expect(assets.map((asset) => asset.token)).toEqual(["@测试角色三视图"]);
   });
 
-  test("Step 2 D64 per-entity templates and overview table match the checker contract", async () => {
+  test("Step 2 D64 per-entity templates and overview table match renderSettingOverview contract", async () => {
     const overview = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "00_设定总表.md"), "utf8");
-    expect(overview).toContain("<!-- avw:auto:start name=设定总表 -->");
-    expect(overview).toContain("<!-- avw:auto:end name=设定总表 -->");
+    expect(overview).not.toContain("<!-- avw:auto:start name=设定总表 -->");
+    expect(overview).not.toContain("<!-- avw:auto:end name=设定总表 -->");
+    for (const heading of ["## 角色", "## 场景", "## 道具", "## 风格"]) {
+      expect(overview).toContain(heading);
+    }
+    expect(overview).toContain("| 对象名 | 稳定 ID | 子变体（状态/角度） | 参考标记 | 参考图数 | 打开 |");
 
     const characters = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "角色", "角色示例", "00_角色示例.md"), "utf8");
     const scenes = await fs.readFile(path.join(packTemplatesRoot, "02_世界设定", "场景", "场景示例", "00_场景示例.md"), "utf8");

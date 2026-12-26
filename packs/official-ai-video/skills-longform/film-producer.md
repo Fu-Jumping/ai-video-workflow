@@ -22,7 +22,7 @@
 
 - Step 1 到 Step 5 的完成态文件
 - 项目正文格式：以 D64 契约 v1（`project.config.yaml` 声明 `formatVersion: 1` 与 `content.format_version: 1`）为规范口径按 `03_分镜与镜头/`、`04_关键帧生成/00_图片发片提示词总单.md` 与 `05_视频生成/00_视频发片提示词总单.md` 核对（不混读新旧格式）
-- 项目映射中的 `production_dir`
+- `06_执行计划/`
 
 ## 输出
 
@@ -111,7 +111,7 @@ Step 6 引用项目的 `素材记录/` 表达执行状态，不另造一套平�
 ### 锁定边界与收尾交付
 
 - 桌面端手工锁定的镜头与关键帧发片提示词保存在 `.cranefilm/shot-overrides.json`，外部智能体严禁篡改该文件；核对发片总单与执行计划时若出现锁定提示，由导演在桌面端确认锁定稿与上游分镜的一致性。
-- 正式执行清单修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重推。
+- 正式执行清单修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`，外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送至桌面端集中审核；处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取待处理工单，修订并重新校验后携带 `--resolves <ANN-xxx>`（或 MCP `review_push({ resolves })`）再次推送。
 
 ## 与总规范的关系 / 规则来源
 

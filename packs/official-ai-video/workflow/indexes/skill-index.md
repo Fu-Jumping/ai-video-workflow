@@ -59,9 +59,9 @@
 ## Step 4
 
 - `film-image-prompter`
-  - 用途：编写面向项目默认生图模型的中文完整图片提示词（支持 `midjourney`、`gpt-image-2`、`dreamina`、`nanobanana`、`gpt-image`、`libtv`、`none` 及 `workflow.keyframe_mode: all | on_demand | skip`）
+  - 用途：编写面向项目默认生图模型的中文完整图片提示词（支持 `midjourney`、`gpt-image-2`、`dreamina`、`openai`、`nanobanana`、`gpt-image`、`libtv`、`none` 及 `workflow.keyframe_mode: all | on_demand | skip`）
   - 适用场景：Step 3 已提供稳定关键帧需求，需要生成模型可直接理解的单画面 prompt
-  - 典型输出：锚点参考图文档、关键帧图片提示词
+  - 典型输出：顶层只读关键帧发片提示词总单（`04_关键帧生成/00_图片发片提示词总单.md`）
   - 模型差异：默认生图模型为 midjourney 时，合同增加 `## 平台执行参数`（区块名沿用历史命名），可复制提示词为英文且正文 ≤1024 字符（`--ar` 继承 `aspect_ratio`，`--stylize` 仅在配置 `platforms.image.stylize` 时输出）；模型与官方平台事实见 `indexes/platform-midjourney-v82.md`。`on_demand` 模式下标注画布自生的关键帧免除 MJ 硬校验。默认生图模型为 gpt-image-2 时，同样增加 `## 平台执行参数`（须含 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`），可复制提示词为中文自然语言且不用 Midjourney 参数；启用精修分支时可选追加 `## 精修配置` 与 `## 精修负面约束`。默认生图平台配置为 `dreamina` 时，同样增加 `## 平台执行参数`（显式写 `dreamina`、不要求 LibTV 专属字段），可复制提示词为中文自然语言且不用 Midjourney 参数；非桌面通过 `dreamina-canvas`（支持 Seedream 5.5 / 5.0 Lite 等，`t2i` / `i2i`）生图并经 `media ingest` 入库，详情见 `indexes/platform-dreamina-canvas.md`。
 
 ## Step 5
@@ -69,7 +69,7 @@
 - `film-video-prompter`
   - 用途：编写 Seedance 2.x（`Seedance 2.0` / `Seedance 2.5`）全能参考模式或即梦画布 `dreamina`（`m2v` 全能参考 / `first_last_frame` 首尾帧）的视频提示词
   - 适用场景：Step 3 和 Step 4（或 `on_demand` 多图参考直驱）已稳定，需要把单镜内容转成连续动作链
-  - 典型输出：按 `元信息 / 可复制提示词 / 负面约束 / 平台执行设置 / 参考素材映射` 排序（外加 `画布执行卡 / 自检 / 媒体预览`）、四段式、含无配乐无字幕约束的合同式提示词；非桌面 `dreamina-canvas` 节点映射与入库见 `indexes/platform-dreamina-canvas.md`
+  - 典型输出：按 `元信息 / 可复制提示词 / 负面约束 / 平台执行设置 / 参考素材映射` 排序（外加 `画布执行卡 / 媒体预览`）、四段式、含无配乐无字幕约束的合同式提示词；非桌面 `dreamina-canvas` 节点映射与入库见 `indexes/platform-dreamina-canvas.md`
 
 ## Step 6
 

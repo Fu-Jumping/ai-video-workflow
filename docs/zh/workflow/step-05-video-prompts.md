@@ -1,6 +1,6 @@
 # Step 5：视频提示词
 
-默认生视频模型为 **Seedance**（执行版本默认 Seedance 2.0 全能参考模式；支持通过 `platforms.video.model` 切换为 `Seedance 2.5`，或配置 `dreamina` 经 `dreamina-canvas` 对接 `m2v` 全能参考 / `first_last_frame` 首尾帧），目标时长默认 15 秒（平台软上限由 `platforms.video.max_shot_seconds` 配置，受整镜 30 秒创作硬上限约束）。
+默认生视频模型为 **Seedance**（执行版本默认 Seedance 2.0 全能参考模式；支持通过 `platforms.video.model` 切换为 `Seedance 2.5`，或配置 `dreamina` 经 `dreamina-canvas` 对接 `m2v` 全能参考 / `first_last_frame` 首尾帧），目标时长默认软上限 15 秒、常规创作上限 30 秒（显式配置 `platforms.video.max_shot_seconds` 最高允许 120 秒，以所选视频模型能力为依据）。
 
 ## 自动汇总只读发片总单
 
@@ -12,7 +12,7 @@
 
 ## 五个必需小节与四段式结构
 
-每个镜头发片区块按固定顺序包含五个必需小节（外加由 `content assemble` 自动维护的只读 `画布执行卡`、`自检` 与 `媒体预览`，不替代 `素材记录/` 中的人工审核与选用）：
+每个镜头发片区块按固定顺序包含五个必需小节（外加由 `content assemble` 自动维护的只读 `画布执行卡` 与 `媒体预览`，不替代 `素材记录/` 中的人工审核与选用）：
 
 1. `元信息`
 2. `可复制提示词`

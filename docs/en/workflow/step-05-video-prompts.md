@@ -1,6 +1,6 @@
 # Step 5: Video Prompts
 
-The default video generation model is **Seedance** (Seedance 2.0 in all-purpose reference mode; configurable to `Seedance 2.5` via `platforms.video.model`, or `dreamina` via `dreamina-canvas` supporting `m2v` / `first_last_frame`) with a 15-second default target (`platforms.video.max_shot_seconds` soft limit, constrained by the 30-second creative hard ceiling).
+The default video generation model is **Seedance** (Seedance 2.0 in all-purpose reference mode; configurable to `Seedance 2.5` via `platforms.video.model`, or `dreamina` via `dreamina-canvas` supporting `m2v` / `first_last_frame`) with a 15-second default soft guidance and 30-second standard creative guideline (configurable up to 120 seconds via `platforms.video.max_shot_seconds` for long-shot models).
 
 ## Auto-Assembled Read-Only Dispatch Sheet
 
@@ -12,7 +12,7 @@ Under the D64 directory contract (`content.format_version: 1`), Step 5 outputs a
 
 ## Five Required Sections & Four-Part Prompt Structure
 
-Each shot dispatch block contains five required sections in canonical order — plus auto-maintained read-only `画布执行卡`, `自检`, and `媒体预览` blocks:
+Each shot dispatch block contains five required sections in canonical order — plus auto-maintained read-only `画布执行卡` and `媒体预览` blocks:
 
 1. `元信息`
 2. `可复制提示词`

@@ -72,8 +72,8 @@ Step 0 技能。负责把真实世界资料整理为可追溯的创作依据和 
 
 ### 收尾交付与集中推审
 
-- 正式研究文稿修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`（可按需调用只读 MCP 工具 `check_project_freshness`、`get_review_queue_status` 辅助自查），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核。
-- 若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重新校验与推送。
+- 正式研究文稿修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`（可按需调用只读 MCP 工具 `check_project_freshness`、`get_review_queue_status` 辅助自查），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送至桌面端集中审核。
+- 处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取待处理工单，修订并重新校验后携带 `--resolves <ANN-xxx>`（或 MCP `review_push({ resolves })`）再次推送。
 
 ## 与总规范的关系 / 规则来源
 

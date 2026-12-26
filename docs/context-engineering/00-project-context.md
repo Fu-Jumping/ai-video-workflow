@@ -5,10 +5,10 @@
 `cranefilm` is an open-source **tool repository** that turns a reusable AI film production workflow into a local-first product. It consists of six parts:
 
 - `packs/official-ai-video/` — Canonical workflow pack: rules, templates, skills, quality gates, and checks.
-- `apps/cli/` — TypeScript CLI (`cranefilm`): `init`, `sync`, `verify`, `doctor`, `impact`, `deviation`, `research`, `ref`, `export-obsidian`, `verify-obsidian`, `clean-view`, `rebuild-view`, `mcp-context`, `mcp-server`, `new-pack`, `libtv`, `dreamina`, `content`, `media` (`ingest`, `import-batch`, `mark-generated`, `prune`, `backup`, `verify-backup`, `restore`), `roughcut`, and `review` (`baseline-init`, `push`, `annotations`).
-- `apps/desktop/` — Electron + React Director Desktop Workbench (`cranefilm-desktop`) covering Step 1–7 editing, Darkroom media picking, rough-cut sequence assembly, video export, centralized external AI review (`#/review`), bundled zero-install MCP launcher, and EN/ZH bilingual UI.
+- `apps/cli/` — TypeScript CLI (`cranefilm`): `init`, `sync`, `verify`, `doctor`, `impact`, `deviation`, `research`, `ref`, `export-obsidian`, `verify-obsidian`, `clean-view`, `rebuild-view`, `mcp-context`, `mcp-server`, `new-pack`, `libtv`, `dreamina`, `content`, `media` (`ingest`, `import-batch`, `mark-generated`, `prune`), top-level media lifecycle commands (`media-list`, `backup-media`, `verify-media-backup`, `restore-media-backup`, `check-media-references`), `roughcut`, and `review` (`baseline-init`, `push`, `annotations`).
+- `apps/desktop/` — Electron + React Director Desktop Workbench (`cranefilm-desktop`) covering Step 1–7 editing, Darkroom media picking, Step 6 rough-cut sequence assembly with 3-lane multi-track audio (`Dubbing / BGM / SFX`) & local LGPL FFmpeg mixing/export, centralized external AI review (`#/review`), bundled zero-install MCP launcher, and 6-language UI (`zh-CN` / `zh-TW` / `en` / `ja` / `fr` / `es`).
 - `docs/` — Bilingual VitePress documentation site (`docs/en/`, `docs/zh/`) + this context-engineering directory.
-- `examples/` — Public example creative projects (`官方示例-云上早市` is verified in CI; plus `official-mini-film` and `libtv`).
+- `examples/` — Public example creative projects (`官方示例-云上早市/` is verified in CI; plus `libtv/` adapter reference samples).
 - `scaffolds/workflow-pack/` — Starter scaffold for authoring new workflow packs.
 
 `[CraneFilm-Specific]` This repository is **not a creative project**. Creative projects are initialized outside this repository via `cranefilm init` (see `docs/en/quickstart/beginner-agent-init.md`). Never create Step folders or run `init` inside the tool repository.

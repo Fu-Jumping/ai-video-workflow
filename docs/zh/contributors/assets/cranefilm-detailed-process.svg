@@ -86,7 +86,7 @@
 
     <!-- Footer Strip -->
     <line x1="68" y1="290" x2="364" y2="290" stroke="#1e293b"/>
-    <text x="216" y="315" text-anchor="middle" fill="#94a3b8" font-size="11.5">Electron 桌面端  ·  中英双语  ·  内置免装 MCP</text>
+    <text x="216" y="315" text-anchor="middle" fill="#94a3b8" font-size="11.5">Electron 桌面端  ·  6 语言界面  ·  内置免装 MCP</text>
   </g>
 
   <!-- Center Hub: Review & Lock Loop -->

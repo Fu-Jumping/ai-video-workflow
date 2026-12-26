@@ -27,7 +27,7 @@ All three folder levels carry short titles taken from the text after the colon i
 
 ## Shot, Segment, and Keyframe Rules
 
-- **One shot = one video-generation task**: default 15-second target (`platforms.video.max_shot_seconds` soft limit, constrained by the 30-second creative hard ceiling), with a project-wide unique shot ID (insert shots such as `镜头-007a` are supported).
+- **One shot = one video-generation task**: default 15-second soft guidance and 30-second standard creative guideline (configurable up to 120 seconds via `platforms.video.max_shot_seconds` for long-shot models), with a project-wide unique shot ID (insert shots such as `镜头-007a` are supported).
 - **1–6 segments per shot**: numbered consecutively starting from `分镜 1` (1–2 segments by default).
 - **Keyframe selection & continuous numbering**: pick 1 keyframe by default; add more only when needed, never exceeding `min(4, max(segment count, 1))`. Keyframes are not implicitly bound to first or last frames. Inside `分镜-NN.md` under `## 二、关键帧`, write every keyframe with a level-4 heading (`#### 关键帧 NN`) using **shot-wide continuous numbering** (never restarting at `01` across segments), explicitly naming its mapped segment and key moment so `content assemble` emits the matching Step 4 dispatch block.
 - **Agile 0-keyframe direct-to-video (D63/D64)**: `03_分镜与镜头/` projects as well as `on_demand` and `skip` modes allow 0-keyframe shots. You can add keyframes to an individual shot under `skip`, or skip/remove keyframes on an individual shot under `all` (syncing cleanly back to storyboard sources, overviews, and dispatch sheets without deleting existing media files or `素材记录/` entries).

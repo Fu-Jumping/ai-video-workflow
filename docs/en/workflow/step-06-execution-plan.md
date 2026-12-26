@@ -6,7 +6,7 @@ Step 6 coordinates image/video generation batches, tracks four-state asset recor
 
 - `06_执行计划/00_执行计划.md` — master production tracker (Steps 0–7 delivery status, blockers, gaps, packaging assets, and release gates)
 - `06_执行计划/01_图片执行计划.md` — dispatchable, multi-person keyframe execution sheet
-- `06_执行计划/02_视频执行计划.md` — dispatchable video generation sheet (inheriting `aspect_ratio`, `platforms.video.model`, `max_shot_seconds`, and the 30-second hard ceiling)
+- `06_执行计划/02_视频执行计划.md` — dispatchable video generation sheet (inheriting `aspect_ratio`, `platforms.video.model`, and model-parameter-driven `platforms.video.max_shot_seconds`: 15-second default soft guidance, 30-second standard creative guideline, configurable up to 120 seconds for long-shot video models)
 - `06_执行计划/03_剪映后期剪辑清单.md` — **auto-assembled** by `content assemble` from `03_分镜与镜头/` for post-production editing and packaging nodes (companion titles, overlays, and packaging assets live in `06_执行计划/包装物料/`)
 - `06_执行计划/00_粗剪顺序表.md` — generated/refreshed by `roughcut plan` for CLI-driven rough-cut ordering
 
@@ -50,13 +50,14 @@ cranefilm media import-batch "<local-folder>" --project <project-path> `
 - `media mark-generated --project <project-path> --shot <id> --status passed|generated|failed [--credits <n>] [--version <n>] [--note "<text>"]`: records video generation progress and credit cost without copying large MP4 files first.
 - `media prune --project <project-path> --dry-run [--keep-recent N]`: previews disposable local files; pass `--yes` to remove only **rejected, unselected** local files (never touching accepted, unreviewed, or currently selected files).
 
-## Desktop Rough-Cut Timeline & Local Delivery (`#/production`)
+## Desktop Rough-Cut Timeline, Multi-Track Audio & Local Delivery (`#/production`)
 
-For interactive editing and one-click local delivery, open **Production & Delivery (`#/production`)** in [CraneFilm](../desktop/index.md):
+For interactive editing, multi-track audio mixing, and one-click local delivery, open **Production & Delivery (`#/production`)** in [CraneFilm](../desktop/index.md):
 
-- **Visual timeline & A/B preview**: arrange shot videos and still placeholders in `.cranefilm/sequence.json` with trim handles, audio volume toggles, subtitle cues, 60-step undo/redo, and dual-`<video>` A/B frame-accurate playback.
-- **Bundled pure LGPL FFmpeg MP4 export**: render a complete review MP4 with CJK subtitles directly on your machine using the bundled pure LGPL **FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK** runtime (100% offline, zero cloud cost; missing shots can render as still placeholders or be skipped without blocking export).
-- **NLE handoff**: export **native Jianying drafts** or cross-platform **OpenTimelineIO (`.otio`) / FCP7XML (`.xml`)** delivery packages with ordered media folders.
+- **Video, subtitle & 3-lane audio timeline with real-time mixing**: arrange shot videos and still placeholders in `.cranefilm/sequence.json` alongside dedicated **Dubbing**, **BGM**, and **SFX** lanes, complete with lane Mute (`M`) / Solo (`S`), trim handles, per-clip audio controls (0%–200% volume, fade-in/out, loop-to-fill), subtitle cues, 60-step undo/redo, and real-time multi-track Web Audio mixing synced to dual-`<video>` A/B playback.
+- **Portable project-local audio library (`assets/library/audio/`)**: import `.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, and `.flac` files with SHA-256 deduplication so timeline audio references stay relative and portable across machines.
+- **Bundled pure LGPL FFmpeg MP4 export with audio mixing**: render a complete review MP4 mixing Dubbing, BGM, and SFX tracks (volume, fades, loop tiling, and soft-limiter protection) plus CJK subtitles directly on your machine using the bundled pure LGPL **FFmpeg 7.1.1 + OpenH264 + Noto Sans CJK** runtime (100% offline, zero cloud cost; missing videos can render as still placeholders or be skipped without blocking export).
+- **NLE handoff**: export **native Jianying drafts** (with multi-track audio materials and fades) or cross-platform **OpenTimelineIO (`.otio`) / FCP7XML (`.xml`)** delivery packages with staged audio media and ordered video folders.
 
 ## CLI Rough-Cut Delivery (`roughcut`)
 

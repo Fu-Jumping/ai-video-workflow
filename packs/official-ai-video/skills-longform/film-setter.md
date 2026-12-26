@@ -27,7 +27,7 @@
 ## 输入
 
 - Step 1 的故事内核与原始剧本
-- 项目映射中的 `setting_dir`
+- `02_世界设定/`
 
 ## 输出
 
@@ -98,7 +98,7 @@ Step 2 技能。负责把策划基线展开成可复用的角色母本、场景�
 ### 锁定边界与收尾交付
 
 - 严禁手改自动生成的只读总表 `02_世界设定/00_设定总表.md`（修改单实体 `00_<对象名>.md` 后通过 `content assemble` 自动刷新）；若设定调整波及下游分镜与发片提示词，严禁篡改桌面端手工锁定记录 `.cranefilm/shot-overrides.json`，应留意锁定提示并交导演在桌面端核对。
-- 正式设定文稿修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`（可按需调用只读 MCP `analyze_impact` 与 `list_media_status` 检查设定图齐备度与下游波及），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（或 MCP `review_push`）推送至桌面端集中审核；若项目存在 `文档/智能体工作区/待返修批注.md`，优先按批注核对修订后再重推。
+- 正式设定文稿修改完成后，按需运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide <id>`（可按需调用只读 MCP `analyze_impact` 与 `list_media_status` 检查设定图齐备度与下游波及），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送至桌面端集中审核；处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或返修工单资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取待处理工单，修订并重新校验后携带 `--resolves <ANN-xxx>`（或 MCP `review_push({ resolves })`）再次推送。
 
 ## 与总规范的关系 / 规则来源
 

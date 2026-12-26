@@ -69,7 +69,13 @@ cranefilm deviation remove --project <path> --rule missing-character-triview --s
 
 ## Interactive confirmation
 
-When `verify` runs in an interactive terminal and unregistered issues exist, the CLI asks one by one whether to register each as an accepted deviation:
+By default, `cranefilm verify` runs non-interactively and exits with an error when unregistered issues exist. To confirm deviations interactively in a TTY terminal, pass **`--interactive`** explicitly:
+
+```powershell
+cranefilm verify --project <path> --ide <ide> --interactive
+```
+
+When `--interactive` is enabled in an interactive terminal and unregistered issues exist, the CLI asks one by one whether to register each as an accepted deviation:
 
 ```text
 ? 将以下问题登记为已接受偏离？
@@ -77,7 +83,7 @@ When `verify` runs in an interactive terminal and unregistered issues exist, the
 ```
 
 - Answering "yes" writes `deviations.yaml` and re-verifies; registered issues then show as `Accepted deviations`.
-- Non-interactive environments (CI, scripts, subagents) get no prompt and still fail with a non-zero exit.
+- Running `verify` without `--interactive`, or in non-interactive environments (CI, scripts, subagents without a TTY), never prompts and fails immediately with a non-zero exit.
 - `--strict` skips interactive confirmation and ignores all registered deviations.
 
 ## verify behavior

@@ -11,7 +11,7 @@ CLI 会在 `init` 时记录默认生图模型与默认生视频模型。候选�
 
 ## Step 5 视频提示词合同与模型差异
 
-所有项目的正式 Step 5 视频提示词都必须按固定顺序包含五区块合同（`元信息` / `可复制提示词` / `负面约束` / `平台执行设置` / `参考素材映射`；区块名沿用历史命名，外加自动维护的 `画布执行卡` 与 `媒体预览`），并在 `平台执行设置` 中显式写出默认生视频模型/平台名（取值与 `project.config.yaml` 的 `platforms.video.default` 一致），其余合同（1–6 连续 `镜头N：` 段、默认 15 秒 / `platforms.video.max_shot_seconds` 软上限且 ≤30 秒硬上限、`无配乐、无字幕`、负面约束、Step 4→5 参考资产继承链）对所有模型一律生效。
+所有项目的正式 Step 5 视频提示词都必须按固定顺序包含五区块合同（`元信息` / `可复制提示词` / `负面约束` / `平台执行设置` / `参考素材映射`；区块名沿用历史命名，外加自动维护的 `画布执行卡` 与 `媒体预览`），并在 `平台执行设置` 中显式写出默认生视频模型/平台名（取值与 `project.config.yaml` 的 `platforms.video.default` 一致），其余合同（1–6 连续 `镜头N：` 段、默认 15 秒软上限 / 常规 30 秒创作上限、显式配置 `platforms.video.max_shot_seconds` 最高允许 120 秒、`无配乐、无字幕`、负面约束、Step 4→5 参考资产继承链）对所有模型一律生效。
 
 - `Seedance 2.x`（默认 `Seedance 2.0` 或配置的 `Seedance 2.5`）与 `全能参考模式` 两个标记仅对默认生视频平台为 `seedance` 的项目要求。
 - 默认生视频平台为 `dreamina` 时，须显式声明 `dreamina`（支持通过 `dreamina-canvas` 对接 Seedance 2.5 全能参考 `m2v` 与首尾帧 `first_last_frame`，执行前须只读报价并经 `media ingest` 入库，公开规矩见母包 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`），不强制字面写死 `Seedance 2.0` 与 `全能参考模式`。

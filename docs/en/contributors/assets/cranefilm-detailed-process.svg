@@ -86,7 +86,7 @@
 
     <!-- Footer Strip -->
     <line x1="68" y1="290" x2="364" y2="290" stroke="#1e293b"/>
-    <text x="216" y="315" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5">Electron · EN / ZH · Built-in MCP</text>
+    <text x="216" y="315" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5">Electron · 6 Languages · Built-in MCP</text>
   </g>
 
   <!-- Center Hub: Review & Lock Loop -->

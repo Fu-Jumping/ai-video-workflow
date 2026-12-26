@@ -126,7 +126,7 @@ Step 3 统一目录为 `03_分镜与镜头/`（取代原分镜内容树与旧索
 
 - `06_执行计划/02_视频执行计划.md`
   - 对应步骤：Step 6
-  - 用途：把 Step 5 视频段任务转成可分发、可追踪、可多人协作的视频执行单（1–6 分镜，继承 `aspect_ratio`、`platforms.video.model`、`max_shot_seconds` 与 30 秒硬上限）
+  - 用途：把 Step 5 视频段任务转成可分发、可追踪、可多人协作的视频执行单（1–6 分镜，继承 `aspect_ratio`、`platforms.video.model` 与 `platforms.video.max_shot_seconds`：默认软上限 15 秒、常规创作上限 30 秒，显式配置最高 120 秒）
 
 - `06_执行计划/03_剪映后期剪辑清单.md`
   - 对应步骤：Step 6

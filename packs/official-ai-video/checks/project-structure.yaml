@@ -1,3 +1,5 @@
+# Declarative pack metadata mirrored against apps/cli/src/lib/constants.ts
+# (runtime checks read TypeScript constants directly; parity is enforced by pack-metadata-parity.test.ts).
 directories:
   - 00_前期研究
   - 01_概念策划
@@ -13,7 +15,22 @@ step0Files:
   - 02_摘录卡片.md
   - 03_主题归纳.md
   - 04_创作简报.md
+step1Files:
+  - 00_决策记录.md
+  - 故事内核.md
+  - 剧本.md
+step2Structure:
+  overviewFile: 00_设定总表.md
+  categoryDirs:
+    - 角色
+    - 场景
+    - 道具
+    - 风格
+step3Files:
+  - 00_镜头总表.md
+  - 01_分镜总表.md
 step4Contract:
+  promptSheet: 00_图片发片提示词总单.md
   requiredSections:
     - 快速导读
     - 中文完整版本
@@ -21,3 +38,24 @@ step4Contract:
   requiredAvoidMarkers:
     - 避免:
     - 避免：
+step5Contract:
+  promptSheet: 00_视频发片提示词总单.md
+  transitionFramesDir: 05_视频生成/_衔接帧
+  requiredSections:
+    - 元信息
+    - 可复制提示词
+    - 负面约束
+    - 平台执行设置
+    - 参考素材映射
+step6Files:
+  - 00_执行计划.md
+  - 01_图片执行计划.md
+  - 02_视频执行计划.md
+  - 03_剪映后期剪辑清单.md
+step6PackagingDir: 06_执行计划/包装物料
+step7Files:
+  - 00_发布总表.md
+  - 01_标题.md
+  - 02_简介正文.md
+  - 03_话题标签.md
+  - 04_封面文案.md

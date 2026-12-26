@@ -21,7 +21,7 @@ The Windows x64 Desktop release bundles a pure-LGPL shared-library build of FFmp
 | **libass** | MSYS2 MINGW64 | ASS/SSA subtitle parsing and rendering | **ISC License** | `apps/desktop/resources/LICENSES/libass-ISC.txt` |
 | **HarfBuzz** | MSYS2 MINGW64 | Complex CJK & Latin text shaping | **Old MIT License** | `apps/desktop/resources/LICENSES/HarfBuzz-MIT.txt` |
 | **FriBidi** | MSYS2 MINGW64 | Unicode bidirectional text layout | **LGPL-2.1-or-later** | `apps/desktop/resources/LICENSES/LGPL-2.1.txt` |
-| **libxml2** | MSYS2 MINGW64 | XML parsing for fontconfig / `libass` | **MIT License** | `apps/desktop/resources/LICENSES/HarfBuzz-MIT.txt` |
+| **libxml2** | MSYS2 MINGW64 | XML parsing for fontconfig / `libass` | **MIT License** | `apps/desktop/resources/LICENSES/libxml2-MIT.txt` |
 | **MinGW-w64 Runtime** (`libwinpthread-1.dll`, `libgcc_s_seh-1.dll`, `libstdc++-6.dll`) | MSYS2 MINGW64 | Windows shared GCC/C++ runtime DLLs | **ZPL-2.1** / Public Domain / **GCC Runtime Library Exception** | `apps/desktop/resources/LICENSES/THIRD_PARTY_NOTICES.md` |
 
 ### Required Upstream Attributions
@@ -45,7 +45,11 @@ Key direct open-source dependencies declared in `package.json`, `apps/cli/packag
 | **Model Context Protocol TypeScript SDK** (`@modelcontextprotocol/sdk`) | Local STDIO MCP server implementation | **MIT** |
 | **Commander** (`commander`) & **@inquirer/prompts** | CLI command routing and interactive prompts | **MIT** |
 | **Zod** (`zod`) & **yaml** | Schema validation and YAML parsing | **MIT** / **ISC** |
-| **Tailwind CSS** (`tailwindcss`) & **diff** | Styling utilities and structured field-level diff computation | **MIT** / **BSD-3-Clause** |
+| **Tailwind CSS** (`tailwindcss`, `@tailwindcss/vite`) & **diff** | Styling utilities and structured field-level diff computation | **MIT** / **BSD-3-Clause** |
+| **Class Variance Authority** (`class-variance-authority` `0.7.1`) | Component variant styling helper | **Apache-2.0** |
+| **clsx** (`clsx` `2.1.1`) & **tailwind-merge** (`tailwind-merge` `3.7.0`) | Conditional class composition and Tailwind class merging | **MIT** |
+| **react-markdown** (`react-markdown` `10.1.0`) & **remark-gfm** (`remark-gfm` `4.0.1`) | Markdown and GitHub Flavored Markdown rendering in Desktop workbench | **MIT** |
+| **fs-extra** (`fs-extra` `11.3.5`) | Cross-platform filesystem utilities for CLI | **MIT** |
 | **Geist Sans** (`@fontsource/geist-sans`) & **JetBrains Mono** (`@fontsource-variable/jetbrains-mono`) | Bundled UI and monospace code fonts | **SIL Open Font License 1.1 (OFL-1.1)** |
 | **TypeScript**, **Vitest**, **tsup**, **electron-vite**, **electron-builder** | Build, bundling, and automated test toolchain | **Apache-2.0** / **MIT** |
 
