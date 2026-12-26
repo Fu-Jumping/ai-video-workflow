@@ -1,5 +1,6 @@
 // V1 审核屏 —— 本地媒体文件的界面地址（经 avw-media:// 安全协议映射）。
 
+import { computeProjectMediaScopeToken } from "../../shared/media-scope.js";
 import { getOpenSummary } from "./session-store.js";
 
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:(?:[\\/]|$)/u;
@@ -65,32 +66,10 @@ function resolveRelativeFromAbsolute(normalizedPath: string, projectRootInput?: 
 
 const SAFE_CACHE_KEY_RE = /^[A-Za-z0-9._-]{1,64}$/u;
 
-function fnv1a32Hex(input: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i);
-    hash ^= code & 0xff;
-    hash = Math.imul(hash, 0x01000193);
-    if (code > 0xff) {
-      hash ^= (code >>> 8) & 0xff;
-      hash = Math.imul(hash, 0x01000193);
-    }
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-}
-
-function normalizeRootForScope(rawRoot: string): string {
-  const normalized = normalizePosixSlashes(rawRoot.trim()).replace(/\/+$/u, "");
-  if (!normalized || normalized.includes("\0")) return "";
-  return WINDOWS_DRIVE_PREFIX_RE.test(normalized) ? normalized.toLowerCase() : normalized;
-}
-
 /** 根据项目根路径生成稳定的 9 字符隔离令牌（`p<8位FNV-1a十六进制>`），隔离 Blink MemoryCache 跨项目同名地址。 */
 export function projectMediaScopeToken(projectRootInput?: string | null): string {
   const effectiveRoot = projectRootInput ?? getOpenSummary()?.projectRoot ?? "";
-  const normalized = normalizeRootForScope(effectiveRoot);
-  if (!normalized) return "";
-  return `p${fnv1a32Hex(normalized)}`;
+  return computeProjectMediaScopeToken(effectiveRoot);
 }
 
 /**

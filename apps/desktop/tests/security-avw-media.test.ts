@@ -297,16 +297,15 @@ describe("electron/media-protocol 四重校验（C-22）", () => {
     expect(abortedRange.headers.get("Cache-Control")).toBe("no-store");
     expect((await abortedRange.arrayBuffer()).byteLength).toBe(0);
 
-    // D05a-01: 仅对 Origin: null（file://）与白名单 allowedOrigins 回传精准 CORS 头，绝不回传 * 或信任外部站点
+    // D05a-01 & U-138: Origin: null 必须携带合法媒体 Sec-Fetch-Dest 才放行 CORS，缺省 Sec-Fetch-Dest 一律 fail-closed
     const corsHandler = createAvwMediaHandler({
       getProjectRoot: () => activeRoot,
       allowedOrigins: ["http://127.0.0.1:5173"],
     });
-    const nullOriginRes = await corsHandler(
+    const nullOriginNoDestRes = await corsHandler(
       new Request("avw-media://project/outputs/clip.mp4", { headers: { Origin: "null" } }),
     );
-    expect(nullOriginRes.headers.get("Access-Control-Allow-Origin")).toBe("null");
-    expect(nullOriginRes.headers.get("Vary")).toBe("Origin");
+    expect(nullOriginNoDestRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
 
     for (const allowedDest of ["image", "audio", "video", "track"]) {
       const res = await corsHandler(

@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rm, stat, type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+
+import { renameWithTransientRetry } from "./fs-transient-retry.js";
+import { recordInternalProjectWritePath } from "./project-write-lock.js";
 
 export type AtomicWriteMediaKind = "png" | "jpeg" | "webp" | "gif" | "mp4";
 
@@ -35,41 +38,6 @@ export interface AtomicWriteOptions {
 }
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-const TRANSIENT_RENAME_RETRY_DELAYS_MS = [15, 30, 60, 120, 250] as const;
-
-function isTransientRenameError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === "EBUSY" || code === "EPERM" || code === "EACCES";
-}
-
-function createCancelledWriteError(): Error & { code: string } {
-  const err = new Error("写入已取消。") as Error & { code: string };
-  err.code = "chat-cancelled";
-  return err;
-}
-
-async function renameWithRetry(
-  sourcePath: string,
-  targetPath: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    if (signal?.aborted) {
-      throw createCancelledWriteError();
-    }
-    try {
-      await rename(sourcePath, targetPath);
-      return;
-    } catch (error: unknown) {
-      if (!isTransientRenameError(error) || attempt >= TRANSIENT_RENAME_RETRY_DELAYS_MS.length) {
-        throw error;
-      }
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, TRANSIENT_RENAME_RETRY_DELAYS_MS[attempt]!);
-      });
-    }
-  }
-}
 
 function hasValidMediaHeader(buffer: Buffer, kind: AtomicWriteMediaKind): boolean {
   switch (kind) {
@@ -325,7 +293,13 @@ export async function atomicWriteFile(
     await handle.close();
     handle = null;
     await options?.beforeRename?.();
-    await renameWithRetry(tempPath, resolvedTarget, options?.signal);
+    if (options?.allowedRoot !== undefined) {
+      recordInternalProjectWritePath(options.allowedRoot, resolvedTarget);
+    }
+    await renameWithTransientRetry(tempPath, resolvedTarget, { signal: options?.signal });
+    if (options?.allowedRoot !== undefined) {
+      recordInternalProjectWritePath(options.allowedRoot, resolvedTarget);
+    }
   } catch (error: unknown) {
     if (handle !== null) {
       await handle.close().catch(() => undefined);

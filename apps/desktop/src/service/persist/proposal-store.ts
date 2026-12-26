@@ -4,27 +4,8 @@
 // E5 增 applying → pending：写入中途失败如实回退，已写部分保留）。
 // E5 扩展：writeResult 回执合同落位（写入执行器填充）；提案附属目录 <id>/（Q8 备份 + 迭代版本快照）
 // 与提案文件同目录，archived 迁移时随提案一并迁到 handled/<id>/；discussion 条目可挂目标文件。
-import { realpathSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-
-const TRANSIENT_RENAME_DELAYS_MS = [20, 40, 80, 160, 320] as const;
-
-async function renameWithTransientRetry(source: string, target: string): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await rename(source, target);
-      return;
-    } catch (error: unknown) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      const isTransient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
-      if (!isTransient || attempt >= TRANSIENT_RENAME_DELAYS_MS.length) {
-        throw error;
-      }
-      await new Promise<void>((resolve) => setTimeout(resolve, TRANSIENT_RENAME_DELAYS_MS[attempt]!));
-    }
-  }
-}
 
 import { z } from "zod";
 import type { ContentMode } from "cranefilm/lib/types";
@@ -37,24 +18,12 @@ import {
 import { renderProposal } from "./proposal-projection.js";
 import { safeProjectPath, writeProjection, type ProjectionReceipt } from "./human-projection.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
-// 同进程、同项目的提案仓独立串行队列（防止多实例并发分配重号 ID，同时不占项目写锁以避免外层持锁时自死锁）。
-const proposalStoreLockTails = new Map<string, Promise<unknown>>();
-function withProposalStoreLock<T>(projectRoot: string, operation: () => Promise<T>): Promise<T> {
-  let canonicalRoot: string;
-  try {
-    canonicalRoot = realpathSync(projectRoot);
-  } catch {
-    canonicalRoot = path.resolve(projectRoot);
-  }
-  const key = process.platform === "win32" ? canonicalRoot.toLowerCase() : canonicalRoot;
-  const next = (proposalStoreLockTails.get(key) ?? Promise.resolve()).then(operation, operation);
-  const settled = next.catch(() => undefined);
-  proposalStoreLockTails.set(key, settled);
-  void settled.finally(() => {
-    if (proposalStoreLockTails.get(key) === settled) proposalStoreLockTails.delete(key);
-  });
-  return next;
-}
+import { renameWithTransientRetry, rmWithTransientRetry } from "../project/fs-transient-retry.js";
+import { withProjectWriteLock } from "../project/project-write-lock.js";
+
+const PROPOSAL_WRITE_SCOPE_OPTIONS = {
+  scopePrefixes: [".cranefilm/proposals/"],
+} as const;
 
 /** 提案状态四态：pending -> applying -> archived | pending；pending -> stale（直写/后续修改使旧提案过期）。 */
 export type ProposalStatus = "pending" | "applying" | "archived" | "stale";
@@ -493,7 +462,7 @@ function parseProposalFile(content: string): ProposalRecord | null {
   return result.success ? result.data : null;
 }
 
-/** 兼容保留：使用同进程按项目共享的提案仓串行锁 `withProposalStoreLock`，避免多实例竞态且不与外层项目写锁死锁。 */
+/** 文件提案仓配置选项（写操作统一纳入可重入 `withProjectWriteLock`，按 `.cranefilm/proposals/` 作用域抑制自写回声）。 */
 export interface FileProposalStoreOptions {
   /** 时间源（测试注入以固定 id 日期段与时间戳；缺省取系统当前时间）。 */
   now?: () => Date;
@@ -593,7 +562,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
 
   return {
     async save(input: ProposalDraftInput): Promise<ProposalRecord> {
-      return withProposalStoreLock(projectRoot, async () => {
+      return withProjectWriteLock(projectRoot, async () => {
         await ensureDirectories();
         const timestamp = now();
         const dateSegment = formatLocalDate(timestamp);
@@ -646,7 +615,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
         });
         await project(validated);
         return validated;
-      });
+      }, PROPOSAL_WRITE_SCOPE_OPTIONS);
     },
 
     async get(id: string): Promise<ProposalRecord | null> {
@@ -663,7 +632,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
     },
 
     async transition(id: string, to: ProposalStatus): Promise<ProposalRecord> {
-      return withProposalStoreLock(projectRoot, async () => {
+      return withProjectWriteLock(projectRoot, async () => {
         const record = await findRecord(id);
         if (record === null) {
           throw new ProposalStoreError("not_found", `提案不存在：${id}`);
@@ -693,29 +662,29 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
             movedAttachment = true;
           } catch (error: unknown) {
             if ((error as { code?: string })?.code !== "ENOENT") {
-              await rm(handledProposalFile, { force: true }).catch(() => undefined);
+              await rmWithTransientRetry(handledProposalFile, { force: true }).catch(() => undefined);
               throw error;
             }
           }
           try {
-            await rm(path.join(pendingDir, proposalFileName(id)), { force: true });
+            await rmWithTransientRetry(path.join(pendingDir, proposalFileName(id)), { force: true });
           } catch (error: unknown) {
             if (movedAttachment) {
               await renameWithTransientRetry(attachmentTarget, attachmentSource).catch(() => undefined);
             }
-            await rm(handledProposalFile, { force: true }).catch(() => undefined);
+            await rmWithTransientRetry(handledProposalFile, { force: true }).catch(() => undefined);
             throw error;
           }
           const oldProjection = await safeProjectPath(projectRoot, path.join(AVW_PROPOSALS_PENDING_REL_DIR, id + ".md")).catch(() => null);
-          if (oldProjection !== null) await rm(oldProjection, { force: true }).catch(() => undefined);
+          if (oldProjection !== null) await rmWithTransientRetry(oldProjection, { force: true }).catch(() => undefined);
         }
         await project(validated);
         return validated;
-      });
+      }, PROPOSAL_WRITE_SCOPE_OPTIONS);
     },
 
     async update(id: string, updater: (record: ProposalRecord) => ProposalRecord, options?: ProposalUpdateOptions): Promise<ProposalRecord> {
-      return withProposalStoreLock(projectRoot, async () => {
+      return withProjectWriteLock(projectRoot, async () => {
         const record = await findRecord(id);
         if (record === null) {
           throw new ProposalStoreError("not_found", `提案不存在：${id}`);
@@ -737,7 +706,7 @@ export function createFileProposalStore(projectRoot: string, options?: FilePropo
         });
         await project(validated);
         return validated;
-      });
+      }, PROPOSAL_WRITE_SCOPE_OPTIONS);
     },
   };
 }

@@ -4,7 +4,7 @@
 // 这样 pack 模板、内容树骨架、AGENTS/IDE 同步与 CLI `init` 完全同源；成功后再用只读的
 // openProject 复验一次，保证「新建完立即可打开」不是靠巧合。
 // 所有失败折叠为 ProjectCreateError（错误码 + 人能处理的信息 + 做法），不裸崩。
-import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rmdir, stat, unlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -18,6 +18,7 @@ import { initOrReadReviewBaseline } from "cranefilm/lib/review-queue";
 import type { Ide, KeyframeMode, WorkflowProfile } from "cranefilm/lib/types";
 
 import { atomicWriteFile } from "./atomic-write.js";
+import { renameWithTransientRetry, unlinkWithTransientRetry } from "./fs-transient-retry.js";
 import { openProject } from "./open-project.js";
 
 export type StarterMode = "idea" | "outline" | "script";
@@ -309,7 +310,7 @@ async function removeTreeDepthFirst(dir: string): Promise<RemoveOutcome> {
   if (!(await collectRemovableTree(dir, files, dirs))) return "unsafe";
   let ok = true;
   for (const file of files) {
-    await unlink(file).catch(() => {
+    await unlinkWithTransientRetry(file).catch(() => {
       ok = false;
     });
   }
@@ -431,7 +432,7 @@ async function publishStagedProject(stagedProjectRoot: string, projectRoot: stri
   }
 
   try {
-    await rename(stagedProjectRoot, projectRoot);
+    await renameWithTransientRetry(stagedProjectRoot, projectRoot);
   } catch (error: unknown) {
     const restore = await restoreEmptyTargetDir(projectRoot);
     const message = error instanceof Error ? error.message : String(error);

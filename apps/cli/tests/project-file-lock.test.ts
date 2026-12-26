@@ -518,4 +518,82 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
     ).rejects.toThrow(/恢复锁路径异常/u);
     expect(Date.now() - startedAt).toBeLessThan(2_000);
   });
+
+  it("U-147: 锁释放后租约立即失效，锁内遗留的未 await 回调绝不复用旧锁权或误报反序锁错", async () => {
+    const root = await makeTempDir("avw-lock-u147-");
+    const lockPath = path.join(root, PROJECT_WRITE_LOCK_REL_PATH);
+    const events: string[] = [];
+
+    // 1) Level 1 锁内派发脱离的回调：外层返回后租约失效，必须排队等待新持锁者并重新创建 .write.lock
+    let triggerEscaped!: () => void;
+    const escapedGate = new Promise<void>((resolve) => {
+      triggerEscaped = resolve;
+    });
+    let escapedPromise!: Promise<void>;
+
+    await withProjectFileLock(root, "project-write", async () => {
+      expect(getHeldProjectFileLockLevels(root)).toEqual([1]);
+      escapedPromise = escapedGate.then(async () => {
+        expect(getHeldProjectFileLockLevels(root)).toEqual([]);
+        await withProjectFileLock(root, "project-write", async () => {
+          events.push("escaped:acquired");
+          expect(getHeldProjectFileLockLevels(root)).toEqual([1]);
+          expect(await fs.pathExists(lockPath)).toBe(true);
+        });
+      });
+    });
+
+    let releaseSecondHolder!: () => void;
+    const secondHolderGate = new Promise<void>((resolve) => {
+      releaseSecondHolder = resolve;
+    });
+    let secondHolderReady!: () => void;
+    const secondReadyPromise = new Promise<void>((resolve) => {
+      secondHolderReady = resolve;
+    });
+
+    const secondHolder = withProjectFileLock(root, "project-write", async () => {
+      events.push("holder2:acquired");
+      secondHolderReady();
+      await secondHolderGate;
+      events.push("holder2:releasing");
+    });
+    await secondReadyPromise;
+
+    triggerEscaped();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(events).toEqual(["holder2:acquired"]);
+
+    releaseSecondHolder();
+    await Promise.all([secondHolder, escapedPromise]);
+    expect(events).toEqual(["holder2:acquired", "holder2:releasing", "escaped:acquired"]);
+    expect(await fs.pathExists(lockPath)).toBe(false);
+
+    // 2) Level 2 锁内派发脱离的回调：Level 2 释放后请求 Level 1 绝不误抛 LockOrderViolationError
+    let triggerL2Escaped!: () => void;
+    const l2Gate = new Promise<void>((resolve) => {
+      triggerL2Escaped = resolve;
+    });
+    let l2EscapedPromise!: Promise<string>;
+
+    await withProjectFileLock(
+      root,
+      "review-queue",
+      async () => {
+        expect(getHeldProjectFileLockLevels(root)).toEqual([2]);
+        l2EscapedPromise = l2Gate.then(async () => {
+          expect(getHeldProjectFileLockLevels(root)).toEqual([]);
+          return withProjectFileLock(root, "project-write", async () => {
+            expect(getHeldProjectFileLockLevels(root)).toEqual([1]);
+            return "l1-after-l2-released-ok";
+          });
+        });
+      },
+      { createAvwIfMissing: false }
+    );
+
+    triggerL2Escaped();
+    await expect(l2EscapedPromise).resolves.toBe("l1-after-l2-released-ok");
+    expect(await fs.pathExists(lockPath)).toBe(false);
+  });
 });

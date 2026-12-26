@@ -8,11 +8,12 @@
 // - 追加失败静默：日志绝不阻断业务（写入/回执的成败不由日志决定）；
 // - 分工：tasks.jsonl = 任务层状态机快照（同 id 折叠取末行）；session-events.jsonl =
 //   会话/提案/写入/提问的事件审计流（无折叠，追加即事实）。
-import { appendFile, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { SESSION_EVENTS_FILE_NAME, sessionEventsPath } from "../persist/avw-paths.js";
 import { humanText } from "../persist/human-projection.js";
+import { renameWithTransientRetry, rmWithTransientRetry } from "../project/fs-transient-retry.js";
 import { redactSecrets } from "./secret-redactor.js";
 
 /** 会话日志文件名。 */
@@ -110,6 +111,12 @@ export type SessionLogEmitter = (event: SessionLogEvent) => void;
 export interface SessionLogOptions {
   maxBytes?: number;
   backups?: number;
+  /** 测试注入用轮转重试退避序列（毫秒）。 */
+  retryDelaysMs?: readonly number[];
+  /** 测试注入用 rename 替身。 */
+  renameImpl?: (sourcePath: string, targetPath: string) => Promise<void>;
+  /** 测试注入用 rm 替身。 */
+  rmImpl?: (targetPath: string, options?: { force?: boolean; recursive?: boolean }) => Promise<void>;
 }
 
 export interface SessionLog {
@@ -119,6 +126,70 @@ export interface SessionLog {
   emit: SessionLogEmitter;
   /** 等待当前已排队的写入全部落盘完成。 */
   flush(): Promise<void>;
+}
+
+function isStrictlyInsideRoot(realRoot: string, candidatePath: string): boolean {
+  const rootNorm = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
+  const candidateNorm = process.platform === "win32" ? candidatePath.toLowerCase() : candidatePath;
+  const rel = path.relative(rootNorm, candidateNorm);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
+ * 校验项目内 `.cranefilm` 目录及 `session-events.jsonl`（含 `.1`..`.backups` 轮转文件）均非符号链接且严格位于规范项目根内。
+ * 允许 `projectRoot` 本身是通过软链接/Windows 目录联结（Junction）打开的目录，但严禁根内任意日志目录或日志文件是符号链接。
+ */
+async function assertSafeSessionLogTargets(projectRoot: string, backups: number): Promise<string | null> {
+  const resolvedRoot = path.resolve(projectRoot);
+  let realRoot: string;
+  try {
+    realRoot = await realpath(resolvedRoot);
+  } catch {
+    return null;
+  }
+  const rootStat = await stat(realRoot).catch(() => null);
+  if (rootStat === null || !rootStat.isDirectory()) {
+    return null;
+  }
+
+  const safeFilePath = sessionEventsPath(realRoot);
+  const avwDir = path.dirname(safeFilePath);
+  try {
+    const avwStat = await lstat(avwDir);
+    if (avwStat.isSymbolicLink() || !avwStat.isDirectory()) {
+      return null;
+    }
+    const realAvw = await realpath(avwDir);
+    if (!isStrictlyInsideRoot(realRoot, realAvw)) {
+      return null;
+    }
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+      return null;
+    }
+  }
+
+  const candidates = [safeFilePath];
+  for (let index = 1; index <= backups; index += 1) {
+    candidates.push(`${safeFilePath}.${index}`);
+  }
+  for (const candidate of candidates) {
+    try {
+      const targetStat = await lstat(candidate);
+      if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+        return null;
+      }
+      const realCandidate = await realpath(candidate);
+      if (!isStrictlyInsideRoot(realRoot, realCandidate)) {
+        return null;
+      }
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+        return null;
+      }
+    }
+  }
+  return safeFilePath;
 }
 
 /** 创建会话日志发射器（每个打开的项目一个；写队列串行，事件顺序 = 发射顺序）。 */
@@ -144,24 +215,43 @@ export function createSessionLog(projectRoot: string, options: SessionLogOptions
       }
       queue = queue
         .then(async () => {
-          await mkdir(path.dirname(filePath), { recursive: true });
-          const currentSize = await stat(filePath)
-            .then((info) => info.size)
+          const safeFilePath = await assertSafeSessionLogTargets(projectRoot, backups);
+          if (safeFilePath === null) {
+            return;
+          }
+          await mkdir(path.dirname(safeFilePath), { recursive: true });
+          const verifiedFilePath = await assertSafeSessionLogTargets(projectRoot, backups);
+          if (verifiedFilePath === null) {
+            return;
+          }
+          const currentSize = await lstat(verifiedFilePath)
+            .then((info) => (info.isFile() && !info.isSymbolicLink() ? info.size : -1))
             .catch(() => 0);
+          if (currentSize < 0) {
+            return;
+          }
           if (currentSize > 0 && currentSize + Buffer.byteLength(entry) > maxBytes) {
-            await rm(`${filePath}.${backups}`, { force: true });
+            await rmWithTransientRetry(`${verifiedFilePath}.${backups}`, {
+              force: true,
+              ...(options.retryDelaysMs === undefined ? {} : { delaysMs: options.retryDelaysMs }),
+              ...(options.rmImpl === undefined ? {} : { rmImpl: options.rmImpl }),
+            });
             for (let index = backups - 1; index >= 1; index -= 1) {
-              await rename(`${filePath}.${index}`, `${filePath}.${index + 1}`).catch(
-                (error: NodeJS.ErrnoException) => {
-                  if (error.code !== "ENOENT") throw error;
-                },
-              );
+              await renameWithTransientRetry(`${verifiedFilePath}.${index}`, `${verifiedFilePath}.${index + 1}`, {
+                ...(options.retryDelaysMs === undefined ? {} : { delaysMs: options.retryDelaysMs }),
+                ...(options.renameImpl === undefined ? {} : { renameImpl: options.renameImpl }),
+              }).catch((error: NodeJS.ErrnoException) => {
+                if (error.code !== "ENOENT") throw error;
+              });
             }
-            await rename(filePath, `${filePath}.1`).catch((error: NodeJS.ErrnoException) => {
+            await renameWithTransientRetry(verifiedFilePath, `${verifiedFilePath}.1`, {
+              ...(options.retryDelaysMs === undefined ? {} : { delaysMs: options.retryDelaysMs }),
+              ...(options.renameImpl === undefined ? {} : { renameImpl: options.renameImpl }),
+            }).catch((error: NodeJS.ErrnoException) => {
               if (error.code !== "ENOENT") throw error;
             });
           }
-          await appendFile(filePath, entry, "utf8");
+          await appendFile(verifiedFilePath, entry, "utf8");
         })
         .catch(() => {
           /* 追加失败静默：日志绝不阻断业务。 */
@@ -179,9 +269,13 @@ export interface SessionLogReadResult {
 
 /** 读取会话日志全文；文件不存在视为空（零写入纪律：打开项目不产生该文件）。 */
 export async function readSessionEvents(projectRoot: string): Promise<SessionLogReadResult> {
+  const safeFilePath = await assertSafeSessionLogTargets(projectRoot, DEFAULT_SESSION_LOG_BACKUPS);
+  if (safeFilePath === null) {
+    return { lines: [], corruptLineCount: 0 };
+  }
   let raw: string;
   try {
-    raw = await readFile(sessionLogFilePath(projectRoot), "utf8");
+    raw = await readFile(safeFilePath, "utf8");
   } catch {
     return { lines: [], corruptLineCount: 0 };
   }

@@ -1,6 +1,10 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, open, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 export const REQUIRED_LICENSE_FILES = [
   "LGPL-2.1.txt",
@@ -15,16 +19,18 @@ export const REQUIRED_LICENSE_FILES = [
 ];
 
 const FORBIDDEN_UNPACKED_PATH_RE =
-  /(?:^|\/)(?:tests?|__tests__|fixtures?|node_modules|src|\.tmp)(?:\/|$)|\.map$|\.tsx?$|\.tmp$|renderer\/renderer\/index\.html$/iu;
+  /(?:^|\/)(?:tests?|__tests__|fixtures?|node_modules|src|\.tmp)(?:\/|$)|\.map$|\.tsx?$|\.tmp$|renderer\/renderer\/index\.html$|(?:^|\/)assets\/debug-/iu;
 const FORBIDDEN_EXECUTABLE_RE = /(?:^|\/)jycrypto\.exe$/iu;
 
-const FORBIDDEN_CODEC_BINARY_RE = /(?:lib)?x264|(?:lib)?x265|libfdk[-_]?aac|fdk-aac|libvidstab/iu;
+const FORBIDDEN_CODEC_BINARY_RE =
+  /(?:lib)?x264|(?:lib)?x265|libfdk[-_]?aac|fdk-aac|libvidstab|(?:lib)?postproc|(?:lib)?xvid|(?:lib)?faac/iu;
 const FORBIDDEN_BUILD_CONFIG_PATTERNS = [
   /--enable-gpl\b/iu,
   /--enable-nonfree\b/iu,
   /--enable-libx264\b/iu,
   /--enable-libx265\b/iu,
   /--enable-libfdk[-_]?aac\b/iu,
+  /--enable-postproc\b/iu,
   /\blibx264\b/iu,
   /\blibx265\b/iu,
   /\bx264\b/iu,
@@ -32,7 +38,14 @@ const FORBIDDEN_BUILD_CONFIG_PATTERNS = [
   /\blibfdk_aac\b/iu,
   /\bfdk-aac\b/iu,
   /\blibvidstab\b/iu,
+  /\b(?:lib)?postproc\b/iu,
+  /\blibxvid\b/iu,
+  /\blibfaac\b/iu,
 ];
+const FORBIDDEN_RUNTIME_ENCODER_RE = /\b(?:libx264|libx265|libfdk_aac|libxvid|libfaac)\b/iu;
+const CSP_DEV_ORIGIN_RE = /(?:ws|http):\/\/(?:127\.0\.0\.1|localhost|\[::1\])/iu;
+const CSP_FRAME_SRC_NONE_RE = /(?:^|;)\s*frame-src\s+'none'\s*(?:;|$)/iu;
+const CSP_OBJECT_SRC_NONE_RE = /(?:^|;)\s*object-src\s+'none'\s*(?:;|$)/iu;
 
 const SAFE_PLACEHOLDER_USERS = new Set([
   "example",
@@ -187,21 +200,53 @@ function collectAsarEntries(node, prefix, out) {
   }
 }
 
+function extractMetaCspContent(html) {
+  for (const match of html.matchAll(/<meta\b[^>]*>/giu)) {
+    const tag = match[0];
+    if (!/\bhttp-equiv\s*=\s*(?:"Content-Security-Policy"|'Content-Security-Policy')/iu.test(tag)) {
+      continue;
+    }
+    const contentMatch = tag.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu);
+    if (contentMatch) {
+      return contentMatch[1] ?? contentMatch[2] ?? "";
+    }
+  }
+  return null;
+}
+
+function auditProductionUiCsp(html, displayRel, problems) {
+  const csp = extractMetaCspContent(html);
+  if (csp === null || csp.trim().length === 0) {
+    problems.push(`生产入口页面缺少 Content-Security-Policy 声明：${displayRel}`);
+    return;
+  }
+  if (CSP_DEV_ORIGIN_RE.test(csp)) {
+    problems.push(`生产入口页面 CSP 仍包含本地研发服务器连接源：${displayRel}`);
+  }
+  if (!CSP_FRAME_SRC_NONE_RE.test(csp)) {
+    problems.push(`生产入口页面 CSP 缺少 frame-src 'none'：${displayRel}`);
+  }
+  if (!CSP_OBJECT_SRC_NONE_RE.test(csp)) {
+    problems.push(`生产入口页面 CSP 缺少 object-src 'none'：${displayRel}`);
+  }
+}
+
 async function scanAsarArchive(asarPath, problems) {
   const asarFiles = [];
+  const capturedTexts = new Map();
   let handle;
   try {
     const fileStat = await stat(asarPath);
     if (!fileStat.isFile() || fileStat.size < 16) {
       problems.push(`app.asar 文件无效或过小：${asarPath}`);
-      return asarFiles;
+      return { asarFiles, capturedTexts };
     }
     handle = await open(asarPath, "r");
     const sizeBuf = Buffer.alloc(8);
     const sizeRead = await handle.read(sizeBuf, 0, 8, 0);
     if (sizeRead.bytesRead !== 8) {
       problems.push("app.asar 无法读取头部长度");
-      return asarFiles;
+      return { asarFiles, capturedTexts };
     }
     const sizePayloadLen = sizeBuf.readUInt32LE(0);
     const headerSize = sizeBuf.readUInt32LE(4);
@@ -212,19 +257,19 @@ async function scanAsarArchive(asarPath, problems) {
       8 + headerSize > fileStat.size
     ) {
       problems.push("app.asar 头部长度非法或已截断");
-      return asarFiles;
+      return { asarFiles, capturedTexts };
     }
 
     const headerBuf = Buffer.alloc(headerSize);
     const headerRead = await handle.read(headerBuf, 0, headerSize, 8);
     if (headerRead.bytesRead !== headerSize) {
       problems.push("app.asar 无法读取完整头部");
-      return asarFiles;
+      return { asarFiles, capturedTexts };
     }
     const jsonSize = headerBuf.readUInt32LE(4);
     if (jsonSize < 2 || 8 + jsonSize > headerSize) {
       problems.push("app.asar 头部 JSON 长度非法");
-      return asarFiles;
+      return { asarFiles, capturedTexts };
     }
 
     let headerJson;
@@ -232,7 +277,7 @@ async function scanAsarArchive(asarPath, problems) {
       headerJson = JSON.parse(headerBuf.subarray(8, 8 + jsonSize).toString("utf8"));
     } catch {
       problems.push("app.asar 头部 JSON 解析失败");
-      return asarFiles;
+      return { asarFiles, capturedTexts };
     }
 
     const dataBaseOffset = 8 + headerSize;
@@ -281,6 +326,9 @@ async function scanAsarArchive(asarPath, problems) {
       }
       if (contentBuf.includes(0)) continue;
       const content = contentBuf.toString("utf8");
+      if (entry.relPath === "out/renderer/ui/index.html") {
+        capturedTexts.set(entry.relPath, content);
+      }
       findPersonalPathLeaks(content, displayRel, problems);
     }
   } catch (error) {
@@ -290,7 +338,7 @@ async function scanAsarArchive(asarPath, problems) {
       await handle.close().catch(() => undefined);
     }
   }
-  return asarFiles;
+  return { asarFiles, capturedTexts };
 }
 
 const CORE_FFMPEG_DLL_GROUPS = [
@@ -305,7 +353,20 @@ const CORE_FFMPEG_DLL_GROUPS = [
   ["libfreetype-", "freetype"],
   ["libfribidi-", "fribidi"],
   ["libharfbuzz-", "harfbuzz"],
+  ["libxml2-"],
+  ["libwinpthread-"],
+  ["libgcc_s_seh-"],
+  ["libstdc++-"],
 ];
+
+async function defaultExecFfmpeg(exePath, args) {
+  const { stdout, stderr } = await execFileAsync(exePath, args, {
+    timeout: 10_000,
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+  });
+  return `${stdout ?? ""}\n${stderr ?? ""}`;
+}
 
 /**
  * 审计解包运行目录 / 安装包目录。
@@ -317,6 +378,9 @@ export async function auditUnpackedRuntime(directory, options = {}) {
   const requireLicenses = options.requireLicenses === true;
   const requireFfmpegConfig = options.requireFfmpegConfig === true;
   const requireFfmpegBinaries = options.requireFfmpegBinaries === true;
+  const verifyFfmpegRuntime =
+    options.verifyFfmpegRuntime ?? (requireFfmpegBinaries && process.platform === "win32");
+  const execFfmpeg = options.execFfmpeg ?? defaultExecFfmpeg;
 
   if (!existsSync(directory)) {
     return {
@@ -374,8 +438,10 @@ export async function auditUnpackedRuntime(directory, options = {}) {
   if (requireReleaseResources) {
     for (const requiredFile of [
       "resources/app.asar",
+      "resources/app.asar.unpacked/out/main/main.js",
       "resources/app.asar.unpacked/out/main/service-child.mjs",
       "resources/app.asar.unpacked/out/main/mcp-entry.mjs",
+      "resources/icon.png",
       "resources/packs/official-ai-video/pack.yaml",
       "resources/WORKFLOW_OVERVIEW.md",
     ]) {
@@ -393,8 +459,27 @@ export async function auditUnpackedRuntime(directory, options = {}) {
   }
 
   let asarFiles = [];
+  let asarCapturedTexts = new Map();
   if (fileSet.has("resources/app.asar")) {
-    asarFiles = await scanAsarArchive(path.join(directory, "resources", "app.asar"), problems);
+    const scanResult = await scanAsarArchive(path.join(directory, "resources", "app.asar"), problems);
+    asarFiles = scanResult.asarFiles;
+    asarCapturedTexts = scanResult.capturedTexts;
+    if (requireReleaseResources) {
+      const asarFileSet = new Set(asarFiles);
+      for (const requiredAsarEntry of [
+        "package.json",
+        "out/preload/preload.cjs",
+        "out/renderer/ui/index.html",
+      ]) {
+        if (!asarFileSet.has(requiredAsarEntry)) {
+          problems.push(`app.asar 缺少必需发布产物：resources/app.asar/${requiredAsarEntry}`);
+        }
+      }
+      const uiIndexHtml = asarCapturedTexts.get("out/renderer/ui/index.html");
+      if (uiIndexHtml !== undefined) {
+        auditProductionUiCsp(uiIndexHtml, "resources/app.asar/out/renderer/ui/index.html", problems);
+      }
+    }
   }
 
   if (requireLicenses) {
@@ -469,7 +554,15 @@ export async function auditUnpackedRuntime(directory, options = {}) {
   if (requireFfmpegBinaries) {
     const binPrefix = "resources/ffmpeg/win32-x64/bin/";
     const fontsPrefix = "resources/ffmpeg/win32-x64/fonts/";
-    if (!fileSet.has(`${binPrefix}ffmpeg.exe`)) {
+    const buildConfigRel = "resources/ffmpeg/win32-x64/BUILD_CONFIG.txt";
+    if (fileSet.has(buildConfigRel)) {
+      const configText = await readFile(path.join(directory, buildConfigRel), "utf8");
+      if (/^\s*STATUS\s*=\s*ci-staged-at-release\s*$/imu.test(configText)) {
+        problems.push(`BUILD_CONFIG.txt 仍为未构建占位状态（STATUS=ci-staged-at-release），不可随正式 FFmpeg 二进制发布：${buildConfigRel}`);
+      }
+    }
+    const hasFfmpegExe = fileSet.has(`${binPrefix}ffmpeg.exe`);
+    if (!hasFfmpegExe) {
       problems.push(`缺少随包 FFmpeg 可执行文件：${binPrefix}ffmpeg.exe`);
     }
     const binDllNames = files
@@ -491,6 +584,28 @@ export async function auditUnpackedRuntime(directory, options = {}) {
     );
     if (!hasBundledFont) {
       problems.push(`缺少随包中文字体文件（${fontsPrefix}*.otf|*.ttf）`);
+    }
+    if (verifyFfmpegRuntime && hasFfmpegExe) {
+      const ffmpegExePath = path.join(directory, "resources", "ffmpeg", "win32-x64", "bin", "ffmpeg.exe");
+      try {
+        const buildconfOut = await execFfmpeg(ffmpegExePath, ["-hide_banner", "-buildconf"]);
+        if (!buildconfOut.includes("--disable-gpl") || !buildconfOut.includes("--disable-nonfree")) {
+          problems.push("随包 ffmpeg.exe -buildconf 缺少必需纯 LGPL 编译参数（--disable-gpl / --disable-nonfree）");
+        }
+        for (const forbiddenPattern of FORBIDDEN_BUILD_CONFIG_PATTERNS) {
+          if (forbiddenPattern.test(buildconfOut)) {
+            problems.push(`随包 ffmpeg.exe -buildconf 检测到禁止的 GPL/nonfree 标记（${forbiddenPattern.source}）`);
+          }
+        }
+        const encodersOut = await execFfmpeg(ffmpegExePath, ["-hide_banner", "-encoders"]);
+        if (FORBIDDEN_RUNTIME_ENCODER_RE.test(encodersOut)) {
+          problems.push("随包 ffmpeg.exe -encoders 检测到禁止的非 LGPL 编码器（libx264/libx265/libfdk_aac/libxvid/libfaac）");
+        }
+      } catch (error) {
+        problems.push(
+          `随包 ffmpeg.exe 运行时纯 LGPL 核验失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
   }
 

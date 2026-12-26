@@ -1,5 +1,5 @@
 import type { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -272,28 +272,37 @@ function trustedEvent(): { sender: unknown; senderFrame: unknown } {
     ) => Promise<ApiRequestResult>;
     const revealHandler = handlers.get(IPC.revealProject) as (_event: unknown) => Promise<boolean>;
 
-    const projectRoot = path.join(directory, "demo-project");
+    const projectRootRaw = path.join(directory, "demo-project");
+    await mkdir(projectRootRaw, { recursive: true });
+    const projectRoot = await realpath(projectRootRaw);
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: { projectRoot } } });
     await apiHandler(trustedEvent(), "POST", "/api/project/open", { path: projectRoot });
     await expect(revealHandler(trustedEvent())).resolves.toBe(true);
     expect(harness.openPath).toHaveBeenLastCalledWith(projectRoot);
 
-    // 模拟子进程意外退出并自动重启就绪
+    // 模拟子进程意外退出并自动重启就绪（U-143：清零项目根同时清理渲染层缓存，移除未注册 IPC 与 executeJavaScript）
     const childOpts = harness.startServiceChildCalls[0];
     expect(childOpts).toBeDefined();
+    harness.sessionClearCache.mockClear();
+    harness.webContentsSend.mockClear();
     childOpts!.onExit?.({ code: 1, signal: null, restartScheduled: true, uptimeMs: 1200 });
     await expect(revealHandler(trustedEvent())).resolves.toBe(false);
+    await vi.waitFor(() => expect(harness.sessionClearCache).toHaveBeenCalledTimes(1));
 
-    // 恢复打开一次再测试重启通知清空 + 通知渲染层
+    // 恢复打开一次再测试重启通知清空 + 清缓存后 reload，严禁发送未注册通道或 executeJavaScript
     harness.apiRequest.mockResolvedValueOnce({ status: 200, body: { ok: true, data: { projectRoot } } });
     await apiHandler(trustedEvent(), "POST", "/api/project/open", { path: projectRoot });
     await expect(revealHandler(trustedEvent())).resolves.toBe(true);
 
+    harness.sessionClearCache.mockClear();
+    harness.webContentsSend.mockClear();
     childOpts!.onDiagnostic?.("service-ready", { port: 42002 });
     await expect(revealHandler(trustedEvent())).resolves.toBe(false);
-    expect(harness.webContentsSend).toHaveBeenCalledWith("desktop:service-restarted", { port: 42002 });
-    expect(harness.webContentsExecuteJavaScript).toHaveBeenCalled();
-    expect(harness.webContentsReload).toHaveBeenCalled();
+    await vi.waitFor(() => expect(harness.webContentsReload).toHaveBeenCalledTimes(1));
+    expect(harness.sessionClearCache).toHaveBeenCalledTimes(1);
+    expect(harness.webContentsSend).toHaveBeenCalledWith(IPC.clearRendererCache);
+    expect(harness.webContentsSend).not.toHaveBeenCalledWith("desktop:service-restarted", expect.anything());
+    expect(harness.webContentsExecuteJavaScript).not.toHaveBeenCalled();
   });
 
   it("U1-02: 切换打开项目时清理渲染层 session HTTP 缓存（clearCache 异常容错不阻断打开）", async () => {
@@ -348,7 +357,9 @@ function trustedEvent(): { sender: unknown; senderFrame: unknown } {
     ) => Promise<ApiRequestResult>;
     const revealHandler = handlers.get(IPC.revealProject) as (_event: unknown) => Promise<boolean>;
 
-    const projectA = path.join(directory, "project-race-a");
+    const projectARaw = path.join(directory, "project-race-a");
+    await mkdir(projectARaw, { recursive: true });
+    const projectA = await realpath(projectARaw);
     let resolveStaleNotOpen!: (res: ApiRequestResult) => void;
     const stalePromise = new Promise<ApiRequestResult>((resolve) => {
       resolveStaleNotOpen = resolve;

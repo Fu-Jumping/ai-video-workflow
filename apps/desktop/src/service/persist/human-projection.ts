@@ -52,7 +52,7 @@ export function humanText(value: unknown): string {
     .replace(/file:\/\/[^\s"'<>|，；、。）)]+/giu, "[本机路径已隐藏]")
     .replace(/(?<![A-Za-z0-9:/._-])~[\\/][^\r\n<>"'|、；，。）]*/gu, "[本机路径已隐藏]")
     .replace(/(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\\\\)[^\r\n<>"'|、；，。）]*/gu, "[本机路径已隐藏]")
-    .replace(/(?<![\p{L}\p{N}.:/])\/(?:[^\s/<>"'|、；，。）]+\/)*[^\s/<>"'|、；，。）]+/gu, "[本机路径已隐藏]")
+    .replace(/(?<![\p{L}\p{N}.:/_\-)\]）】])\/(?:[^\s/<>"'|、；，。）]+\/)*[^\s/<>"'|、；，。）)]+/gu, "[本机路径已隐藏]")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu, "");
   if (HOST_USERNAME_PATTERN !== null) {
     result = result.replace(HOST_USERNAME_PATTERN, "[本机用户已隐藏]");

@@ -106,22 +106,36 @@ async function writeTestAsar(asarPath: string, entries: Record<string, string>):
   await writeFile(asarPath, Buffer.concat([sizeBuf, headerBuf, ...chunks]));
 }
 
+const VALID_PRODUCTION_UI_HTML = [
+  "<!doctype html>",
+  '<html lang="zh-CN"><head>',
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: avw-media:; media-src \'self\' avw-media: blob:; frame-src \'none\'; object-src \'none\'; connect-src \'self\'" />',
+  "</head><body>AVW</body></html>\n",
+].join("");
+
 async function seedValidUnpackedBundle(rootDir: string, options: { withBinaries?: boolean } = {}): Promise<void> {
   await mkdir(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main"), { recursive: true });
+  await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "main.js"), "export {};\n", "utf8");
   await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "service-child.mjs"), "export {};\n", "utf8");
   await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "mcp-entry.mjs"), "export {};\n", "utf8");
+  await writeFile(path.join(rootDir, "resources", "icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   await writeTestAsar(path.join(rootDir, "resources", "app.asar"), {
     "package.json": JSON.stringify({ name: "cranefilm-desktop", version: "0.1.0" }),
-    "out/renderer/ui/index.html": "<!doctype html><html><body>AVW</body></html>\n",
+    "out/preload/preload.cjs": "module.exports = {};\n",
+    "out/renderer/ui/index.html": VALID_PRODUCTION_UI_HTML,
   });
   await mkdir(path.join(rootDir, "resources", "packs", "official-ai-video"), { recursive: true });
   await writeFile(path.join(rootDir, "resources", "packs", "official-ai-video", "pack.yaml"), "id: official-ai-video\n", "utf8");
   await writeFile(path.join(rootDir, "resources", "WORKFLOW_OVERVIEW.md"), "# Workflow\n", "utf8");
   await cp(path.join(desktopRoot, "resources", "LICENSES"), path.join(rootDir, "resources", "LICENSES"), { recursive: true });
   await mkdir(path.join(rootDir, "resources", "ffmpeg", "win32-x64"), { recursive: true });
-  await cp(
-    path.join(desktopRoot, "resources", "ffmpeg", "win32-x64", "BUILD_CONFIG.txt"),
+  const baseBuildConfig = await readFile(path.join(desktopRoot, "resources", "ffmpeg", "win32-x64", "BUILD_CONFIG.txt"), "utf8");
+  await writeFile(
     path.join(rootDir, "resources", "ffmpeg", "win32-x64", "BUILD_CONFIG.txt"),
+    options.withBinaries
+      ? baseBuildConfig.replace("STATUS=ci-staged-at-release", "STATUS=ci-built-shared-lgpl")
+      : baseBuildConfig,
+    "utf8",
   );
   if (options.withBinaries) {
     const binDir = path.join(rootDir, "resources", "ffmpeg", "win32-x64", "bin");
@@ -141,6 +155,10 @@ async function seedValidUnpackedBundle(rootDir: string, options: { withBinaries?
       "libfreetype-6.dll",
       "libfribidi-0.dll",
       "libharfbuzz-0.dll",
+      "libxml2-2.dll",
+      "libwinpthread-1.dll",
+      "libgcc_s_seh-1.dll",
+      "libstdc++-6.dll",
     ]) {
       await writeFile(path.join(binDir, dll), "dll-stub", "utf8");
     }
@@ -244,9 +262,11 @@ describe("B4 · C-27 9 项法定许可与纯 LGPL 构建配置", () => {
       scripts: Record<string, string>;
     };
     expect(desktopPkg.scripts["desktop:dist"]).toContain(
-      "electron-builder --win --dir --x64 && node ./scripts/run-packaging-audit.mjs --require-ffmpeg-binaries && electron-builder --win nsis --x64 --prepackaged release/win-unpacked",
+      "electron-builder --win --dir --x64 --publish never && node ./scripts/run-packaging-audit.mjs --require-ffmpeg-binaries && electron-builder --win nsis --x64 --prepackaged release/win-unpacked --publish never",
     );
+    expect(desktopPkg.scripts["desktop:dist:dir"]).toContain("--publish never");
     expect(desktopPkg.scripts["desktop:dist:dir"]).toContain("--require-ffmpeg-binaries");
+    expect(desktopPkg.scripts["desktop:dist:dev-no-ffmpeg"]).toContain("--publish never");
     expect(desktopPkg.scripts["desktop:audit-package"]).toContain("--require-ffmpeg-binaries");
 
     const ci = await readFile(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8");
@@ -486,12 +506,12 @@ describe("B4 · C-28 auditReleaseDirectory 强门禁与 CLI 审计脚本", () =>
   it("完整合法解包目录放行；缺许可、含 GPL 标记、非法扩展名、个人路径与缺 DLL/字体全部阻断", async () => {
     const cleanDir = await makeTempDir("avw-b4-audit-ok-");
     await seedValidUnpackedBundle(cleanDir, { withBinaries: true });
-    const okAudit = await auditReleaseDirectory(cleanDir, { requireFfmpegBinaries: true });
+    const okAudit = await auditReleaseDirectory(cleanDir, { requireFfmpegBinaries: true, verifyFfmpegRuntime: false });
     expect(okAudit.problems).toEqual([]);
 
     // CLI runner exits 0
     const scriptPath = path.join(desktopRoot, "scripts", "run-packaging-audit.mjs");
-    expect(() => execFileSync(process.execPath, [scriptPath, "--dir", cleanDir, "--require-ffmpeg-binaries"], { stdio: "pipe" })).not.toThrow();
+    expect(() => execFileSync(process.execPath, [scriptPath, "--dir", cleanDir, "--require-ffmpeg-binaries", "--skip-ffmpeg-runtime-probe"], { stdio: "pipe" })).not.toThrow();
 
     // Missing unpacked mcp-entry.mjs
     const missingMcpDir = await makeTempDir("avw-b4-audit-nomcp-");
@@ -523,7 +543,7 @@ describe("B4 · C-28 auditReleaseDirectory 强门禁与 CLI 审计脚本", () =>
       "const msg = '请检查剪映版本目录（形如 …\\\\JianyingPro\\\\11.6.0.14552）';\n",
       "utf8",
     );
-    expect((await auditReleaseDirectory(hintDir, { requireFfmpegBinaries: true })).problems).toEqual([]);
+    expect((await auditReleaseDirectory(hintDir, { requireFfmpegBinaries: true, verifyFfmpegRuntime: false })).problems).toEqual([]);
 
     // Forbidden binaries & leak strings (including drive-prefixed JianyingPro version leak)
     const dirtyDir = await makeTempDir("avw-b4-audit-dirty-");
@@ -536,7 +556,7 @@ describe("B4 · C-28 auditReleaseDirectory 强门禁与 CLI 审计脚本", () =>
       ["C:", "software", "media", "jianying", "JianyingPro", "11.6.0.14552"].join("\\"),
     ].join(" and ");
     await writeFile(path.join(dirtyDir, "resources", "app.asar.unpacked", "out", "main", "leak.js"), leakLine, "utf8");
-    const dirtyRes = await auditReleaseDirectory(dirtyDir, { requireFfmpegBinaries: true });
+    const dirtyRes = await auditReleaseDirectory(dirtyDir, { requireFfmpegBinaries: true, verifyFfmpegRuntime: false });
     expect(dirtyRes.problems.length).toBeGreaterThanOrEqual(4);
     expect(dirtyRes.problems.join("\n")).toContain("个人剪映版本路径");
     expect(() => execFileSync(process.execPath, [scriptPath, "--dir", dirtyDir], { stdio: "pipe" })).toThrow();
@@ -547,7 +567,7 @@ describe("B4 · C-28 auditReleaseDirectory 强门禁与 CLI 审计脚本", () =>
     await rm(path.join(missingBinDir, "resources", "ffmpeg", "win32-x64", "bin", "avcodec-61.dll"));
     await rm(path.join(missingBinDir, "resources", "ffmpeg", "win32-x64", "bin", "libass-9.dll"));
     await rm(path.join(missingBinDir, "resources", "ffmpeg", "win32-x64", "fonts", "NotoSansCJKsc-Regular.otf"));
-    const noBinRes = await auditReleaseDirectory(missingBinDir, { requireFfmpegBinaries: true });
+    const noBinRes = await auditReleaseDirectory(missingBinDir, { requireFfmpegBinaries: true, verifyFfmpegRuntime: false });
     expect(noBinRes.problems.join("\n")).toContain("avcodec-*.dll");
     expect(noBinRes.problems.join("\n")).toContain("libass-*.dll");
     expect(noBinRes.problems.join("\n")).toContain("fonts/");

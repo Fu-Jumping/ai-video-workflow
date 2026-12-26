@@ -35,7 +35,7 @@ win:
     - target: nsis
       arch:
         - x64
-  signAndEditExecutable: false
+  forceCodeSigning: false
 nsis:
   oneClick: true
   perMachine: false
@@ -47,5 +47,3 @@ asar: true
 asarUnpack:
   - out/main/**
 npmRebuild: false
-electronDownload:
-  mirror: https://npmmirror.com/mirrors/electron/

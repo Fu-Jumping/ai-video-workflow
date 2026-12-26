@@ -266,10 +266,11 @@ describe("app.ts 主进程导航拦截、openExternalUrl 与 selectFiles IPC", (
       filters: [{ name: "图片", extensions: [".PNG", "jpg", "../bad"] }],
     });
     expect(picked).toEqual(["E:/proj/a.png", "E:/proj/b.jpg"]);
+    // U-172: mock app omits OS locale, so empty-OS fallback resolves to "en" ("图片" -> "Images").
     expect(harness.showOpenDialog).toHaveBeenCalledWith(expect.any(Object), {
       title: "挑选参考图",
       properties: ["openFile", "multiSelections"],
-      filters: [{ name: "图片", extensions: ["png", "jpg"] }],
+      filters: [{ name: "Images", extensions: ["png", "jpg"] }],
     });
 
     harness.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: ["E:/proj/ignored.png"] });

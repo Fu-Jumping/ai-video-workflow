@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { assembleContentTree } from "cranefilm/lib/content-assemble";
 import { readStructureDraft, readStructureReceipt, saveStructureDraft, saveStructureReceipt, structureStorePath, type StructureReceipt } from "../persist/structure-edit-store.js";
 import { AVW_STRUCTURE_DRAFT_REL_PATH, AVW_STRUCTURE_EDITS_BACKUPS_REL_DIR } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "./atomic-write.js";
+import { unlinkWithTransientRetry } from "./fs-transient-retry.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { buildStructureFilePlan, type StructureFileChange } from "./structure-file-plan.js";
 import { previewStructureEdit, relatedDraftIds, structureOperationsSchema, type StructureOperation, type StructurePreview } from "./structure-impact.js";
@@ -165,7 +166,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
           if (await readOptional(root, change.relPath) !== expected.get(change.relPath)) throw new Error("写入前文件指纹漂移，拒绝覆盖。");
           await hooks.beforeWrite?.(change.relPath);
           const destination = await structureStorePath(root, change.relPath);
-          if (change.after === null) await unlink(destination);
+          if (change.after === null) await unlinkWithTransientRetry(destination);
           else await atomicWriteFile(destination, change.after, { allowedRoot: realRoot });
           await hooks.afterWrite?.(change.relPath);
           if (await readOptional(root, change.relPath) !== change.after) throw new Error("写后文件校验不一致。");
@@ -220,7 +221,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
         await save();
         const draft = await readStructureDraft(root);
         if (draft?.baselineFingerprint === preview.oldSnapshot.fingerprint) {
-          await unlink(await structureStorePath(root, AVW_STRUCTURE_DRAFT_REL_PATH));
+          await unlinkWithTransientRetry(await structureStorePath(root, AVW_STRUCTURE_DRAFT_REL_PATH), { ignoreEnoent: true });
         }
       } catch (error) {
         if (receipt.status !== "success") {
@@ -284,7 +285,7 @@ export function createStructureEditor(root: string, hooks: StructureEditorHooks 
           await hooks.beforeRestoreWrite?.(file.relPath);
           const destination = await structureStorePath(root, file.relPath);
           const before = backups.get(file.relPath);
-          if (before === undefined) await unlink(destination);
+          if (before === undefined) await unlinkWithTransientRetry(destination);
           else await atomicWriteFile(destination, before, { allowedRoot: realRoot });
           const actual = await readOptional(root, file.relPath);
           if ((actual === null ? null : structureHash(actual)) !== file.beforeSha256) throw new Error("恢复后文件指纹不一致。 ");

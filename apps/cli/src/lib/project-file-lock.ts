@@ -76,7 +76,11 @@ export class LockOrderViolationError extends Error {
   }
 }
 
-const heldLocksStorage = new AsyncLocalStorage<Map<string, Set<ProjectFileLockLevel>>>();
+interface ProjectFileLockLease {
+  active: boolean;
+}
+
+const heldLocksStorage = new AsyncLocalStorage<Map<string, Map<ProjectFileLockLevel, ProjectFileLockLease>>>();
 const inProcessQueues = new Map<string, Promise<void>>();
 
 const LOCK_CLEANUP_RETRY_DELAYS_MS = [15, 30, 60, 120, 250] as const;
@@ -146,12 +150,25 @@ function defaultIsPidAlive(pid: number): boolean {
   }
 }
 
+function activeLevelsForProject(
+  store: Map<string, Map<ProjectFileLockLevel, ProjectFileLockLease>> | undefined,
+  key: string
+): ProjectFileLockLevel[] {
+  const held = store?.get(key);
+  if (!held || held.size === 0) return [];
+  const levels: ProjectFileLockLevel[] = [];
+  for (const [level, lease] of held.entries()) {
+    if (lease.active) {
+      levels.push(level);
+    }
+  }
+  return levels.sort((a, b) => a - b);
+}
+
 /** 供诊断与测试查询当前异步调用链在指定项目上已持有的锁级列表。 */
 export function getHeldProjectFileLockLevels(projectRoot: string): ProjectFileLockLevel[] {
   const { key } = canonicalizeProjectRoot(projectRoot);
-  const held = heldLocksStorage.getStore()?.get(key);
-  if (!held || held.size === 0) return [];
-  return [...held].sort((a, b) => a - b);
+  return activeLevelsForProject(heldLocksStorage.getStore(), key);
 }
 
 async function withInProcessLevelQueue<T>(
@@ -469,19 +486,28 @@ async function tryRecoverStaleLock(
 }
 
 function buildNextHeldMap(
-  currentMap: Map<string, Set<ProjectFileLockLevel>> | undefined,
+  currentMap: Map<string, Map<ProjectFileLockLevel, ProjectFileLockLease>> | undefined,
   key: string,
-  level: ProjectFileLockLevel
-): Map<string, Set<ProjectFileLockLevel>> {
-  const nextMap = new Map<string, Set<ProjectFileLockLevel>>();
+  level: ProjectFileLockLevel,
+  lease: ProjectFileLockLease
+): Map<string, Map<ProjectFileLockLevel, ProjectFileLockLease>> {
+  const nextMap = new Map<string, Map<ProjectFileLockLevel, ProjectFileLockLease>>();
   if (currentMap) {
     for (const [entryKey, levels] of currentMap.entries()) {
-      nextMap.set(entryKey, new Set(levels));
+      const activeEntries = new Map<ProjectFileLockLevel, ProjectFileLockLease>();
+      for (const [heldLevel, heldLease] of levels.entries()) {
+        if (heldLease.active) {
+          activeEntries.set(heldLevel, heldLease);
+        }
+      }
+      if (activeEntries.size > 0) {
+        nextMap.set(entryKey, activeEntries);
+      }
     }
   }
-  const existingSet = nextMap.get(key) ?? new Set<ProjectFileLockLevel>();
-  existingSet.add(level);
-  nextMap.set(key, existingSet);
+  const existingForProject = nextMap.get(key) ?? new Map<ProjectFileLockLevel, ProjectFileLockLease>();
+  existingForProject.set(level, lease);
+  nextMap.set(key, existingForProject);
   return nextMap;
 }
 
@@ -523,13 +549,13 @@ export async function withProjectFileLock<T>(
   const level = PROJECT_FILE_LOCK_LEVEL[kind];
   const { resolvedRoot, key } = canonicalizeProjectRoot(resolvedInputRoot);
   const currentMap = heldLocksStorage.getStore();
-  const heldOnProject = currentMap?.get(key);
+  const heldLevels = activeLevelsForProject(currentMap, key);
 
-  if (heldOnProject?.has(level)) {
+  if (heldLevels.includes(level)) {
     return fn();
   }
-  if (level === 1 && heldOnProject?.has(2)) {
-    throw new LockOrderViolationError(resolvedRoot, [...heldOnProject].sort((a, b) => a - b), kind, level);
+  if (level === 1 && heldLevels.includes(2)) {
+    throw new LockOrderViolationError(resolvedRoot, heldLevels, kind, level);
   }
 
   const createAvwIfMissing = options.createAvwIfMissing ?? true;
@@ -542,10 +568,18 @@ export async function withProjectFileLock<T>(
   const queueKey = `${key}#L${level}`;
 
   return withInProcessLevelQueue(queueKey, async () => {
-    const nextMap = buildNextHeldMap(currentMap, key, level);
+    const runWithActiveLease = async (): Promise<T> => {
+      const lease: ProjectFileLockLease = { active: true };
+      const nextMap = buildNextHeldMap(currentMap, key, level, lease);
+      try {
+        return await heldLocksStorage.run(nextMap, fn);
+      } finally {
+        lease.active = false;
+      }
+    };
     const avwState = await ensureSafeAvwDir(resolvedRoot, createAvwIfMissing);
     if (!avwState.exists) {
-      return heldLocksStorage.run(nextMap, fn);
+      return await runWithActiveLease();
     }
 
     const lockPath = path.join(avwState.avwDir, LOCK_FILE_NAME_BY_KIND[kind]);
@@ -604,11 +638,11 @@ export async function withProjectFileLock<T>(
               createdAvwDir = createdAvwDir || retried.created;
               continue;
             }
-            return heldLocksStorage.run(nextMap, fn);
+            return await runWithActiveLease();
           } else if (code === "ENOENT" && !createAvwIfMissing) {
             const rechecked = await ensureSafeAvwDir(resolvedRoot, false);
             if (!rechecked.exists) {
-              return heldLocksStorage.run(nextMap, fn);
+              return await runWithActiveLease();
             }
             if (Date.now() >= deadline) {
               throw error;
@@ -663,7 +697,7 @@ export async function withProjectFileLock<T>(
       heartbeatTimer?.unref?.();
 
       try {
-        return await heldLocksStorage.run(nextMap, fn);
+        return await runWithActiveLease();
       } finally {
         released = true;
         if (heartbeatTimer !== null) {

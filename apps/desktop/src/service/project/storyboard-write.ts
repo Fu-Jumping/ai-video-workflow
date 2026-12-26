@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath } from "node:fs/promises";
+import { mkdir, readFile, realpath, rmdir } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
@@ -22,6 +22,7 @@ import { AVW_STRUCTURE_EDITS_BACKUPS_REL_DIR, resolveAvwSafePath, SNAPSHOTS_DIR_
 import { saveStoryboardReceipt, type StoryboardReceipt } from "../persist/storyboard-edit-store.js";
 import { structureStorePath } from "../persist/structure-edit-store.js";
 import { atomicWriteFile } from "./atomic-write.js";
+import { unlinkWithTransientRetry } from "./fs-transient-retry.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { autoZoneRanges } from "./diff-engine.js";
 import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
@@ -1111,6 +1112,46 @@ function findShotView(view: Awaited<ReturnType<typeof readStoryboardReview>>, sh
   return null;
 }
 
+export interface StoryboardRefWriteOptions {
+  beforeWriteFile?: (relPath: string, index: number) => void | Promise<void>;
+}
+
+function normalizeRelPathKey(relPath: string): string {
+  return relPath.replace(/\\/gu, "/").replace(/^\.\/+/u, "");
+}
+
+function assertExpectedFileSha256(
+  fileTexts: ReadonlyArray<{ relPath: string; before: string }>,
+  expectedFileSha256: Readonly<Record<string, string>> | undefined,
+): void {
+  if (expectedFileSha256 === undefined) return;
+  const actualByPath = new Map<string, string>();
+  for (const entry of fileTexts) {
+    actualByPath.set(normalizeRelPathKey(entry.relPath), structureHash(entry.before));
+  }
+  for (const [rawRelPath, expectedHash] of Object.entries(expectedFileSha256)) {
+    const relPath = normalizeRelPathKey(rawRelPath);
+    const actualHash = actualByPath.get(relPath);
+    if (actualHash === undefined || actualHash !== expectedHash) {
+      throw new StoryboardEditError(
+        "storyboard-conflict",
+        `${relPath} 已被外部修改，请重新读取后再保存；当前草稿未写入。`,
+      );
+    }
+  }
+}
+
+async function cleanupCreatedSettingIfAny(realRoot: string, createdSettingRelPath: string | null): Promise<void> {
+  if (createdSettingRelPath === null) return;
+  const createdAbs = await structureStorePath(realRoot, createdSettingRelPath).catch(() => null);
+  if (createdAbs === null) return;
+  await unlinkWithTransientRetry(createdAbs, { ignoreEnoent: true }).catch(() => undefined);
+  const parentDir = path.dirname(createdAbs);
+  if (parentDir !== realRoot) {
+    await rmdir(parentDir).catch(() => undefined);
+  }
+}
+
 export const storyboardResolveDanglingInputSchema = z.object({
   shotId: z.string().min(1).max(120),
   danglingRef: z.string().min(1).max(240),
@@ -1119,6 +1160,7 @@ export const storyboardResolveDanglingInputSchema = z.object({
   targetEntityId: z.string().regex(/^(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}$/u).optional(),
   createCategory: z.enum(["character", "scene", "prop", "style"]).optional(),
   createName: z.string().trim().min(1).max(120).optional(),
+  expectedFileSha256: z.record(z.string().min(1).max(300), digest).optional(),
 }).strict();
 
 export type StoryboardResolveDanglingInput = z.infer<typeof storyboardResolveDanglingInputSchema>;
@@ -1231,6 +1273,7 @@ export async function resolveDanglingSettingRef(
   projectRoot: string,
   snapshot: ProjectSnapshot,
   rawInput: unknown,
+  options?: StoryboardRefWriteOptions,
 ): Promise<StoryboardResolveDanglingResult> {
   const parsed = storyboardResolveDanglingInputSchema.safeParse(rawInput);
   if (!parsed.success) {
@@ -1244,6 +1287,7 @@ export async function resolveDanglingSettingRef(
     const catalogBefore = await scanStep2SettingsCatalog(root);
     let resolvedEntityId: string | null = null;
     let resolvedName = stripLegacyOrDisplayName(input.danglingRef, input.displayName);
+    let createdSettingRelPath: string | null = null;
 
     const fallbackLegacyNames: string[] = [];
     if (input.displayName?.trim()) fallbackLegacyNames.push(input.displayName.trim());
@@ -1256,6 +1300,7 @@ export async function resolveDanglingSettingRef(
       const before = await readOptional(root, relPath);
       if (before !== null) fileTexts.push({ relPath, before });
     }
+    assertExpectedFileSha256(fileTexts, input.expectedFileSha256);
 
     if (input.action === "rebind") {
       if (!input.targetEntityId) {
@@ -1287,9 +1332,15 @@ export async function resolveDanglingSettingRef(
       }
       const category = input.createCategory ?? inferTopLevelCategoryFromDangling(input.danglingRef);
       const createName = input.createName?.trim() || resolvedName;
-      const created = await createStep2SettingEntryUnlocked(root, { category, name: createName });
+      const created = await createStep2SettingEntryUnlocked(root, {
+        category,
+        name: createName,
+        skipAssemble: true,
+        skipCascade: true,
+      });
       resolvedEntityId = created.entity.entityId;
       resolvedName = created.entity.name;
+      createdSettingRelPath = created.relPath;
     }
 
     const pendingWrites: Array<{ relPath: string; before: string; after: string; replacementCount: number }> = [];
@@ -1313,40 +1364,60 @@ export async function resolveDanglingSettingRef(
     }
 
     const realRoot = await realpath(root);
-    const snapshotId = `dangling-${Date.now()}-${randomUUID().slice(0, 8)}`;
-    const snapshotAbs = resolveAvwSafePath(realRoot, SNAPSHOTS_DIR_NAME, "dangling-resolve", `${snapshotId}.json`);
-    const snapshotRelPath = path.relative(realRoot, snapshotAbs).replace(/\\/gu, "/");
-    await mkdir(path.dirname(snapshotAbs), { recursive: true });
-    await atomicWriteFile(
-      snapshotAbs,
-      `${JSON.stringify({
-        schemaVersion: 1,
-        snapshotId,
-        createdAt: new Date().toISOString(),
-        shotId: input.shotId,
-        action: input.action,
-        danglingRef: input.danglingRef,
-        resolvedEntityId,
-        resolvedName,
-        files: pendingWrites.map((item) => ({
-          relPath: item.relPath,
-          beforeSha256: structureHash(item.before),
-          afterSha256: structureHash(item.after),
-          contentBefore: item.before,
-        })),
-      }, null, 2)}\n`,
-      { allowedRoot: realRoot },
-    );
+    const writtenFiles: Array<{ dest: string; relPath: string; before: string }> = [];
+    let snapshotRelPath = "";
+    try {
+      const snapshotId = `dangling-${Date.now()}-${randomUUID().slice(0, 8)}`;
+      const snapshotAbs = resolveAvwSafePath(realRoot, SNAPSHOTS_DIR_NAME, "dangling-resolve", `${snapshotId}.json`);
+      snapshotRelPath = path.relative(realRoot, snapshotAbs).replace(/\\/gu, "/");
+      await mkdir(path.dirname(snapshotAbs), { recursive: true });
+      await atomicWriteFile(
+        snapshotAbs,
+        `${JSON.stringify({
+          schemaVersion: 1,
+          snapshotId,
+          createdAt: new Date().toISOString(),
+          shotId: input.shotId,
+          action: input.action,
+          danglingRef: input.danglingRef,
+          resolvedEntityId,
+          resolvedName,
+          files: pendingWrites.map((item) => ({
+            relPath: item.relPath,
+            beforeSha256: structureHash(item.before),
+            afterSha256: structureHash(item.after),
+            contentBefore: item.before,
+          })),
+        }, null, 2)}\n`,
+        { allowedRoot: realRoot },
+      );
 
-    for (const item of pendingWrites) {
-      const dest = await structureStorePath(root, item.relPath);
-      await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
+      for (const [index, item] of pendingWrites.entries()) {
+        const dest = await structureStorePath(root, item.relPath);
+        await options?.beforeWriteFile?.(item.relPath, index);
+        await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
+        writtenFiles.push({ dest, relPath: item.relPath, before: item.before });
+      }
+    } catch (error: unknown) {
+      for (let i = writtenFiles.length - 1; i >= 0; i -= 1) {
+        const entry = writtenFiles[i]!;
+        await atomicWriteFile(entry.dest, entry.before, { allowedRoot: realRoot }).catch(() => undefined);
+      }
+      await cleanupCreatedSettingIfAny(realRoot, createdSettingRelPath);
+      if (error instanceof StoryboardEditError) {
+        throw error;
+      }
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new StoryboardEditError("storyboard-write-failed", `写入失败，已撤销本次变更：${msg}`);
     }
 
     if (pendingWrites.length > 0 || input.action === "create-setting") {
       const assembled = await assembleContentTree(root);
       const filtered = filterAssembledTouchedPaths({
-        modifiedSourceRelPaths: pendingWrites.map((item) => item.relPath),
+        modifiedSourceRelPaths: [
+          ...pendingWrites.map((item) => item.relPath),
+          ...(createdSettingRelPath !== null ? [createdSettingRelPath] : []),
+        ],
         deletedDerivedRelPaths: [],
         assembleResult: assembled,
       });
@@ -1384,6 +1455,7 @@ export const storyboardSettingRefInputSchema = z.object({
   segmentRelPath: z.string().min(1).max(300).optional(),
   storyboardNumber: z.number().int().positive().max(6).optional(),
   storyboardId: z.string().min(1).max(80).optional(),
+  expectedFileSha256: z.record(z.string().min(1).max(300), digest).optional(),
 }).strict();
 
 export type StoryboardSettingRefInput = z.infer<typeof storyboardSettingRefInputSchema>;
@@ -1502,6 +1574,7 @@ export async function updateShotSettingRef(
   projectRoot: string,
   snapshot: ProjectSnapshot,
   rawInput: unknown,
+  options?: StoryboardRefWriteOptions,
 ): Promise<StoryboardSettingRefResult> {
   const parsed = storyboardSettingRefInputSchema.safeParse(rawInput);
   if (!parsed.success) {
@@ -1517,6 +1590,16 @@ export async function updateShotSettingRef(
 
     if (input.action === "bind" && entity === undefined) {
       throw new StoryboardEditError("storyboard-setting-missing", "第 2 步设定库里找不到要绑定的世界设定。");
+    }
+
+    if (input.expectedFileSha256 !== undefined) {
+      const fileRelPaths = [...new Set([shot.relPath, ...shot.storyboards.map((entry) => entry.relPath)])];
+      const fileTexts: Array<{ relPath: string; before: string }> = [];
+      for (const relPath of fileRelPaths) {
+        const before = await readOptional(root, relPath);
+        if (before !== null) fileTexts.push({ relPath, before });
+      }
+      assertExpectedFileSha256(fileTexts, input.expectedFileSha256);
     }
 
     const pendingWrites: Array<{ relPath: string; before: string; after: string; changeCount: number }> = [];
@@ -1614,33 +1697,48 @@ export async function updateShotSettingRef(
     let snapshotRelPath: string | null = null;
     if (pendingWrites.length > 0) {
       const realRoot = await realpath(root);
-      const snapshotId = `setting-ref-${Date.now()}-${randomUUID().slice(0, 8)}`;
-      const snapshotAbs = resolveAvwSafePath(realRoot, SNAPSHOTS_DIR_NAME, "storyboard-refs", `${snapshotId}.json`);
-      snapshotRelPath = path.relative(realRoot, snapshotAbs).replace(/\\/gu, "/");
-      await mkdir(path.dirname(snapshotAbs), { recursive: true });
-      await atomicWriteFile(
-        snapshotAbs,
-        `${JSON.stringify({
-          schemaVersion: 1,
-          snapshotId,
-          createdAt: new Date().toISOString(),
-          shotId: input.shotId,
-          action: input.action,
-          entityId: input.entityId,
-          entityName: entity?.name ?? "",
-          files: pendingWrites.map((item) => ({
-            relPath: item.relPath,
-            beforeSha256: structureHash(item.before),
-            afterSha256: structureHash(item.after),
-            contentBefore: item.before,
-          })),
-        }, null, 2)}\n`,
-        { allowedRoot: realRoot },
-      );
+      const writtenFiles: Array<{ dest: string; relPath: string; before: string }> = [];
+      try {
+        const snapshotId = `setting-ref-${Date.now()}-${randomUUID().slice(0, 8)}`;
+        const snapshotAbs = resolveAvwSafePath(realRoot, SNAPSHOTS_DIR_NAME, "storyboard-refs", `${snapshotId}.json`);
+        snapshotRelPath = path.relative(realRoot, snapshotAbs).replace(/\\/gu, "/");
+        await mkdir(path.dirname(snapshotAbs), { recursive: true });
+        await atomicWriteFile(
+          snapshotAbs,
+          `${JSON.stringify({
+            schemaVersion: 1,
+            snapshotId,
+            createdAt: new Date().toISOString(),
+            shotId: input.shotId,
+            action: input.action,
+            entityId: input.entityId,
+            entityName: entity?.name ?? "",
+            files: pendingWrites.map((item) => ({
+              relPath: item.relPath,
+              beforeSha256: structureHash(item.before),
+              afterSha256: structureHash(item.after),
+              contentBefore: item.before,
+            })),
+          }, null, 2)}\n`,
+          { allowedRoot: realRoot },
+        );
 
-      for (const item of pendingWrites) {
-        const dest = await structureStorePath(root, item.relPath);
-        await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
+        for (const [index, item] of pendingWrites.entries()) {
+          const dest = await structureStorePath(root, item.relPath);
+          await options?.beforeWriteFile?.(item.relPath, index);
+          await atomicWriteFile(dest, item.after, { allowedRoot: realRoot });
+          writtenFiles.push({ dest, relPath: item.relPath, before: item.before });
+        }
+      } catch (error: unknown) {
+        for (let i = writtenFiles.length - 1; i >= 0; i -= 1) {
+          const entry = writtenFiles[i]!;
+          await atomicWriteFile(entry.dest, entry.before, { allowedRoot: realRoot }).catch(() => undefined);
+        }
+        if (error instanceof StoryboardEditError) {
+          throw error;
+        }
+        const msg = error instanceof Error ? error.message : String(error);
+        throw new StoryboardEditError("storyboard-write-failed", `写入失败，已撤销本次变更：${msg}`);
       }
       const assembled = await assembleContentTree(root);
       const filtered = filterAssembledTouchedPaths({

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { lstat, readdir, readFile, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
@@ -26,6 +26,7 @@ import {
 } from "cranefilm/lib/setting-models";
 import { assertSafeAvwSegment, resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "./atomic-write.js";
+import { renameWithTransientRetry, unlinkWithTransientRetry } from "./fs-transient-retry.js";
 import { syncBaselineAfterDesktopWrite } from "./external-review-service.js";
 import { applyCascadeImpactUnlocked, findShotsReferencingEntity } from "./cascade-engine.js";
 import { autoZoneRanges, sha256Of } from "./diff-engine.js";
@@ -1036,7 +1037,7 @@ function rewriteShotOverridesObject(
 
 async function renamePathSafe(fromAbs: string, toAbs: string, label: string): Promise<void> {
   try {
-    await rename(fromAbs, toAbs);
+    await renameWithTransientRetry(fromAbs, toAbs);
   } catch (error: unknown) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     if (code === "EBUSY" || code === "EPERM" || code === "EACCES") {
@@ -1060,7 +1061,7 @@ async function renamePathCaseAware(fromAbs: string, toAbs: string, label: string
   try {
     await renamePathSafe(tempAbs, toAbs, label);
   } catch (error) {
-    await rename(tempAbs, fromAbs).catch(() => undefined);
+    await renameWithTransientRetry(tempAbs, fromAbs).catch(() => undefined);
     throw error;
   }
 }
@@ -2215,7 +2216,7 @@ export async function restoreSettingRenameSnapshot(
         if (entry.previous !== null) {
           await atomicWriteFile(entry.absPath, entry.previous, { allowedRoot: root }).catch(() => undefined);
         } else {
-          await unlink(entry.absPath).catch(() => undefined);
+          await unlinkWithTransientRetry(entry.absPath, { ignoreEnoent: true }).catch(() => undefined);
         }
       }
       if (dirRestored && dirRename !== undefined) {

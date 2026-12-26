@@ -1,5 +1,5 @@
 import type { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -161,7 +161,8 @@ it("P-3 启动弹窗挂靠主窗口，用户关闭后清除存根，下次启动
   try {
     await launch();
     expect(harness.windows).toHaveLength(1);
-    expect(harness.showMessageBox).toHaveBeenCalledExactlyOnceWith(harness.windows[0], expect.objectContaining({ title: "核对上次运行" }));
+    // U-172: mock app omits OS locale, so empty-OS fallback resolves to "en" (matching locales.ts).
+    expect(harness.showMessageBox).toHaveBeenCalledExactlyOnceWith(harness.windows[0], expect.objectContaining({ title: "Review Previous Session" }));
     expect(await readRuntimeIncident(directory)).toMatchObject({ kind: "renderer-gone" });
   } finally {
     closeDialog();
@@ -209,8 +210,12 @@ it.each(["success", "failure"])("P-1 旧新建 $0 晚到时资源管理器仍打
     (_event: unknown, method: string, endpoint: string) => Promise<ApiRequestResult>;
   const reveal = harness.handle.mock.calls.find(([channel]) => channel === IPC.revealProject)?.[1] as
     (_event: unknown) => Promise<boolean>;
-  const rootA = "E:/late-A";
-  const rootB = "E:/active-B";
+  const rootARaw = path.join(directory, "late-A");
+  const rootBRaw = path.join(directory, "active-B");
+  await mkdir(rootARaw, { recursive: true });
+  await mkdir(rootBRaw, { recursive: true });
+  const rootA = await realpath(rootARaw);
+  const rootB = await realpath(rootBRaw);
   let finishOld!: (result: ApiRequestResult) => void;
   const oldResponse = new Promise<ApiRequestResult>(resolve => { finishOld = resolve; });
   harness.apiRequest.mockReturnValueOnce(oldResponse)

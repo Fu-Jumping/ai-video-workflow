@@ -482,7 +482,8 @@ export async function createAiVideoMcpServer(options: CreateAiVideoMcpServerOpti
   return server;
 }
 
-export async function startMcpServer(options: CreateAiVideoMcpServerOptions): Promise<void> {
+export async function startMcpServer(options: CreateAiVideoMcpServerOptions): Promise<McpServer> {
   const server = await createAiVideoMcpServer(options);
   await server.connect(new StdioServerTransport());
+  return server;
 }

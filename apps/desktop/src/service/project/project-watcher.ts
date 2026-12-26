@@ -6,7 +6,7 @@
 import { watch as fsWatch, type FSWatcher } from "node:fs";
 import path from "node:path";
 
-import { isInternalProjectWriteActive } from "./project-write-lock.js";
+import { isInternalProjectWriteSuppressed } from "./project-write-lock.js";
 
 export type ProjectFilesChangedCategory =
   | "review-queue"
@@ -30,10 +30,12 @@ export interface ProjectWatcherOptions {
   onChange: (event: ProjectFilesChangedEvent) => void;
   /** 合并防抖窗口（毫秒，默认 350）。 */
   debounceMs?: number;
+  /** 连续事件时的最长等待上限（毫秒，默认 1500；<= 0 时不启用上限）。 */
+  maxWaitMs?: number;
   /** 单次事件最多携带的去重相对路径数（默认 30）。 */
   maxRelPaths?: number;
-  /** 自写抑制判定（默认耦合 project-write-lock 的活跃写计数 + 300ms 宽限期）。 */
-  isSuppressed?: () => boolean;
+  /** 自写抑制判定（默认耦合 project-write-lock 的按路径/前缀抑制与 300ms 宽限期）。 */
+  isSuppressed?: (relPath: string) => boolean;
   /** 测试注入用 fs.watch 替身。 */
   watchImpl?: typeof fsWatch;
 }
@@ -44,6 +46,7 @@ export interface ProjectWatcherHandle {
 }
 
 export const DEFAULT_WATCHER_DEBOUNCE_MS = 350;
+export const DEFAULT_WATCHER_MAX_WAIT_MS = 1_500;
 export const DEFAULT_WATCHER_MAX_REL_PATHS = 30;
 
 const IGNORED_TOP_LEVEL_DIRS_LOWER: ReadonlySet<string> = new Set([
@@ -210,27 +213,37 @@ export function classifyProjectWatchedRelPath(
 export function createProjectWatcher(options: ProjectWatcherOptions): ProjectWatcherHandle {
   const resolvedRoot = path.resolve(options.projectRoot);
   const debounceMs = options.debounceMs ?? DEFAULT_WATCHER_DEBOUNCE_MS;
+  const maxWaitMs = options.maxWaitMs ?? Math.max(DEFAULT_WATCHER_MAX_WAIT_MS, debounceMs);
   const maxRelPaths = options.maxRelPaths ?? DEFAULT_WATCHER_MAX_REL_PATHS;
-  const isSuppressed = options.isSuppressed ?? (() => isInternalProjectWriteActive(resolvedRoot));
+  const isSuppressed = options.isSuppressed ?? ((relPath: string) => isInternalProjectWriteSuppressed(resolvedRoot, relPath));
   const watchImpl = options.watchImpl ?? fsWatch;
 
   let closed = false;
   let watcher: FSWatcher | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
   const pendingCategories = new Set<ProjectFilesChangedCategory>();
   const pendingRelPaths = new Set<string>();
 
-  const clearTimer = (): void => {
+  const clearDebounceTimer = (): void => {
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
     }
   };
 
+  const clearTimers = (): void => {
+    clearDebounceTimer();
+    if (maxWaitTimer !== null) {
+      clearTimeout(maxWaitTimer);
+      maxWaitTimer = null;
+    }
+  };
+
   const close = (): void => {
     if (closed) return;
     closed = true;
-    clearTimer();
+    clearTimers();
     pendingCategories.clear();
     pendingRelPaths.clear();
     const activeWatcher = watcher;
@@ -245,7 +258,7 @@ export function createProjectWatcher(options: ProjectWatcherOptions): ProjectWat
   };
 
   const flush = (): void => {
-    debounceTimer = null;
+    clearTimers();
     if (closed || pendingCategories.size === 0) return;
     const categories = CATEGORY_ORDER.filter((cat) => pendingCategories.has(cat));
     const relPaths = [...pendingRelPaths];
@@ -269,16 +282,22 @@ export function createProjectWatcher(options: ProjectWatcherOptions): ProjectWat
     const filename = typeof rawFilename === "string" ? rawFilename : rawFilename.toString("utf8");
     const classified = classifyProjectWatchedRelPath(filename);
     if (classified === null) return;
-    if (isSuppressed()) return;
+    if (isSuppressed(classified.relPath)) return;
 
+    const wasEmpty = pendingCategories.size === 0;
     pendingCategories.add(classified.category);
     if (pendingRelPaths.size < maxRelPaths) {
       pendingRelPaths.add(classified.relPath);
     }
 
-    clearTimer();
+    clearDebounceTimer();
     debounceTimer = setTimeout(flush, debounceMs);
     debounceTimer.unref?.();
+
+    if (wasEmpty && maxWaitMs > 0 && maxWaitTimer === null) {
+      maxWaitTimer = setTimeout(flush, maxWaitMs);
+      maxWaitTimer.unref?.();
+    }
   };
 
   try {

@@ -54,27 +54,41 @@ async function writeTestAsar(asarPath: string, entries: Record<string, string>):
   await writeFile(asarPath, Buffer.concat([sizeBuf, headerBuf, ...chunks]));
 }
 
+const PRODUCTION_UI_HTML = [
+  "<!doctype html>",
+  '<html lang="zh-CN"><head>',
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: avw-media:; media-src \'self\' avw-media: blob:; frame-src \'none\'; object-src \'none\'; connect-src \'self\'" />',
+  "</head><body>CraneFilm</body></html>\n",
+].join("");
+
 async function seedTempRelease(
   rootDir: string,
   options: { withFfmpegBinaries?: boolean; asarEntries?: Record<string, string> } = {},
 ): Promise<void> {
   await mkdir(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main"), { recursive: true });
+  await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "main.js"), "export {};\n", "utf8");
   await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "service-child.mjs"), "export {};\n", "utf8");
   await writeFile(path.join(rootDir, "resources", "app.asar.unpacked", "out", "main", "mcp-entry.mjs"), "export {};\n", "utf8");
+  await writeFile(path.join(rootDir, "resources", "icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   await mkdir(path.join(rootDir, "resources", "packs", "official-ai-video"), { recursive: true });
   await writeFile(path.join(rootDir, "resources", "packs", "official-ai-video", "pack.yaml"), "id: official-ai-video\n", "utf8");
   await writeFile(path.join(rootDir, "resources", "WORKFLOW_OVERVIEW.md"), "# Workflow\n", "utf8");
   await cp(path.join(desktopRoot, "resources", "LICENSES"), path.join(rootDir, "resources", "LICENSES"), { recursive: true });
   await mkdir(path.join(rootDir, "resources", "ffmpeg", "win32-x64"), { recursive: true });
-  await cp(
-    path.join(desktopRoot, "resources", "ffmpeg", "win32-x64", "BUILD_CONFIG.txt"),
+  const baseBuildConfig = await readFile(path.join(desktopRoot, "resources", "ffmpeg", "win32-x64", "BUILD_CONFIG.txt"), "utf8");
+  await writeFile(
     path.join(rootDir, "resources", "ffmpeg", "win32-x64", "BUILD_CONFIG.txt"),
+    options.withFfmpegBinaries
+      ? baseBuildConfig.replace("STATUS=ci-staged-at-release", "STATUS=ci-built-shared-lgpl")
+      : baseBuildConfig,
+    "utf8",
   );
   await writeTestAsar(
     path.join(rootDir, "resources", "app.asar"),
     options.asarEntries ?? {
       "package.json": JSON.stringify({ name: "cranefilm-desktop", version: "0.1.0" }),
-      "out/renderer/ui/index.html": "<!doctype html><html><body>CraneFilm</body></html>\n",
+      "out/preload/preload.cjs": "module.exports = {};\n",
+      "out/renderer/ui/index.html": PRODUCTION_UI_HTML,
       "out/renderer/assets/ui.js": "export const placeholder = 'C:\\\\Users\\\\example\\\\demo';\n",
     },
   );
@@ -96,6 +110,10 @@ async function seedTempRelease(
       "libfreetype-6.dll",
       "libfribidi-0.dll",
       "libharfbuzz-0.dll",
+      "libxml2-2.dll",
+      "libwinpthread-1.dll",
+      "libgcc_s_seh-1.dll",
+      "libstdc++-6.dll",
     ]) {
       await writeFile(path.join(binDir, dll), "dll-stub", "utf8");
     }
@@ -103,37 +121,39 @@ async function seedTempRelease(
   }
 }
 
-describe("F-P1-48: app.asar 内容扫描与 --require-ffmpeg-binaries 13 项强制门禁", () => {
-  it("缺失 FFmpeg/DLL/字体时 --require-ffmpeg-binaries 精确报出 13 项缺失问题并退出非零", async () => {
+describe("F-P1-48 & U-141: app.asar 内容扫描与 --require-ffmpeg-binaries 18 项强制门禁", () => {
+  it("缺失 FFmpeg/DLL/字体与占位 STATUS 时 --require-ffmpeg-binaries 精确报出 18 项问题并退出非零", async () => {
     const missingDir = await makeTempDir("avw-r6b-missing-ffmpeg-");
     await seedTempRelease(missingDir, { withFfmpegBinaries: false });
-    const audit = await auditReleaseDirectory(missingDir, { requireFfmpegBinaries: true });
-    expect(audit.problems).toHaveLength(13);
+    const audit = await auditReleaseDirectory(missingDir, { requireFfmpegBinaries: true, verifyFfmpegRuntime: false });
+    expect(audit.problems).toHaveLength(18);
+    expect(audit.problems.join("\n")).toContain("STATUS=ci-staged-at-release");
     expect(audit.problems.join("\n")).toContain("ffmpeg.exe");
     expect(audit.problems.join("\n")).toContain("avcodec-*.dll");
+    expect(audit.problems.join("\n")).toContain("libxml2-*.dll");
     expect(audit.problems.join("\n")).toContain("fonts/*.otf|*.ttf");
 
     const scriptPath = path.join(desktopRoot, "scripts", "run-packaging-audit.mjs");
     expect(() =>
-      execFileSync(process.execPath, [scriptPath, "--dir", missingDir, "--require-ffmpeg-binaries"], { stdio: "pipe" }),
+      execFileSync(process.execPath, [scriptPath, "--dir", missingDir, "--require-ffmpeg-binaries", "--skip-ffmpeg-runtime-probe"], { stdio: "pipe" }),
     ).toThrow();
   });
 
-  it("隔离临时目录补齐全部 13 项二进制/字体 + 洁净 app.asar 时 --require-ffmpeg-binaries 返回退出码 0", async () => {
+  it("隔离临时目录补齐全部 17 项二进制/字体 + 洁净 app.asar 时 --require-ffmpeg-binaries 返回退出码 0", async () => {
     const completeDir = await makeTempDir("avw-r6b-complete-ffmpeg-");
     await seedTempRelease(completeDir, { withFfmpegBinaries: true });
-    const audit = await auditReleaseDirectory(completeDir, { requireFfmpegBinaries: true });
+    const audit = await auditReleaseDirectory(completeDir, { requireFfmpegBinaries: true, verifyFfmpegRuntime: false });
     expect(audit.problems).toEqual([]);
     expect(audit.asarFiles).toContain("out/renderer/ui/index.html");
 
     const scriptPath = path.join(desktopRoot, "scripts", "run-packaging-audit.mjs");
     expect(() =>
-      execFileSync(process.execPath, [scriptPath, "--dir", completeDir, "--require-ffmpeg-binaries"], { stdio: "pipe" }),
+      execFileSync(process.execPath, [scriptPath, "--dir", completeDir, "--require-ffmpeg-binaries", "--skip-ffmpeg-runtime-probe"], { stdio: "pipe" }),
     ).not.toThrow();
 
     // P1-1: 缺失解包后的 out/main/mcp-entry.mjs 时发布审计必须阻断
     await rm(path.join(completeDir, "resources", "app.asar.unpacked", "out", "main", "mcp-entry.mjs"));
-    const missingMcpAudit = await auditReleaseDirectory(completeDir, { requireFfmpegBinaries: true });
+    const missingMcpAudit = await auditReleaseDirectory(completeDir, { requireFfmpegBinaries: true, verifyFfmpegRuntime: false });
     expect(missingMcpAudit.problems.join("\n")).toContain("resources/app.asar.unpacked/out/main/mcp-entry.mjs");
   });
 
@@ -145,13 +165,14 @@ describe("F-P1-48: app.asar 内容扫描与 --require-ffmpeg-binaries 13 项强�
       withFfmpegBinaries: true,
       asarEntries: {
         "package.json": JSON.stringify({ name: "cranefilm-desktop" }),
+        "out/preload/preload.cjs": "module.exports = {};\n",
         "out/renderer/ui/index.html": `<html><body>${winUserLeak}</body></html>`,
         "out/renderer/assets/app.js": `const p = "${unixUserLeak}";`,
         "out/renderer/renderer/index.html": "<html>debug</html>",
         "out/main/index.js.map": "{}",
       },
     });
-    const audit = await auditReleaseDirectory(leakyAsarDir, { requireFfmpegBinaries: true });
+    const audit = await auditReleaseDirectory(leakyAsarDir, { requireFfmpegBinaries: true, verifyFfmpegRuntime: false });
     expect(audit.problems.length).toBeGreaterThanOrEqual(4);
     expect(audit.problems.join("\n")).toContain("resources/app.asar/out/renderer/ui/index.html");
     expect(audit.problems.join("\n")).toContain("resources/app.asar/out/renderer/assets/app.js");

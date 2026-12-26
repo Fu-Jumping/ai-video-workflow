@@ -150,10 +150,16 @@ describe("D25 连续改动选择", () => {
     if (!first.ok) return;
     expect((await executeProposalWrite({ projectRoot: h.projectRoot, store: h.store }, h.record, { auto: true })).ok).toBe(false);
     let release!: () => void;
-    const blocker = withProjectWriteLock(h.projectRoot, () => new Promise<void>((resolve) => { release = resolve; }));
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    let entered!: () => void;
+    const lockEntered = new Promise<void>((resolve) => { entered = resolve; });
+    const blocker = withProjectWriteLock(h.projectRoot, async () => {
+      entered();
+      await new Promise<void>((resolve) => { release = resolve; });
+      await h.store.update(h.record.id, (record) => ({ ...record, version: 2 }));
+    });
+    await lockEntered;
     const applying = h.session.applyProposal(h.record.id, { version: 1, selectionToken: first.data.selectionToken });
-    await h.store.update(h.record.id, (record) => ({ ...record, version: 2 }));
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
     release();
     await blocker;
     expect(await applying).toMatchObject({ ok: false, error: { code: "proposal-version-stale" } });

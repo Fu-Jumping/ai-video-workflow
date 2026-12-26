@@ -5,6 +5,8 @@ export interface PackagingAuditOptions {
   requireLicenses?: boolean;
   requireFfmpegConfig?: boolean;
   requireFfmpegBinaries?: boolean;
+  verifyFfmpegRuntime?: boolean;
+  execFfmpeg?: (exePath: string, args: string[]) => Promise<string>;
 }
 
 export interface PackagingAuditResult {

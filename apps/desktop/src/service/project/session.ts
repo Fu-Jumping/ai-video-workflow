@@ -490,7 +490,7 @@ export function createProjectSession(deps: ProjectSessionDeps = {}): ProjectSess
   let watcherRebuildDirty = false;
 
   const ensureWatcherSnapshotFresh = async (source: CliProjectDataSource, expectedRoot: string): Promise<void> => {
-    if (watcherRebuildPromise !== null) {
+    while (watcherRebuildPromise !== null) {
       watcherRebuildDirty = true;
       await watcherRebuildPromise;
       if (!watcherRebuildDirty) return;

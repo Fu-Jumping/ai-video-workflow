@@ -1,4 +1,4 @@
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 // E0 壳 —— Electron 主进程应用模块：服务获取方式按 AVW_SERVICE_MODE 二选一。
 //   甲（默认）：服务跑在主进程内（startShellBridge 自起 startDesktopService）；
 //   乙（AVW_SERVICE_MODE=child）：服务跑在独立子进程（service-supervisor spawn
@@ -322,28 +322,41 @@ app.on("web-contents-created", (_event, contents) => {
 
 let handlingFatal = false;
 let openedProjectRoot: string | null = null;
+let projectMediaAbortController = new AbortController();
+
+function setOpenedProjectRoot(nextRoot: string | null): boolean {
+  if (openedProjectRoot === nextRoot) return false;
+  openedProjectRoot = nextRoot;
+  const previousAbort = projectMediaAbortController;
+  projectMediaAbortController = new AbortController();
+  previousAbort.abort();
+  return true;
+}
+
 async function handleIncident(kind: IncidentKind, error: unknown, recoverable: boolean): Promise<void> {
   if (!recoverable && handlingFatal) return;
-  if (!recoverable) handlingFatal = true;
-  const exitTimer = !recoverable ? setTimeout(() => app.exit?.(1), 8000) : null;
-  exitTimer?.unref();
-  await recordRuntimeIncident(runtimeLog, kind, error, recoverable);
-  if (!SMOKE) {
-    const s = getMainStrings();
-    try { await dialog.showMessageBox({ type: "error", title: s.incidentTitle, message: recoverable ? s.incidentRecoverableMessage : s.incidentFatalMessage, detail: s.incidentDetail, buttons: [s.acknowledgeButton] }); } catch {}
-  }
   if (!recoverable) {
-    openedProjectRoot = null;
-    const activeBridge = bridge;
-    bridge = null;
-    await activeBridge?.close?.().catch(() => undefined);
-    await serviceChild?.close?.().catch(() => undefined);
-    if (safeStorageProxy) {
-      unregisterForbiddenLocalPort(safeStorageProxy.port);
-      await safeStorageProxy.close().catch(() => undefined);
-      safeStorageProxy = null;
+    handlingFatal = true;
+    setOpenedProjectRoot(null);
+    // U-142: 致命异常先释放项目锁与关闭本地服务/代理，再弹错误提示，避免 8 秒强退计时器打断锁释放。
+    const cleanupExitTimer = setTimeout(() => app.exit?.(1), 8000);
+    cleanupExitTimer.unref?.();
+    await Promise.allSettled([
+      recordRuntimeIncident(runtimeLog, kind, error, false),
+      shutdownShellResources(),
+    ]);
+    clearTimeout(cleanupExitTimer);
+    if (!SMOKE) {
+      const s = getMainStrings();
+      try { await dialog.showMessageBox({ type: "error", title: s.incidentTitle, message: s.incidentFatalMessage, detail: s.incidentDetail, buttons: [s.acknowledgeButton] }); } catch {}
     }
     app.exit?.(1);
+    return;
+  }
+  await recordRuntimeIncident(runtimeLog, kind, error, true);
+  if (!SMOKE) {
+    const s = getMainStrings();
+    try { await dialog.showMessageBox({ type: "error", title: s.incidentTitle, message: s.incidentRecoverableMessage, detail: s.incidentDetail, buttons: [s.acknowledgeButton] }); } catch {}
   }
 }
 process.on("uncaughtException", (error) => { void handleIncident("main-exception", error, false); });
@@ -410,7 +423,7 @@ function readElectronPreferredLanguages(): string[] {
   } catch {
     // ignore
   }
-  return langs.length > 0 ? langs : ["zh-CN"];
+  return langs.length > 0 ? langs : ["en"];
 }
 
 function getMainStrings(): MainProcessStrings {
@@ -739,28 +752,77 @@ function forwardProjectFilesChanged(event: ProjectFilesChangedEvent): void {
   }
 }
 
-function notifyRendererServiceRestarted(port?: number): void {
-  openedProjectRoot = null;
-  const allWindows = typeof BrowserWindow.getAllWindows === "function" ? BrowserWindow.getAllWindows() : [];
-  const targets = mainWindow && !allWindows.includes(mainWindow) ? [...allWindows, mainWindow] : allWindows;
-  for (const win of targets) {
-    if (!win || win.isDestroyed?.()) continue;
-    const contents = win.webContents as
-      | {
-          send?: (channel: string, ...args: unknown[]) => void;
-          executeJavaScript?: (code: string) => Promise<unknown>;
-          reload?: () => void;
-        }
-      | undefined;
-    contents?.send?.("desktop:service-restarted", { port: port ?? null });
-    if (typeof contents?.executeJavaScript === "function") {
-      void contents
-        .executeJavaScript("window.dispatchEvent(new CustomEvent('avw:service-restarted'))")
-        .catch(() => undefined);
+function notifyRendererServiceRestarted(_port?: number): void {
+  setOpenedProjectRoot(null);
+  void clearRendererSessionCaches().finally(() => {
+    if (SMOKE) return;
+    const allWindows = typeof BrowserWindow.getAllWindows === "function" ? BrowserWindow.getAllWindows() : [];
+    const targets = mainWindow && !allWindows.includes(mainWindow) ? [...allWindows, mainWindow] : allWindows;
+    for (const win of targets) {
+      if (!win || win.isDestroyed?.()) continue;
+      const contents = win.webContents as { reload?: () => void } | undefined;
+      if (typeof contents?.reload === "function") {
+        contents.reload();
+      }
     }
-    if (!SMOKE && typeof contents?.reload === "function") {
-      contents.reload();
+  });
+}
+
+async function isNonSymlinkDirectoryIfExists(targetDir: string): Promise<boolean> {
+  try {
+    const info = await lstat(targetDir);
+    return info.isDirectory() && !info.isSymbolicLink();
+  } catch (error: unknown) {
+    return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+  }
+}
+
+async function prepareSafeDiagnosticsDir(settingsDirectory: string): Promise<string | null> {
+  const resolvedSettings = path.resolve(settingsDirectory);
+  const diagnosticsDir = path.resolve(resolveDiagnosticsDirectory(resolvedSettings));
+  const rel = path.relative(resolvedSettings, diagnosticsDir);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return null;
+  }
+  if (!(await isNonSymlinkDirectoryIfExists(resolvedSettings))) {
+    return null;
+  }
+  let cursor = resolvedSettings;
+  for (const segment of rel.split(path.sep).filter((part) => part.length > 0)) {
+    cursor = path.join(cursor, segment);
+    if (!(await isNonSymlinkDirectoryIfExists(cursor))) {
+      return null;
     }
+  }
+  await mkdir(diagnosticsDir, { recursive: true });
+  const settingsInfo = await lstat(resolvedSettings);
+  if (!settingsInfo.isDirectory() || settingsInfo.isSymbolicLink()) return null;
+  const diagInfo = await lstat(diagnosticsDir);
+  if (!diagInfo.isDirectory() || diagInfo.isSymbolicLink()) return null;
+  const realSettings = await realpath(resolvedSettings);
+  const realDiag = await realpath(diagnosticsDir);
+  const realRel = path.relative(realSettings, realDiag);
+  if (realRel === "" || realRel === ".." || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
+    return null;
+  }
+  return diagnosticsDir;
+}
+
+async function resolveSafeProjectDirectoryForReveal(targetPath: string): Promise<string | null> {
+  try {
+    const resolved = path.resolve(targetPath);
+    const directInfo = await lstat(resolved);
+    if (directInfo.isDirectory() && !directInfo.isSymbolicLink()) {
+      return resolved;
+    }
+    const followed = await stat(resolved);
+    if (!followed.isDirectory()) return null;
+    const canonical = await realpath(resolved);
+    const canonicalInfo = await lstat(canonical);
+    if (!canonicalInfo.isDirectory() || canonicalInfo.isSymbolicLink()) return null;
+    return canonical;
+  } catch {
+    return null;
   }
 }
 
@@ -855,14 +917,14 @@ function registerIpc(settingsDirectory: string): void {
       && payload.error?.code === "not-open"
       && observedProjectSeq === lastOpenedProjectRequest
     ) {
-      openedProjectRoot = null;
+      setOpenedProjectRoot(null);
       if (previousProjectRoot !== null) {
         switchedProjectRoot = true;
       }
     }
     if (requestId !== null && requestId > lastOpenedProjectRequest) {
       if (payload?.ok === true && typeof payload.data?.projectRoot === "string") {
-        openedProjectRoot = payload.data.projectRoot;
+        setOpenedProjectRoot(payload.data.projectRoot);
         lastOpenedProjectRequest = requestId;
         switchedProjectRoot = true;
       }
@@ -940,10 +1002,11 @@ function registerIpc(settingsDirectory: string): void {
     ) {
       if (Object.keys(input).some((key) => key !== "target")) return false;
       try {
-        const diagnosticsDir = resolveDiagnosticsDirectory(settingsDirectory);
-        await mkdir(diagnosticsDir, { recursive: true });
-        const info = await lstat(diagnosticsDir);
-        if (!info.isDirectory() || info.isSymbolicLink()) return false;
+        const diagnosticsDir = await prepareSafeDiagnosticsDir(settingsDirectory);
+        if (diagnosticsDir === null) {
+          runtimeLog.write("warn", "reveal-diagnostics-blocked", { reason: "unsafe-or-symlink-directory" });
+          return false;
+        }
         const openError = await shell.openPath(diagnosticsDir);
         if (openError) {
           runtimeLog.write("warn", "reveal-diagnostics-failed", { error: openError });
@@ -964,8 +1027,13 @@ function registerIpc(settingsDirectory: string): void {
       if (kind !== "project") return false;
       if (projectKey !== undefined && (typeof projectKey !== "string" || !sameProject(root, projectKey))) return false;
     }
+    const safeProjectDir = await resolveSafeProjectDirectoryForReveal(target);
+    if (safeProjectDir === null) {
+      runtimeLog.write("warn", "reveal-project-blocked", { reason: "not-a-valid-directory" });
+      return false;
+    }
     if (openedProjectRoot !== root) return false;
-    const error = await shell.openPath(target);
+    const error = await shell.openPath(safeProjectDir);
     if (error) {
       runtimeLog.write("warn", "reveal-project-failed", { error });
       return false;
@@ -1003,6 +1071,7 @@ app.whenReady().then(async () => {
     "avw-media",
     createAvwMediaHandler({
       getProjectRoot: () => openedProjectRoot,
+      getProjectAbortSignal: () => projectMediaAbortController.signal,
       allowedOrigins: devRendererOrigins,
       onBlocked: (reason, details) => runtimeLog.write("warn", "media-protocol-blocked", { reason, details }),
     }),
@@ -1069,7 +1138,8 @@ app.whenReady().then(async () => {
           steadyResetMs: DEFAULT_STEADY_RESET_MS,
         },
         onExit: (info) => {
-          openedProjectRoot = null;
+          setOpenedProjectRoot(null);
+          void clearRendererSessionCaches();
           void recordRuntimeIncident(runtimeLog, "service-exit", info, true);
           if (!info.restartScheduled && !SMOKE) {
             const s = getMainStrings();
@@ -1216,7 +1286,8 @@ app.whenReady().then(async () => {
     })
       .then((outcome) => {
         if (outcome.recovered) {
-          openedProjectRoot = null;
+          setOpenedProjectRoot(null);
+          void clearRendererSessionCaches();
         } else if (outcome.healthy && bridge) {
           void bridge.apiRequest("POST", "/api/system/resume").catch(() => undefined);
         }
@@ -1240,9 +1311,8 @@ function shutdownShellResources(): Promise<void> {
   safeStorageProxy = null;
   if (proxy) unregisterForbiddenLocalPort(proxy.port);
   const cleanupWork = Promise.allSettled([
-    activeBridge
-      ? activeBridge.close().catch((error: unknown) => runtimeLog.write("error", "service-close", error))
-      : activeChild?.close().catch((error: unknown) => runtimeLog.write("error", "service-child-close", error)),
+    activeBridge?.close().catch((error: unknown) => runtimeLog.write("error", "service-close", error)),
+    activeChild?.close().catch((error: unknown) => runtimeLog.write("error", "service-child-close", error)),
     proxy?.close().catch((error: unknown) => runtimeLog.write("error", "safe-storage-proxy-close", error)),
     runtimeLog.flush().catch(() => undefined),
   ]).then(() => undefined);

@@ -6,11 +6,12 @@
 // 默认直接经 node:fs createReadStream + Readable.toWeb 提供完整 200/206/416 与 Accept-Ranges/Content-Range/Content-Length，
 // 并对全部响应无条件附加 Cache-Control: no-store 与 X-Content-Type-Options: nosniff。
 
-import { createReadStream } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { open, realpath, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
+
+import { computeProjectMediaScopeToken, extractMediaQueryScopeToken } from "../src/shared/media-scope.js";
 
 export const ALLOWED_MEDIA_MIME_TYPES: Readonly<Record<string, string>> = {
   ".png": "image/png",
@@ -43,6 +44,7 @@ const FORWARDED_MEDIA_HEADERS = [
 
 export interface MediaProtocolDeps {
   getProjectRoot: () => string | null;
+  getProjectAbortSignal?: () => AbortSignal | undefined;
   allowedOrigins?: readonly string[];
   fetchFile?: (fileUrl: string, init: { method: string; headers: Headers }) => Promise<Response>;
   onBlocked?: (reason: string, details?: unknown) => void;
@@ -55,7 +57,7 @@ function buildCorsHeaders(request: Request, allowedOrigins?: readonly string[]):
   if (!origin) return {};
   if (origin === "null") {
     const fetchDest = request.headers.get("sec-fetch-dest");
-    if (fetchDest === null || ALLOWED_OPAQUE_ORIGIN_FETCH_DESTS.has(fetchDest.trim().toLowerCase())) {
+    if (fetchDest !== null && ALLOWED_OPAQUE_ORIGIN_FETCH_DESTS.has(fetchDest.trim().toLowerCase())) {
       return {
         "Access-Control-Allow-Origin": "null",
         Vary: "Origin",
@@ -139,32 +141,62 @@ function parseSingleByteRange(rangeHeader: string | null, fileSize: number): Par
   return { kind: "range", start, end: Math.min(parsedEnd, fileSize - 1) };
 }
 
-function createWebStreamForFile(
-  filePath: string,
-  range: { start: number; end: number } | null,
-  signal?: AbortSignal,
-): ReadableStream<Uint8Array> {
-  if (signal?.aborted) {
-    return new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.close();
-      },
-    });
+function linkAbortSignals(signals: readonly (AbortSignal | undefined)[]): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const activeSignals = signals.filter((item): item is AbortSignal => item !== undefined);
+  if (activeSignals.some((item) => item.aborted)) {
+    controller.abort();
+    return { signal: controller.signal, cleanup: () => undefined };
   }
+  const cleanups: Array<() => void> = [];
+  const onAbort = (): void => {
+    cleanup();
+    controller.abort();
+  };
+  const cleanup = (): void => {
+    for (const fn of cleanups.splice(0)) {
+      fn();
+    }
+  };
+  for (const item of activeSignals) {
+    item.addEventListener("abort", onAbort, { once: true });
+    cleanups.push(() => item.removeEventListener("abort", onAbort));
+  }
+  return { signal: controller.signal, cleanup };
+}
+
+function createWebStreamForFileHandle(
+  handle: FileHandle,
+  range: { start: number; end: number } | null,
+  signal: AbortSignal,
+  onFinished: () => void,
+): ReadableStream<Uint8Array> {
   const nodeStream =
     range === null
-      ? createReadStream(filePath)
-      : createReadStream(filePath, { start: range.start, end: range.end });
-  if (signal) {
-    const onAbort = () => {
-      nodeStream.destroy();
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    nodeStream.once("close", () => {
-      signal.removeEventListener("abort", onAbort);
-    });
+      ? handle.createReadStream({ autoClose: true })
+      : handle.createReadStream({ start: range.start, end: range.end, autoClose: true });
+  const onAbort = (): void => {
+    nodeStream.destroy();
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  nodeStream.once("close", () => {
+    signal.removeEventListener("abort", onAbort);
+    onFinished();
+  });
+  if (signal.aborted) {
+    nodeStream.destroy();
   }
-  return Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>;
+  try {
+    return Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>;
+  } catch (error: unknown) {
+    signal.removeEventListener("abort", onAbort);
+    nodeStream.destroy();
+    onFinished();
+    throw error;
+  }
 }
 
 function isOutsideRoot(realRoot: string, realTarget: string): boolean {
@@ -184,7 +216,7 @@ function isAllowedMediaQuery(search: string): boolean {
   return ALLOWED_CACHE_BUSTER_QUERY_RE.test(search) && !search.includes("..");
 }
 
-function parseLexicalRelativeSegments(rawUrl: string): string[] | null {
+function parseLexicalRelativeSegments(rawUrl: string): { segments: string[]; search: string } | null {
   if (typeof rawUrl !== "string" || rawUrl.length === 0 || rawUrl.length > 4096) return null;
   if (rawUrl.includes("\0") || /%00/iu.test(rawUrl)) return null;
 
@@ -259,11 +291,29 @@ function parseLexicalRelativeSegments(rawUrl: string): string[] | null {
     }
     decodedSegments.push(decoded);
   }
-  return decodedSegments;
+  return { segments: decodedSegments, search: parsed.search };
+}
+
+function normalizeProjectKey(projectRoot: string | null): string | null {
+  if (typeof projectRoot !== "string" || projectRoot.trim().length === 0) return null;
+  const resolved = path.resolve(projectRoot);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
 export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Request) => Promise<Response> {
   const customFetchFile = deps.fetchFile;
+  let activeProjectKey: string | null = null;
+  let internalProjectAbort = new AbortController();
+
+  const syncProjectAbortController = (projectRoot: string | null): AbortSignal => {
+    const nextKey = normalizeProjectKey(projectRoot);
+    if (nextKey !== activeProjectKey) {
+      internalProjectAbort.abort();
+      internalProjectAbort = new AbortController();
+      activeProjectKey = nextKey;
+    }
+    return internalProjectAbort.signal;
+  };
 
   return async (request: Request): Promise<Response> => {
     const block = (status: 403 | 404 | 405, reason: string, message: string): Response => {
@@ -277,17 +327,20 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
       return block(405, "method-not-allowed", "Method Not Allowed");
     }
 
-    // ① 必须存在已打开项目。
+    // ① 必须存在已打开项目；项目变化时立刻中止前项目的在途流。
     const projectRoot = deps.getProjectRoot();
+    const internalAbortSignal = syncProjectAbortController(projectRoot);
+    const externalProjectAbortSignal = deps.getProjectAbortSignal?.();
     if (typeof projectRoot !== "string" || projectRoot.trim().length === 0) {
       return block(403, "no-open-project", "Forbidden: no open project");
     }
 
     // ① + ② URL 形状与词法安全校验。
-    const segments = parseLexicalRelativeSegments(request.url);
-    if (segments === null) {
+    const parsedUrl = parseLexicalRelativeSegments(request.url);
+    if (parsedUrl === null) {
       return block(403, "invalid-media-url", "Forbidden");
     }
+    const { segments, search } = parsedUrl;
 
     const resolvedRoot = path.resolve(projectRoot);
     const resolvedTarget = path.resolve(resolvedRoot, ...segments);
@@ -301,11 +354,33 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
       return block(403, "disallowed-extension", "Forbidden");
     }
 
-    // ③ 物理路径解析：realpath 核实项目根与目标文件，彻底封死符号链接/快捷方式逃逸。
+    // ③ 先解析项目物理根并校验 URL 携带的项目隔离令牌（U-137），杜绝跨项目串读或借 404 探针。
     let realRoot: string;
-    let realTarget: string;
     try {
       realRoot = await realpath(resolvedRoot);
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        return plainResponse(404, "Not Found");
+      }
+      return block(403, "realpath-failed", "Forbidden");
+    }
+
+    const requestedScopeToken = extractMediaQueryScopeToken(search);
+    if (requestedScopeToken !== null) {
+      const acceptedScopeTokens = new Set<string>();
+      const rawToken = computeProjectMediaScopeToken(projectRoot);
+      const realToken = computeProjectMediaScopeToken(realRoot);
+      if (rawToken) acceptedScopeTokens.add(rawToken);
+      if (realToken) acceptedScopeTokens.add(realToken);
+      if (!acceptedScopeTokens.has(requestedScopeToken)) {
+        return block(403, "project-scope-mismatch", "Forbidden");
+      }
+    }
+
+    // ③ 物理路径解析目标文件，彻底封死符号链接/快捷方式逃逸。
+    let realTarget: string;
+    try {
       realTarget = await realpath(resolvedTarget);
     } catch (error: unknown) {
       const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -331,75 +406,99 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
       return block(403, "hidden-real-path", "Forbidden");
     }
 
-    // ③ 核对为常规文件，且真实落盘目标仍满足 ④ 媒体扩展名白名单。
-    let fileSize: number;
-    try {
-      const info = await stat(realTarget);
-      if (!info.isFile()) {
-        return block(403, "not-regular-file", "Forbidden");
-      }
-      fileSize = info.size;
-    } catch {
-      return plainResponse(404, "Not Found");
-    }
-
     if (!hasAllowedExtension(realTarget)) {
       return block(403, "disallowed-real-extension", "Forbidden");
     }
 
-    // 若测试注入自定义 fetchFile，保留兼容透传，并同样无条件附带 no-store 与 nosniff。
-    if (customFetchFile !== undefined) {
-      const forwardedHeaders = new Headers();
-      for (const headerName of FORWARDED_MEDIA_HEADERS) {
-        const value = request.headers.get(headerName);
-        if (value !== null) {
-          forwardedHeaders.set(headerName, value);
-        }
-      }
-      try {
-        const upstream = await customFetchFile(pathToFileURL(realTarget).toString(), {
-          method,
-          headers: forwardedHeaders,
-        });
-        const responseHeaders = new Headers(upstream.headers);
-        responseHeaders.set("X-Content-Type-Options", "nosniff");
-        responseHeaders.set("Cache-Control", "no-store");
-        for (const [k, v] of Object.entries(buildCorsHeaders(request, deps.allowedOrigins))) {
-          responseHeaders.set(k, v);
-        }
-        if (path.extname(realTarget).toLowerCase() === ".bmp") {
-          const existingMime = responseHeaders.get("content-type")?.toLowerCase() ?? "";
-          if (!existingMime || existingMime === "application/octet-stream") {
-            responseHeaders.set("content-type", "image/bmp");
-          }
-        }
-        const isBodyless = method === "HEAD" || upstream.status === 204 || upstream.status === 304;
-        if (isBodyless) {
-          await upstream.body?.cancel().catch(() => undefined);
-        }
-        return new Response(isBodyless ? null : upstream.body, {
-          status: upstream.status,
-          statusText: upstream.statusText,
-          headers: responseHeaders,
-        });
-      } catch {
-        return plainResponse(404, "Not Found");
-      }
+    const { signal: combinedSignal, cleanup: cleanupAbortLink } = linkAbortSignals([
+      request.signal,
+      internalAbortSignal,
+      externalProjectAbortSignal,
+    ]);
+
+    const abortedResponse = (): Response =>
+      new Response(null, {
+        status: 499,
+        statusText: "Client Closed Request",
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+
+    if (combinedSignal.aborted) {
+      cleanupAbortLink();
+      return abortedResponse();
     }
 
-    // 生产默认路径（U1-01 & U1-02）：直接使用 node:fs 流式读取，完整返回 200/206/416、
-    // Accept-Ranges / Content-Range / Content-Length / Content-Type 及无条件 Cache-Control: no-store。
+    // ③ + U-138：单句柄打开目标文件并用同一 FileHandle 执行 fstat 与流式读取，消除二次路径解析与并发改写长度漂移。
+    let fh: FileHandle | null = null;
+    let streamOwnsHandle = false;
     try {
-      if (request.signal?.aborted) {
-        return new Response(null, {
-          status: 499,
-          statusText: "Client Closed Request",
-          headers: {
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-          },
-        });
+      try {
+        fh = await open(realTarget, "r");
+      } catch (error: unknown) {
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        if (code === "EISDIR") {
+          return block(403, "not-regular-file", "Forbidden");
+        }
+        return plainResponse(404, "Not Found");
       }
+
+      const info = await fh.stat();
+      if (!info.isFile()) {
+        return block(403, "not-regular-file", "Forbidden");
+      }
+      const fileSize = info.size;
+
+      if (combinedSignal.aborted) {
+        return abortedResponse();
+      }
+
+      // 若测试注入自定义 fetchFile，先释放本地句柄再兼容透传，并无条件附带 no-store 与 nosniff。
+      if (customFetchFile !== undefined) {
+        await fh.close().catch(() => undefined);
+        fh = null;
+        const forwardedHeaders = new Headers();
+        for (const headerName of FORWARDED_MEDIA_HEADERS) {
+          const value = request.headers.get(headerName);
+          if (value !== null) {
+            forwardedHeaders.set(headerName, value);
+          }
+        }
+        try {
+          const upstream = await customFetchFile(pathToFileURL(realTarget).toString(), {
+            method,
+            headers: forwardedHeaders,
+          });
+          const responseHeaders = new Headers(upstream.headers);
+          responseHeaders.set("X-Content-Type-Options", "nosniff");
+          responseHeaders.set("Cache-Control", "no-store");
+          for (const [k, v] of Object.entries(buildCorsHeaders(request, deps.allowedOrigins))) {
+            responseHeaders.set(k, v);
+          }
+          if (path.extname(realTarget).toLowerCase() === ".bmp") {
+            const existingMime = responseHeaders.get("content-type")?.toLowerCase() ?? "";
+            if (!existingMime || existingMime === "application/octet-stream") {
+              responseHeaders.set("content-type", "image/bmp");
+            }
+          }
+          const isBodyless = method === "HEAD" || upstream.status === 204 || upstream.status === 304;
+          if (isBodyless) {
+            await upstream.body?.cancel().catch(() => undefined);
+          }
+          return new Response(isBodyless ? null : upstream.body, {
+            status: upstream.status,
+            statusText: upstream.statusText,
+            headers: responseHeaders,
+          });
+        } catch {
+          return plainResponse(404, "Not Found");
+        }
+      }
+
+      // 生产默认路径（U1-01 & U1-02 & U-138）：基于同一 FileHandle 流式读取，完整返回 200/206/416、
+      // Accept-Ranges / Content-Range / Content-Length / Content-Type 及无条件 Cache-Control: no-store。
       const contentType = resolveMediaMimeType(realTarget);
       const parsedRange = parseSingleByteRange(request.headers.get("range"), fileSize);
       const corsHeaders = buildCorsHeaders(request, deps.allowedOrigins);
@@ -431,7 +530,11 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
           "X-Content-Type-Options": "nosniff",
           ...corsHeaders,
         });
-        const body = method === "HEAD" ? null : createWebStreamForFile(realTarget, { start, end }, request.signal);
+        let body: ReadableStream<Uint8Array> | null = null;
+        if (method !== "HEAD") {
+          body = createWebStreamForFileHandle(fh, { start, end }, combinedSignal, cleanupAbortLink);
+          streamOwnsHandle = true;
+        }
         return new Response(body, {
           status: 206,
           statusText: "Partial Content",
@@ -447,7 +550,11 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
         "X-Content-Type-Options": "nosniff",
         ...corsHeaders,
       });
-      const body = method === "HEAD" || fileSize === 0 ? null : createWebStreamForFile(realTarget, null, request.signal);
+      let body: ReadableStream<Uint8Array> | null = null;
+      if (method !== "HEAD" && fileSize > 0) {
+        body = createWebStreamForFileHandle(fh, null, combinedSignal, cleanupAbortLink);
+        streamOwnsHandle = true;
+      }
       return new Response(body, {
         status: 200,
         statusText: "OK",
@@ -455,6 +562,13 @@ export function createAvwMediaHandler(deps: MediaProtocolDeps): (request: Reques
       });
     } catch {
       return plainResponse(404, "Not Found");
+    } finally {
+      if (!streamOwnsHandle) {
+        cleanupAbortLink();
+        if (fh !== null) {
+          await fh.close().catch(() => undefined);
+        }
+      }
     }
   };
 }
