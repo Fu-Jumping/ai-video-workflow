@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { CliUserError } from "../cli-errors.js";
-import { assertNoSymlinkInsideRoot } from "../fs-utils.js";
+import { assertNoSymlinkInsideRoot, buildAtomicTempFileName } from "../fs-utils.js";
 import { withProjectFileLock } from "../project-file-lock.js";
 import type { LibTvAnchorState, LibTvProjectBinding, LibTvState } from "./types.js";
 
@@ -93,10 +92,7 @@ async function retryTransientFsError<T>(operation: () => Promise<T>): Promise<T>
 async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
   const directory = path.dirname(filePath);
   await fs.ensureDir(directory);
-  const temp = path.join(
-    directory,
-    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-  );
+  const temp = path.join(directory, buildAtomicTempFileName(filePath));
   const buffer = Buffer.from(`${JSON.stringify(data, null, 2)}\n`, "utf8");
   let handle: FileHandle | null = null;
   try {

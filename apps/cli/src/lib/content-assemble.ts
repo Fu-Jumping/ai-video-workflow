@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import fs from "fs-extra";
 import path from "node:path";
@@ -41,7 +41,7 @@ import {
   type ContentTreeScene,
   type ContentTreeShot
 } from "./content-tree.js";
-import { assertNoSymlinkInsideRoot, isSameOrInsidePath } from "./fs-utils.js";
+import { assertNoSymlinkInsideRoot, buildAtomicTempFileName, isSameOrInsidePath } from "./fs-utils.js";
 import { extractEdlEntries, renderJianyingEdlMarkdown, step6EdlRelPath } from "./jianying-edl.js";
 import {
   extractCopyablePromptFromMarkdown,
@@ -158,7 +158,8 @@ async function assertSafeInteriorProjectPath(
 async function atomicWriteUtf8WithRetry(projectRoot: string, targetPath: string, content: string): Promise<void> {
   const safeTarget = await assertSafeInteriorProjectPath(projectRoot, targetPath, "内容整理写入路径");
   const existingStat = await fsp.lstat(safeTarget).catch((err: unknown) => {
-    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw err;
   });
   if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
@@ -168,7 +169,7 @@ async function atomicWriteUtf8WithRetry(projectRoot: string, targetPath: string,
   await fs.ensureDir(dir);
   await assertSafeInteriorProjectPath(projectRoot, targetPath, "内容整理写入路径");
   const buf = Buffer.from(content, "utf8");
-  const tmpPath = path.join(dir, `.${path.basename(safeTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  const tmpPath = path.join(dir, buildAtomicTempFileName(safeTarget));
   let handle: fsp.FileHandle | null = null;
   try {
     handle = await fsp.open(tmpPath, "wx", 0o666);
@@ -3736,7 +3737,8 @@ function ensureTrailingNewline(value: string): string {
 async function readIfExists(projectRoot: string, absPath: string, label = "内容整理读取路径"): Promise<string | null> {
   const safePath = await assertSafeInteriorProjectPath(projectRoot, absPath, label);
   const stat = await fs.lstat(safePath).catch((err: unknown) => {
-    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw err;
   });
   if (!stat) return null;
@@ -3753,7 +3755,8 @@ async function readIfExists(projectRoot: string, absPath: string, label = "内�
 async function ensureWritable(projectRoot: string, absPath: string): Promise<void> {
   const safePath = await assertSafeInteriorProjectPath(projectRoot, absPath, "内容整理写入路径");
   const stat = await fs.lstat(safePath).catch((err: unknown) => {
-    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw err;
   });
   if (!stat) return;
@@ -3768,7 +3771,8 @@ async function backupFile(projectRoot: string, relPath: string, backupRoot: stri
   const absPath = path.join(projectRoot, relPath);
   const safeSource = await assertSafeInteriorProjectPath(projectRoot, absPath, "内容整理备份源文件");
   const sourceStat = await fs.lstat(safeSource).catch((err: unknown) => {
-    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw err;
   });
   if (!sourceStat) return;

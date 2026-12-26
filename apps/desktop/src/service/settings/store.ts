@@ -6,9 +6,10 @@
 //    绝不写进 settings.json，GET /api/settings 与日志绝不回传明文密钥。
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
+import { buildAtomicTempFileName } from "../project/atomic-write.js";
 import { validateFfmpegExecutablePathSyntax } from "../export/ffmpeg-runner.js";
 import { validateDreaminaCliPathSyntax } from "../extensions/dreamina-cli-runner.js";
 import { registerRedactedSecret, unregisterRedactedSecret } from "../log/secret-redactor.js";
@@ -263,7 +264,7 @@ function writeFileAtomic(
     }
   }
   const target = path.join(directory, fileName);
-  const temporary = `${target}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`;
+  const temporary = path.join(directory, buildAtomicTempFileName(fileName));
   const buffer = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
   let fd: number | null = null;
   try {

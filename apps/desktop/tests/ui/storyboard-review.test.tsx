@@ -366,7 +366,7 @@ describe("分镜审阅工作区", () => {
       install(reviewFixture(shotFixture()));
       render(<StoryboardWorkspace projectRoot="E:/夹具/夹具项目" />);
       await screen.findByDisplayValue("清晨前的邀请");
-      const toggle = screen.getByTestId("storyboard-preview-toggle");
+      const toggle = await screen.findByTestId("storyboard-preview-toggle");
       expect(toggle).toHaveAttribute("aria-expanded", "false");
       fireEvent.change(screen.getByLabelText("画面与动作"), { target: { value: "未保存动作" } });
       fireEvent.click(toggle);
@@ -439,7 +439,7 @@ describe("分镜审阅工作区", () => {
       install(reviewFixture(shotFixture()));
       render(<StoryboardWorkspace projectRoot="E:/夹具/夹具项目" />);
       await screen.findByDisplayValue("清晨前的邀请");
-      fireEvent.click(screen.getByTestId("storyboard-preview-toggle"));
+      fireEvent.click(await screen.findByTestId("storyboard-preview-toggle"));
       const overlay = await screen.findByTestId("storyboard-preview-overlay");
       const entry = within(overlay).getByTestId("storyboard-preview-candidates");
       fireEvent.click(entry);

@@ -1,11 +1,11 @@
-import crypto, { randomUUID } from "node:crypto";
+import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import fs from "fs-extra";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
 import { CONTENT_ROOT_DIRECTORY, SETTING_CATEGORY_DIRS, TRANSITION_FRAMES_DIR } from "./constants.js";
-import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
+import { assertNoSymlinkInsideRoot, buildAtomicTempFileName } from "./fs-utils.js";
 import { withProjectFileLock } from "./project-file-lock.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 import type { MediaVariantEntry, VerificationIssue } from "./types.js";
@@ -1347,7 +1347,7 @@ async function atomicWriteUtf8(
     throw new CliUserError("拒绝写入符号链接素材记录：" + resolvedTarget);
   }
   const buffer = Buffer.from(content, "utf8");
-  const tmpPath = path.join(dir, `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  const tmpPath = path.join(dir, buildAtomicTempFileName(resolvedTarget));
   let handle: fsp.FileHandle | null = null;
   try {
     handle = await fsp.open(tmpPath, "wx", 0o666);

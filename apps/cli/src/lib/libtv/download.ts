@@ -1,11 +1,10 @@
-import { randomUUID } from "node:crypto";
 import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import fs from "fs-extra";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import https from "node:https";
 import path from "node:path";
-import { assertNoSymlinkInsideRoot, isSameOrInsidePath } from "../fs-utils.js";
+import { assertNoSymlinkInsideRoot, buildAtomicTempFileName, isSameOrInsidePath } from "../fs-utils.js";
 import { isBlockedDownloadHost, parseIpv4Octets } from "./host-safety.js";
 import type { LibTvFetchLike } from "./types.js";
 
@@ -693,10 +692,7 @@ export async function saveNodeOutput(
       return { status: "failed", error: `无效的下载超时时间 timeoutMs: ${String(options.timeoutMs)}` };
     }
 
-    tempPath = path.join(
-      realOut,
-      `.${safeBase}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-    );
+    tempPath = path.join(realOut, buildAtomicTempFileName(safeBase));
     handle = await open(tempPath, "wx", 0o666);
 
     let streamed: StreamDownloadSuccess;

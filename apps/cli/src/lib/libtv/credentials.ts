@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { CliUserError } from "../cli-errors.js";
+import { buildAtomicTempFileName } from "../fs-utils.js";
 import type { LibTvCredentials } from "./types.js";
 
 const CREDENTIALS_FILE = "credentials.json";
@@ -141,7 +141,7 @@ export async function writeLibTvCredentials(
   const dir = path.dirname(credsPath);
   await fs.ensureDir(dir);
   await fs.chmod(dir, 0o700).catch(() => undefined);
-  const temp = path.join(dir, `.${path.basename(credsPath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  const temp = path.join(dir, buildAtomicTempFileName(credsPath));
   const buffer = Buffer.from(`${JSON.stringify(creds, null, 2)}\n`, "utf8");
   let handle: FileHandle | null = null;
   try {

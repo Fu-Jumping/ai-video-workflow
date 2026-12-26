@@ -15,6 +15,7 @@ import { checkProjectFreshness } from "./doctor.js";
 import {
   assertExistingNonSymlinkDirectory,
   assertNoSymlinkInsideRoot,
+  buildAtomicTempFileName,
   compareCodePoints,
   isStrictlyInsidePath
 } from "./fs-utils.js";
@@ -772,7 +773,7 @@ async function atomicWriteUtf8(targetPath: string, content: string | Buffer, all
   const dir = path.dirname(resolvedTarget);
   await fsp.mkdir(dir, { recursive: true });
   const buffer = typeof content === "string" ? Buffer.from(content, "utf8") : content;
-  const tmpPath = path.join(dir, `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  const tmpPath = path.join(dir, buildAtomicTempFileName(resolvedTarget));
   let handle: fsp.FileHandle | null = null;
   try {
     handle = await fsp.open(tmpPath, "wx", 0o666);

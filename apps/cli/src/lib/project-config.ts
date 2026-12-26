@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -20,7 +19,7 @@ import {
   SUPPORTED_PROMPT_LINT_RULES,
   SUPPORTED_WORKFLOW_PROFILES
 } from "./constants.js";
-import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
+import { assertNoSymlinkInsideRoot, buildAtomicTempFileName } from "./fs-utils.js";
 import { withProjectFileLock } from "./project-file-lock.js";
 import type { Ide, ProjectConfig, VerificationIssue } from "./types.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
@@ -432,10 +431,7 @@ function enqueueConfigWrite<T>(configPath: string, operation: () => Promise<T>):
 
 async function writeConfigFileAtomic(configPath: string, content: string): Promise<void> {
   const directory = path.dirname(configPath);
-  const temp = path.join(
-    directory,
-    `.${path.basename(configPath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-  );
+  const temp = path.join(directory, buildAtomicTempFileName(configPath));
   const buffer = Buffer.from(content, "utf8");
   let handle: FileHandle | null = null;
   try {

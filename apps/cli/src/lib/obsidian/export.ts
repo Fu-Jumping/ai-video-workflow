@@ -30,7 +30,7 @@ import type {
 import { isDirectObsidianUiConfigPath, renderObsidianUiConfigFiles } from "./ui-config.js";
 import { resolveInProjectObsidianView } from "../view-layer.js";
 import { CliUserError } from "../cli-errors.js";
-import { assertNoSymlinkInsideRoot } from "../fs-utils.js";
+import { assertNoSymlinkInsideRoot, buildAtomicTempFileName } from "../fs-utils.js";
 import { readDeviations } from "../deviations.js";
 import { effectiveKeyframeMode } from "../constants.js";
 import { readState } from "../libtv/project-binding.js";
@@ -221,7 +221,7 @@ async function writeFileAtomic(targetPath: string, content: string | Buffer, out
   if (existingTarget && (existingTarget.isSymbolicLink() || !existingTarget.isFile())) {
     throw new CliUserError(`Refusing to overwrite symlink or non-regular file: ${targetPath}`);
   }
-  const tempPath = path.join(dir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`);
+  const tempPath = path.join(dir, buildAtomicTempFileName(targetPath));
   try {
     if (Buffer.isBuffer(content)) {
       await fs.writeFile(tempPath, content);

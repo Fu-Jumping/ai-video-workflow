@@ -679,7 +679,7 @@ describe("F3c overnight audit regression suite", () => {
       installDesktopStub({ apiRequest: api });
       render(<StoryboardWorkspace projectRoot={PROJ_A} initialShotId="shot-001" />);
       await screen.findByLabelText("画面与动作");
-      fireEvent.click(screen.getByTestId("storyboard-preview-toggle"));
+      fireEvent.click(await screen.findByTestId("storyboard-preview-toggle"));
       const overlay = await screen.findByTestId("storyboard-preview-overlay");
       expect(overlay.className).toContain("z-[60]");
       expect(overlay.className).not.toContain("z-[45]");

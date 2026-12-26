@@ -101,7 +101,8 @@ export async function assertNoSymlinkInsideRoot(rootDir: string, targetPath: str
   for (const segment of segments) {
     cursor = path.join(cursor, segment);
     const stat = await fs.lstat(cursor).catch((err: unknown) => {
-      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") return null;
       throw err;
     });
     if (!stat) {
@@ -111,6 +112,9 @@ export async function assertNoSymlinkInsideRoot(rootDir: string, targetPath: str
       throw new CliUserError(`${label}包含符号链接，已拒绝操作：${cursor}`);
     }
     deepestExisting = cursor;
+    if (!stat.isDirectory()) {
+      break;
+    }
   }
 
   const realDeepest = await fs.realpath(deepestExisting);
@@ -119,13 +123,35 @@ export async function assertNoSymlinkInsideRoot(rootDir: string, targetPath: str
   }
 }
 
+const MAX_ATOMIC_TEMP_PREFIX_BYTES = 120;
+
+/**
+ * Build a same-directory atomic-write temporary filename (`.<prefix>.<pid>.<ts>.<uuid>.tmp`)
+ * whose UTF-8 byte length stays strictly <= 185 bytes (well below POSIX/Linux 255-byte NAME_MAX),
+ * truncating multi-byte CJK/Unicode prefixes cleanly on code-point boundaries when needed.
+ */
+export function buildAtomicTempFileName(targetNameOrPath: string): string {
+  const rawBase = path.basename(targetNameOrPath) || "atomic";
+  const suffix = `.${process.pid}.${Date.now()}.${randomUUID()}.tmp`;
+  let safePrefix = rawBase;
+  if (Buffer.byteLength(rawBase, "utf8") > MAX_ATOMIC_TEMP_PREFIX_BYTES) {
+    let usedBytes = 0;
+    let truncated = "";
+    for (const ch of rawBase) {
+      const chBytes = Buffer.byteLength(ch, "utf8");
+      if (usedBytes + chBytes > MAX_ATOMIC_TEMP_PREFIX_BYTES) break;
+      truncated += ch;
+      usedBytes += chBytes;
+    }
+    safePrefix = truncated || "atomic";
+  }
+  return `.${safePrefix}${suffix}`;
+}
+
 export async function writeTextAtomic(targetPath: string, content: string): Promise<void> {
   const directory = path.dirname(targetPath);
   await fs.ensureDir(directory);
-  const temp = path.join(
-    directory,
-    `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-  );
+  const temp = path.join(directory, buildAtomicTempFileName(targetPath));
   const buffer = Buffer.from(content, "utf8");
   let handle: FileHandle | null = null;
   try {
@@ -169,10 +195,7 @@ export async function writeTextAtomic(targetPath: string, content: string): Prom
 export async function copyFileAtomic(sourceAbs: string, targetAbs: string): Promise<void> {
   const directory = path.dirname(targetAbs);
   await fs.ensureDir(directory);
-  const temp = path.join(
-    directory,
-    `.${path.basename(targetAbs)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-  );
+  const temp = path.join(directory, buildAtomicTempFileName(targetAbs));
   try {
     await copyFile(sourceAbs, temp);
     const retryDelaysMs = [15, 30, 60, 120, 200] as const;

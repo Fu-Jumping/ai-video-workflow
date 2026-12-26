@@ -7,14 +7,13 @@
  *
  * 已落盘文件一律原地不动；这里只新增文件，不移动、不重命名历史文件。
  */
-import { randomUUID } from "node:crypto";
 import fsp from "node:fs/promises";
 import fs from "fs-extra";
 import path from "node:path";
 
 import { CliUserError } from "./cli-errors.js";
 import { researchStepEnabled } from "./constants.js";
-import { assertNoSymlinkInsideRoot, copyFileAtomic, isSameOrInsidePath } from "./fs-utils.js";
+import { assertNoSymlinkInsideRoot, buildAtomicTempFileName, copyFileAtomic, isSameOrInsidePath } from "./fs-utils.js";
 import {
   assertAncestorsNonSymlink,
   hasValidMediaMagicForExtension,
@@ -196,7 +195,7 @@ async function atomicWriteUtf8File(targetPath: string, content: string, boundary
     throw new CliUserError("写入目标为目录而非文件：" + resolvedTarget);
   }
   const buf = Buffer.from(content, "utf8");
-  const tmpPath = path.join(dir, `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  const tmpPath = path.join(dir, buildAtomicTempFileName(resolvedTarget));
   let handle: fsp.FileHandle | null = null;
   try {
     handle = await fsp.open(tmpPath, "wx", 0o666);

@@ -10,7 +10,6 @@
  * - 不联网、不调用任何平台、不消耗生成额度。
  */
 
-import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
 import path from "node:path";
 
@@ -19,6 +18,7 @@ import { CONTENT_ROOT_DIRECTORY } from "./constants.js";
 import {
   assertExistingNonSymlinkDirectory,
   assertNonSymlinkDirectoryIfExists,
+  buildAtomicTempFileName,
   writeTextAtomic
 } from "./fs-utils.js";
 import { withProjectFileLock } from "./project-file-lock.js";
@@ -552,10 +552,7 @@ async function copyFileVerifiedAtomic(
   expected: { relativePath: string; bytes: number; sha256: string }
 ): Promise<void> {
   await fs.ensureDir(path.dirname(destination));
-  const tempDestination = path.join(
-    path.dirname(destination),
-    `.${path.basename(destination)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-  );
+  const tempDestination = path.join(path.dirname(destination), buildAtomicTempFileName(destination));
   try {
     await fs.copyFile(source, tempDestination);
     const verifiedCopy = await describeMediaFile(tempDestination);
@@ -912,10 +909,7 @@ export async function restoreMediaBackup(
         }
       }
       await fs.ensureDir(path.dirname(destination));
-      const tempDestination = path.join(
-        path.dirname(destination),
-        `.${path.basename(destination)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-      );
+      const tempDestination = path.join(path.dirname(destination), buildAtomicTempFileName(destination));
       try {
         await fs.copyFile(source, tempDestination);
         const verifiedCopy = await describeMediaFile(tempDestination);

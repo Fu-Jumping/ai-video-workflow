@@ -2,9 +2,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import fs from "fs-extra";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { CliUserError } from "../src/lib/cli-errors.js";
 import {
@@ -23,6 +24,12 @@ import {
   dreaminaBindingsPath,
   getCachedDreaminaReference
 } from "../src/lib/dreamina-bindings.js";
+import {
+  assertNoSymlinkInsideRoot,
+  buildAtomicTempFileName,
+  copyFileAtomic,
+  writeTextAtomic
+} from "../src/lib/fs-utils.js";
 import { createProject } from "../src/lib/init.js";
 import { step6EdlRelPath } from "../src/lib/jianying-edl.js";
 import {
@@ -804,6 +811,98 @@ describe("Stage 4 P3 U-200: MCP standard error codes & omitted optional argument
       expect(missingRequiredRes.isError).toBe(true);
     } finally {
       await Promise.all([client.close(), server.close()]);
+    }
+  });
+});
+
+describe("Cross-OS filesystem hardening (Linux NAME_MAX 255B & ENOTDIR)", () => {
+  test("buildAtomicTempFileName caps long CJK temp names at <= 185 bytes and handles ENOTDIR cleanly", async () => {
+    const longPropName = `${"长".repeat(60)}_道具图_v001_c01.png`;
+    const tempName = buildAtomicTempFileName(longPropName);
+    expect(tempName.startsWith(".")).toBe(true);
+    expect(tempName.endsWith(".tmp")).toBe(true);
+    expect(tempName).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(tempName, "utf8")).toBeLessThanOrEqual(185);
+
+    const shortName = "00_视频发片提示词总单.md";
+    expect(Buffer.byteLength(shortName, "utf8")).toBeLessThanOrEqual(120);
+    expect(buildAtomicTempFileName(shortName).startsWith(`.${shortName}.`)).toBe(true);
+
+    const tempRoot = await makeTempDir("cranefilm-cross-os-");
+    const longTargetName = `${"长".repeat(68)}.md`;
+    expect(Buffer.byteLength(longTargetName, "utf8")).toBe(207);
+    const writeTarget = path.join(tempRoot, "writes", longTargetName);
+    await writeTextAtomic(writeTarget, "ok-write");
+    expect(await fs.readFile(writeTarget, "utf8")).toBe("ok-write");
+    expect(await fs.readdir(path.dirname(writeTarget))).toEqual([longTargetName]);
+
+    const copyTarget = path.join(tempRoot, "copies", longTargetName);
+    await copyFileAtomic(writeTarget, copyTarget);
+    expect(await fs.readFile(copyTarget, "utf8")).toBe("ok-write");
+    expect(await fs.readdir(path.dirname(copyTarget))).toEqual([longTargetName]);
+
+    // assertNoSymlinkInsideRoot stops cleanly at non-symlink regular file without probing child paths
+    const obstructed = path.join(tempRoot, "obstructed-dir");
+    const obstructedChild = path.join(obstructed, "child.md");
+    await fs.writeFile(obstructed, "not-a-dir", "utf8");
+    const lstatTracker = vi.spyOn(fs, "lstat");
+    try {
+      await expect(assertNoSymlinkInsideRoot(tempRoot, obstructedChild)).resolves.toBeUndefined();
+      expect(lstatTracker.mock.calls.some(([target]) => String(target) === obstructedChild)).toBe(false);
+    } finally {
+      lstatTracker.mockRestore();
+    }
+
+    // Still rejects when the obstructing segment is a symlink
+    const outsideDir = path.join(tempRoot, "outside");
+    await fs.ensureDir(outsideDir);
+    const symlinkPath = path.join(tempRoot, "symlink-dir");
+    await fs.symlink(outsideDir, symlinkPath, process.platform === "win32" ? "junction" : "dir");
+    await expect(assertNoSymlinkInsideRoot(tempRoot, path.join(symlinkPath, "child.md"))).rejects.toThrow(/符号链接/u);
+  });
+
+  test("assembleContentTree tolerates Linux ENOTDIR when 05_视频生成 is replaced by a regular file", async () => {
+    const { projectRoot, storyboardRelPath } = await seedContentTreeProject({ prefix: "cranefilm-enotdir-" });
+    await assembleContentTree(projectRoot, { force: true });
+
+    const step5DirAbs = path.join(projectRoot, "05_视频生成");
+    const step5Prefix = `${step5DirAbs}${path.sep}`;
+    await fs.remove(step5DirAbs);
+    await fs.writeFile(step5DirAbs, "占位文件", "utf8");
+
+    const origFsLstat = fs.lstat.bind(fs);
+    const origFspLstat = fsp.lstat.bind(fsp);
+    const makeEnotdirError = (targetPath: string): NodeJS.ErrnoException => {
+      const err = new Error(`ENOTDIR: not a directory, lstat '${targetPath}'`) as NodeJS.ErrnoException;
+      err.code = "ENOTDIR";
+      return err;
+    };
+    const fsLstatSpy = vi.spyOn(fs, "lstat").mockImplementation(((target: Parameters<typeof fs.lstat>[0], ...rest: unknown[]) => {
+      if (typeof target === "string" && target.startsWith(step5Prefix)) {
+        return Promise.reject(makeEnotdirError(target));
+      }
+      return (origFsLstat as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as typeof fs.lstat);
+    const fspLstatSpy = vi.spyOn(fsp, "lstat").mockImplementation(((target: Parameters<typeof fsp.lstat>[0], ...rest: unknown[]) => {
+      if (typeof target === "string" && target.startsWith(step5Prefix)) {
+        return Promise.reject(makeEnotdirError(target));
+      }
+      return (origFspLstat as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as typeof fsp.lstat);
+
+    try {
+      const sbAbs = path.join(projectRoot, storyboardRelPath);
+      const original = await fs.readFile(sbAbs, "utf8");
+      await fs.writeFile(sbAbs, original.replace("推门瞬间", "推门张望"), "utf8");
+
+      const result = await assembleContentTree(projectRoot, { force: true });
+      expect(result.ok).toBe(false);
+      expect(result.writeFailures.map((entry) => entry.relPath)).toEqual(["05_视频生成/00_视频发片提示词总单.md"]);
+      expect(await fs.pathExists(path.join(projectRoot, "02_世界设定/00_设定总表.md"))).toBe(true);
+      expect(await fs.pathExists(path.join(projectRoot, "04_关键帧生成/00_图片发片提示词总单.md"))).toBe(true);
+    } finally {
+      fsLstatSpy.mockRestore();
+      fspLstatSpy.mockRestore();
     }
   });
 });

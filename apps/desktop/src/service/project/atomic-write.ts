@@ -240,6 +240,31 @@ async function assertNoUnsafeSymlinks(
   }
 }
 
+const MAX_ATOMIC_TEMP_PREFIX_BYTES = 120;
+
+/**
+ * Build a same-directory atomic-write temporary filename (`.<prefix>.<pid>.<ts>.<uuid>.tmp`)
+ * whose UTF-8 byte length stays strictly <= 185 bytes (well below POSIX/Linux 255-byte NAME_MAX),
+ * truncating multi-byte CJK/Unicode prefixes cleanly on code-point boundaries when needed.
+ */
+export function buildAtomicTempFileName(targetNameOrPath: string): string {
+  const rawBase = path.basename(targetNameOrPath) || "atomic";
+  const suffix = `.${process.pid}.${Date.now()}.${randomUUID()}.tmp`;
+  let safePrefix = rawBase;
+  if (Buffer.byteLength(rawBase, "utf8") > MAX_ATOMIC_TEMP_PREFIX_BYTES) {
+    let usedBytes = 0;
+    let truncated = "";
+    for (const ch of rawBase) {
+      const chBytes = Buffer.byteLength(ch, "utf8");
+      if (usedBytes + chBytes > MAX_ATOMIC_TEMP_PREFIX_BYTES) break;
+      truncated += ch;
+      usedBytes += chBytes;
+    }
+    safePrefix = truncated || "atomic";
+  }
+  return `.${safePrefix}${suffix}`;
+}
+
 /**
  * 统一原子写盘：
  * 1. 如指定 mediaKind，先校验非空与容器魔数头（不碰磁盘直接拦截）；
@@ -276,10 +301,7 @@ export async function atomicWriteFile(
 
   const directory = path.dirname(resolvedTarget);
   await mkdir(directory, { recursive: true });
-  const tempPath = path.join(
-    directory,
-    `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`,
-  );
+  const tempPath = path.join(directory, buildAtomicTempFileName(resolvedTarget));
 
   let handle: FileHandle | null = null;
   try {

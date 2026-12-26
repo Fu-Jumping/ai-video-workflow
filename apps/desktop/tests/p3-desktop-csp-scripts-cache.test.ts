@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import type { EventEmitter } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { createProject } from "cranefilm/lib/init";
 
 import { tightenCspContent } from "../electron.vite.config.js";
+import { atomicWriteFile, buildAtomicTempFileName } from "../src/service/project/atomic-write.js";
 import { createProjectSession } from "../src/service/project/session.js";
 import {
   applySettingRename,
@@ -417,5 +418,23 @@ describe("U-207: setting-rename previewCache TTL and project-scoped session swit
     } finally {
       await session.close().catch(() => undefined);
     }
+  });
+});
+
+describe("Cross-OS atomic temp filename length guard (Linux NAME_MAX 255B)", () => {
+  it("caps long CJK temp filenames at <= 185 UTF-8 bytes and writes 65-CJK-char targets cleanly", async () => {
+    const tempName = buildAtomicTempFileName(`${"长".repeat(65)}_三视图_v001_c01.png`);
+    expect(tempName.startsWith(".")).toBe(true);
+    expect(tempName.endsWith(".tmp")).toBe(true);
+    expect(tempName).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(tempName, "utf8")).toBeLessThanOrEqual(185);
+
+    const sandbox = await makeTempDir("avw-cross-os-atomic-");
+    const targetName = `${"长".repeat(65)}.md`;
+    const targetPath = path.join(sandbox, targetName);
+    await atomicWriteFile(targetPath, "cross-os-ok", { allowedRoot: sandbox });
+
+    expect(await readFile(targetPath, "utf8")).toBe("cross-os-ok");
+    expect(await readdir(sandbox)).toEqual([targetName]);
   });
 });
