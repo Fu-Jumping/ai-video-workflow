@@ -423,7 +423,7 @@ describe("AVW V6 Round 2 R2-A Regressions (R2-INT-01, D1-06, D2-01, D2-04, D2-06
         ])
       ).rejects.toThrow();
     }
-  }, 20000);
+  });
 
   test("D2-06: ensureProjectGitignore preserves CRLF vs LF line endings without mixing EOL", async () => {
     // 1) Existing CRLF .gitignore with marker (missing entries) -> upgraded output stays 100% CRLF

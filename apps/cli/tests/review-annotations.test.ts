@@ -427,7 +427,7 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
     ) as { annotations: Array<{ id: string; status: string }> };
     expect(afterAll.annotations).toHaveLength(2);
     expect(afterAll.annotations.every((a) => a.status === "resolved")).toBe(true);
-  }, 20000);
+  });
 
   test("MCP `list_open_annotations`、`cranefilm://review/annotations` 资源短路与脱敏、`review_push(resolves)` 及 6-prompt 红线", async () => {
     const projectRoot = await makeProject("mcp-annotations");
@@ -542,7 +542,7 @@ describe("模块 2A：结构化返修工单、受管批注投影与 CLI / MCP �
     } finally {
       await client.close();
     }
-  }, 20000);
+  });
 
   test("P0-2: 工单 instruction 含字面 <!-- avw:annotations:end --> 不截断不滚雪球；首次升级与非标准头部前缀 100% 无损保留", async () => {
     // 1) 工单正文包含字面 <!-- avw:annotations:end -->（及 start/反引号/波浪号），连续创建 3 条并切换状态

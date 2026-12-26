@@ -636,7 +636,7 @@ describe("Anti-hang hardening: verify PTY default non-interactive, libtv login w
     );
     expect(interactiveBlockedRes.code).toBe(1);
     expect(interactiveBlockedRes.stdout).not.toContain("将以下问题登记为已接受偏离");
-  }, 30_000);
+  });
 
   test("libtv login web respects --timeout, --non-interactive, AVW_NON_INTERACTIVE, and --json error envelope", async () => {
     const invalidTimeout = await runCli(["libtv", "login", "web", "--timeout", "0"]);
@@ -662,7 +662,7 @@ describe("Anti-hang hardening: verify PTY default non-interactive, libtv login w
     const timedOut = await runCli(["libtv", "login", "web", "--timeout", "1"]);
     expect(timedOut.code).toBe(1);
     expect(timedOut.stderr).toContain("超时");
-  }, 30_000);
+  });
 
   test("libtv node ignores open stdin by default and reads NDJSON only when --stdin is passed", async () => {
     // 1. Default without --stdin exits immediately even when stdin is never closed
@@ -751,7 +751,7 @@ describe("Anti-hang hardening: verify PTY default non-interactive, libtv login w
     });
     expect(utf8LeftRes.code).toBe(1);
     expect(utf8LeftRes.stderr).toContain("未找到左侧节点: 中文节点-关键帧");
-  }, 30_000);
+  });
 });
 
 describe("Commander parse-time errors under --json emit unified JSON error envelopes", () => {
@@ -840,5 +840,5 @@ describe("Commander parse-time errors under --json emit unified JSON error envel
     expect(nonJsonMissing.code).not.toBe(0);
     expect(nonJsonMissing.stdout).toBe("");
     expect(nonJsonMissing.stderr).toContain("--project");
-  }, 30_000);
+  });
 });

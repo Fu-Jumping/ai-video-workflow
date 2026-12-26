@@ -4,8 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { auditPublicRelease, resolveGitBinary } from "./audit-public-release.mjs";
 import { checkBilingualDocs, extractSubstantiveBody } from "./check-bilingual-docs.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const tempDirs = [];
 
@@ -226,6 +229,60 @@ describe("F1e regression: check-bilingual-docs.mjs", () => {
     }
     if (docsOutLink) {
       assert.equal(res.errors.some((e) => e.rule === "ZERO-SYMLINK" && e.file === "docs/en/out/bad-link.md"), true);
+    }
+  });
+});
+
+describe("Stage 2 S2-2 regression: CI workflow pinning & test wiring (U-021, U-107)", () => {
+  test("U-021: package.json exposes test:scripts & desktop:test:smoke and ci.yml deduplicates & bounds CI", () => {
+    const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
+    assert.equal(rootPkg.scripts["test:scripts"], "node --test scripts/*.test.mjs");
+    assert.equal(typeof rootPkg.scripts["desktop:test:smoke"], "string");
+    assert.equal(rootPkg.scripts["desktop:test:smoke"].includes("tests/electron-smoke.test.ts"), true);
+
+    const ci = fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8");
+    assert.match(ci, /^concurrency:/m);
+    assert.match(ci, /cancel-in-progress:\s*true/);
+    assert.match(ci, /timeout-minutes:\s*\d+/);
+    assert.equal(ci.includes("pnpm test:scripts"), true);
+    assert.equal(ci.includes("libtv-plan.test.ts"), false);
+    assert.equal(
+      ci.includes("--exclude tests/electron-smoke.test.ts --exclude tests/electron-smoke-child.test.ts"),
+      true
+    );
+  });
+
+  test("U-107: every GitHub workflow pins all uses: to 40-char commit SHAs and docs-pages.yml scopes permissions & root filter", () => {
+    const workflowsDir = path.join(REPO_ROOT, ".github", "workflows");
+    const workflowFiles = fs.readdirSync(workflowsDir).filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"));
+    assert.equal(workflowFiles.length >= 4, true);
+
+    for (const fileName of workflowFiles) {
+      const text = fs.readFileSync(path.join(workflowsDir, fileName), "utf8");
+      for (const match of text.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)) {
+        const ref = match[1];
+        assert.match(
+          ref,
+          /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$/,
+          `Workflow ${fileName} has unpinned Action reference: ${ref}`
+        );
+      }
+    }
+
+    const docsPages = fs.readFileSync(path.join(workflowsDir, "docs-pages.yml"), "utf8");
+    const jobsIndex = docsPages.indexOf("\njobs:");
+    assert.equal(jobsIndex > 0, true);
+    const topLevelSection = docsPages.slice(0, jobsIndex);
+    assert.equal(topLevelSection.includes("pages: write"), false);
+    assert.equal(topLevelSection.includes("id-token: write"), false);
+    assert.equal(docsPages.slice(jobsIndex).includes("pages: write"), true);
+    assert.equal(docsPages.slice(jobsIndex).includes("id-token: write"), true);
+    assert.equal(docsPages.includes("pnpm install --frozen-lockfile --filter cranefilm-root"), true);
+    assert.equal(docsPages.includes("--ignore-scripts"), false);
+
+    for (const wfName of ["ci.yml", "docs-pages.yml", "labeler.yml", "build-ffmpeg-lgpl.yml"]) {
+      const text = fs.readFileSync(path.join(workflowsDir, wfName), "utf8");
+      assert.match(text, /timeout-minutes:\s*\d+/, `${wfName} must declare timeout-minutes`);
     }
   });
 });

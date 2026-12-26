@@ -29,6 +29,11 @@ export const REGISTERED_ASSETS = {
     license: "Repository license",
     purpose: "CraneFilm Desktop application window and installer icon",
   },
+  "apps/desktop/build/icon.ico": {
+    attribution: "project-authored",
+    license: "Repository license",
+    purpose: "CraneFilm Desktop Windows application and NSIS installer icon",
+  },
   "apps/desktop/src/ui/assets/logo.svg": {
     attribution: "project-authored",
     license: "Repository license",
@@ -70,27 +75,12 @@ const BINARY_EXTENSIONS = new Set([
   ".nsis",
   ".msi",
   ".pkg",
-]);
-
-const ASSET_EXTENSIONS = new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".webp",
-  ".ttf",
-  ".otf",
-  ".woff2",
-  ".svg",
-]);
-
-const SKIP_TEXT_EXTENSIONS = new Set([
-  ...BINARY_EXTENSIONS,
-  ...ASSET_EXTENSIONS,
-  ".gif",
-  ".ico",
-  ".icns",
-  ".woff",
-  ".eot",
+  ".node",
+  ".wasm",
+  ".appimage",
+  ".deb",
+  ".rpm",
+  ".jar",
   ".mp4",
   ".mov",
   ".mp3",
@@ -98,6 +88,27 @@ const SKIP_TEXT_EXTENSIONS = new Set([
   ".zip",
   ".gz",
   ".pdf",
+]);
+
+const ASSET_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".ico",
+  ".icns",
+  ".ttf",
+  ".otf",
+  ".woff",
+  ".woff2",
+  ".eot",
+  ".svg",
+]);
+
+const SKIP_TEXT_EXTENSIONS = new Set([
+  ...BINARY_EXTENSIONS,
+  ...[...ASSET_EXTENSIONS].filter((ext) => ext !== ".svg"),
 ]);
 
 const PUB02_WHITELIST = new Set([
@@ -146,6 +157,7 @@ const KNOWN_TEXT_EXTENSIONS = new Set([
   ".yml",
   ".toml",
   ".xml",
+  ".svg",
   ".html",
   ".htm",
   ".css",
@@ -170,8 +182,14 @@ const KNOWN_TEXT_EXTENSIONS = new Set([
 
 const WINDOWS_DRIVE_PERSONAL_RE =
   /(?:^|[^A-Za-z0-9+.-])([A-Za-z]:(?:\\\\|[\\/](?!\/))(?:project|develop-G|software|Users|worktree)(?=$|[^A-Za-z0-9_-]))/gi;
+const WINDOWS_DRIVE_DEV_DIR_RE =
+  /(?:^|[^A-Za-z0-9+.-])([A-Za-z]:(?:\\\\|[\\/](?!\/))(?:workspace|dev|code|repos?|projects)(?=$|[^A-Za-z0-9_-]))/gi;
 const UNIX_HOME_RE = /(?:^|[^A-Za-z0-9_.-])((?:\/Users\/|\/home\/)[A-Za-z0-9._-]+)/gi;
+const WSL_HOME_RE = /(?:^|[^A-Za-z0-9_.-])(\/mnt\/[a-z]\/(?:Users|home)\/[A-Za-z0-9._-]+)/gi;
+const UNIX_ROOT_RE = /(?:^|[^A-Za-z0-9_.-])(\/root\/[A-Za-z0-9._-]+)/gi;
 const WINDOWS_APPDATA_RE = /AppData(?:\\\\|[\\/])(?:Local|Roaming)/gi;
+
+const SVG_ACTIVE_CONTENT_RE = /(?:<script\b|\bjavascript:|\bon(?:load|error|click|mouseover|focus)\s*=)/i;
 
 const PUB02_TEXT_RE =
   /(?:docs(?:\\\\|[\\/])local-only|(?:ai-video-workflow|cranefilm)-worktree|desktop-discussion|EchoFrame|DokiTV|Mimosa)/gi;
@@ -336,6 +354,24 @@ function checkPub01(findings, relPath, lines, strict) {
       break;
     }
 
+    if (!inTest) {
+      for (const match of lineText.matchAll(WINDOWS_DRIVE_DEV_DIR_RE)) {
+        const token = match[1];
+        addFinding(
+          findings,
+          {
+            rule: "PUB-01",
+            file: relPath,
+            line: lineNum,
+            message: `命中本机盘符开发目录路径 (${token})`,
+            snippet: lineText.trim().slice(0, 160),
+          },
+          strict
+        );
+        break;
+      }
+    }
+
     for (const match of lineText.matchAll(UNIX_HOME_RE)) {
       const token = match[1];
       if (inTest) {
@@ -351,6 +387,44 @@ function checkPub01(findings, relPath, lines, strict) {
           file: relPath,
           line: lineNum,
           message: `命中本机宿主目录路径 (${token})`,
+          snippet: lineText.trim().slice(0, 160),
+        },
+        strict
+      );
+      break;
+    }
+
+    for (const match of lineText.matchAll(WSL_HOME_RE)) {
+      const token = match[1];
+      if (inTest) {
+        const userMatch = token.match(/^\/mnt\/[a-z]\/(?:Users|home)\/([A-Za-z0-9._-]+)/i);
+        if (userMatch && TEST_PLACEHOLDER_USERS.has(userMatch[1].toLowerCase())) {
+          continue;
+        }
+      }
+      addFinding(
+        findings,
+        {
+          rule: "PUB-01",
+          file: relPath,
+          line: lineNum,
+          message: `命中本机 WSL 宿主目录路径 (${token})`,
+          snippet: lineText.trim().slice(0, 160),
+        },
+        strict
+      );
+      break;
+    }
+
+    for (const match of lineText.matchAll(UNIX_ROOT_RE)) {
+      const token = match[1];
+      addFinding(
+        findings,
+        {
+          rule: "PUB-01",
+          file: relPath,
+          line: lineNum,
+          message: `命中本机 root 宿主目录路径 (${token})`,
           snippet: lineText.trim().slice(0, 160),
         },
         strict
@@ -385,8 +459,18 @@ function checkPub01(findings, relPath, lines, strict) {
   }
 }
 
+const FORBIDDEN_SENSITIVE_BASENAMES = new Set([
+  "open_source_product_build_plan.md",
+  "soul.md",
+  "user.md",
+  "desktop.ini",
+  ".ds_store",
+  "thumbs.db",
+]);
+
 function checkPub02Path(findings, relPath, strict) {
   const lowerRel = relPath.toLowerCase();
+  const baseName = path.posix.basename(lowerRel);
   if (
     lowerRel.startsWith(".cranefilm/") ||
     lowerRel.includes("/.cranefilm/") ||
@@ -394,14 +478,60 @@ function checkPub02Path(findings, relPath, strict) {
     lowerRel.includes("/.avw/") ||
     lowerRel.startsWith(".libtv/") ||
     lowerRel.includes("/.libtv/") ||
-    lowerRel.startsWith("docs/local-only/")
+    lowerRel.startsWith(".mimosa/") ||
+    lowerRel.includes("/.mimosa/") ||
+    lowerRel.startsWith("docs/local-only/") ||
+    lowerRel.startsWith("docs/plans/") ||
+    lowerRel.startsWith("docs/context-engineering/record/")
   ) {
     addFinding(
       findings,
       {
         rule: "PUB-02",
         file: relPath,
-        message: "受跟踪路径落在私有/本地状态目录 (.cranefilm/、.avw/、.libtv/ 或 docs/local-only/)",
+        message: "受跟踪路径落在私有/本地状态或内部规划目录",
+      },
+      strict
+    );
+    return;
+  }
+
+  if (FORBIDDEN_SENSITIVE_BASENAMES.has(baseName)) {
+    addFinding(
+      findings,
+      {
+        rule: "PUB-02",
+        file: relPath,
+        message: `禁止提交内部草稿或系统杂项文件 (${baseName})`,
+      },
+      strict
+    );
+    return;
+  }
+
+  if (lowerRel.endsWith(".pem") || lowerRel.endsWith(".key")) {
+    addFinding(
+      findings,
+      {
+        rule: "PUB-02",
+        file: relPath,
+        message: `禁止提交私钥或证书文件 (${baseName})`,
+      },
+      strict
+    );
+    return;
+  }
+
+  if (
+    (baseName === ".env" || baseName.startsWith(".env.")) &&
+    !/\.(?:example|sample|template)$/i.test(baseName)
+  ) {
+    addFinding(
+      findings,
+      {
+        rule: "PUB-02",
+        file: relPath,
+        message: `禁止提交环境密钥文件 (${baseName})`,
       },
       strict
     );
@@ -502,15 +632,84 @@ function checkPub04(findings, relPath, strict) {
   }
 }
 
+function checkSvgSafety(findings, relPath, lines, strict) {
+  if (path.extname(relPath).toLowerCase() !== ".svg") return;
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineText = lines[idx];
+    const match = lineText.match(SVG_ACTIVE_CONTENT_RE);
+    if (match) {
+      addFinding(
+        findings,
+        {
+          rule: "PUB-05",
+          file: relPath,
+          line: idx + 1,
+          message: `SVG 资产禁止包含可执行脚本或内联事件处理器 (${match[0]})`,
+          snippet: lineText.trim().slice(0, 160),
+        },
+        strict
+      );
+    }
+  }
+}
+
 function checkPub05(findings, relPath, lines, strict) {
   if (PUB05_WHITELIST.has(relPath)) return;
+  const isPsFile = /\.(?:ps1|psm1|psd1)$/i.test(relPath);
+  const isMarkdown = /\.(?:md|mdx|markdown)$/i.test(relPath);
+  let inFence = false;
+  let fenceMarker = "";
+  let fenceLength = 0;
+  let inPowerShellFence = false;
+
+  const isFenceCloseLine = (line) => {
+    if (!inFence) return false;
+    const closeMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/);
+    return Boolean(closeMatch && closeMatch[1][0] === fenceMarker && closeMatch[1].length >= fenceLength);
+  };
+
   let idx = 0;
   while (idx < lines.length) {
     const startLineNum = idx + 1;
-    let combined = lines[idx];
-    while (/(?:\\|`)[ \t]*$/.test(combined) && idx + 1 < lines.length) {
+    const rawLine = lines[idx];
+
+    if (isMarkdown) {
+      if (inFence) {
+        if (isFenceCloseLine(rawLine)) {
+          inFence = false;
+          fenceMarker = "";
+          fenceLength = 0;
+          inPowerShellFence = false;
+          idx += 1;
+          continue;
+        }
+      } else {
+        const openMatch = rawLine.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/);
+        if (openMatch) {
+          const markerChar = openMatch[1][0];
+          const info = openMatch[2] ?? "";
+          if (markerChar === "~" || !info.includes("`")) {
+            inFence = true;
+            fenceMarker = markerChar;
+            fenceLength = openMatch[1].length;
+            inPowerShellFence = /^\s*(?:powershell|pwsh)(?:\s|$)/i.test(info);
+            idx += 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    const allowBacktickContinuation = isPsFile || inPowerShellFence;
+    const continuationRe = allowBacktickContinuation ? /(?:\\|`)[ \t]*$/ : /\\[ \t]*$/;
+
+    let combined = rawLine;
+    while (continuationRe.test(combined) && idx + 1 < lines.length) {
+      if (isMarkdown && inFence && isFenceCloseLine(lines[idx + 1])) {
+        break;
+      }
       idx += 1;
-      combined = combined.replace(/(?:\\|`)[ \t]*$/, " ") + lines[idx].trimStart();
+      combined = combined.replace(continuationRe, " ") + lines[idx].trimStart();
     }
     for (const pattern of PUB05_PATTERNS) {
       if (pattern.regex.test(combined)) {
@@ -541,6 +740,8 @@ const PUBLIC_ROOT_DOCS = new Set([
   "SECURITY.md",
   "THIRD-PARTY-NOTICES.md",
   "CHANGELOG.md",
+  "WORKFLOW_OVERVIEW.md",
+  ".github/PULL_REQUEST_TEMPLATE.md",
   "docs/index.md",
 ]);
 
@@ -556,7 +757,9 @@ function isPublicDoc(relPath) {
   return (
     lowerRel.startsWith("docs/zh/") ||
     lowerRel.startsWith("docs/en/") ||
-    lowerRel.startsWith(".github/skills/")
+    lowerRel.startsWith(".github/skills/") ||
+    lowerRel.startsWith("packs/") ||
+    lowerRel.startsWith("examples/")
   );
 }
 
@@ -701,12 +904,25 @@ function extractInlineMarkdownLinkTargets(line) {
   return targets;
 }
 
+function extractHtmlTagTargets(tagText) {
+  const targets = [];
+  for (const match of tagText.matchAll(
+    /(?:^|\s)(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi
+  )) {
+    const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+    if (target) targets.push(target);
+  }
+  return targets;
+}
+
 function extractDocLinks(content) {
   const lines = content.split(/\r?\n/);
   const links = [];
   let inFence = false;
   let fenceMarker = "";
   let fenceLength = 0;
+  let htmlTagBuf = null;
+  let htmlTagStartLine = 0;
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx];
@@ -727,6 +943,7 @@ function extractDocLinks(content) {
         inFence = true;
         fenceMarker = markerChar;
         fenceLength = openMatch[1].length;
+        htmlTagBuf = null;
         continue;
       }
     }
@@ -741,9 +958,40 @@ function extractDocLinks(content) {
       const target = (refDefMatch[1] ?? refDefMatch[2] ?? "").trim();
       if (target) links.push({ line: idx + 1, target });
     }
-    for (const match of sanitized.matchAll(/<(?:a|img)\s+[^>]*(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi)) {
-      const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-      if (target) links.push({ line: idx + 1, target });
+
+    // Extract single-line and multiline HTML <a ...> / <img ...> href/src targets.
+    let scanPos = 0;
+    while (scanPos < sanitized.length) {
+      if (htmlTagBuf !== null) {
+        const closeIdx = sanitized.indexOf(">", scanPos);
+        if (closeIdx === -1) {
+          htmlTagBuf += ` ${sanitized.slice(scanPos)}`;
+          break;
+        }
+        htmlTagBuf += ` ${sanitized.slice(scanPos, closeIdx + 1)}`;
+        for (const target of extractHtmlTagTargets(htmlTagBuf)) {
+          links.push({ line: htmlTagStartLine, target });
+        }
+        htmlTagBuf = null;
+        scanPos = closeIdx + 1;
+        continue;
+      }
+      const rest = sanitized.slice(scanPos);
+      const tagStartMatch = rest.match(/<(?:a|img)(?=\s|$)/i);
+      if (!tagStartMatch || tagStartMatch.index === undefined) break;
+      const absStart = scanPos + tagStartMatch.index;
+      const closeIdx = sanitized.indexOf(">", absStart + tagStartMatch[0].length);
+      if (closeIdx !== -1) {
+        const tagSlice = sanitized.slice(absStart, closeIdx + 1);
+        for (const target of extractHtmlTagTargets(tagSlice)) {
+          links.push({ line: idx + 1, target });
+        }
+        scanPos = closeIdx + 1;
+      } else {
+        htmlTagBuf = sanitized.slice(absStart);
+        htmlTagStartLine = idx + 1;
+        break;
+      }
     }
   }
 
@@ -802,7 +1050,7 @@ function hasSymlinkComponent(baseDir, targetPath) {
   return false;
 }
 
-function resolveDocTarget(rootDir, docRelPath, rawTarget) {
+function resolveDocTarget(rootDir, docRelPath, rawTarget, trackedSet = null, trackedList = null) {
   let decoded = rawTarget;
   try {
     decoded = decodeURIComponent(rawTarget);
@@ -814,7 +1062,7 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
     return { escapesRoot: true, exists: false, resolvedRelPath: decoded };
   }
 
-  const isVitePressDoc = docRelPath.startsWith("docs/");
+  const isVitePressDoc = docRelPath.toLowerCase().startsWith("docs/");
   const docsDir = path.resolve(rootDir, "docs");
   const docsPublicDir = path.resolve(rootDir, "docs", "public");
 
@@ -840,6 +1088,8 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
   let forbiddenRelPath = "";
   let sawSymlink = false;
   let symlinkRelPath = "";
+  let sawUntrackedOrCaseMismatch = false;
+  let untrackedRelPath = "";
 
   for (const { anchorDir, baseCandidate } of anchorEntries) {
     if (isOutsideDir(anchorDir, baseCandidate) || isOutsideDir(rootDir, baseCandidate)) {
@@ -887,10 +1137,15 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
         continue;
       }
       if (stat.isFile()) {
-        return {
-          exists: true,
-          resolvedRelPath: candidateRelToRoot,
-        };
+        if (!trackedSet || trackedSet.has(candidateRelToRoot)) {
+          return {
+            exists: true,
+            resolvedRelPath: candidateRelToRoot,
+          };
+        }
+        sawUntrackedOrCaseMismatch = true;
+        untrackedRelPath = candidateRelToRoot;
+        continue;
       }
       if (
         candidate === baseCandidate &&
@@ -898,10 +1153,15 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
         decoded.endsWith("/") &&
         stat.isDirectory()
       ) {
-        return {
-          exists: true,
-          resolvedRelPath: candidateRelToRoot,
-        };
+        const dirPrefix = `${candidateRelToRoot}/`;
+        if (!trackedList || trackedList.some((entry) => entry.startsWith(dirPrefix))) {
+          return {
+            exists: true,
+            resolvedRelPath: candidateRelToRoot,
+          };
+        }
+        sawUntrackedOrCaseMismatch = true;
+        untrackedRelPath = candidateRelToRoot;
       }
     }
   }
@@ -915,6 +1175,9 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
   if (sawEscape) {
     return { escapesRoot: true, exists: false, resolvedRelPath: escapedRelPath };
   }
+  if (sawUntrackedOrCaseMismatch) {
+    return { untrackedTarget: true, exists: false, resolvedRelPath: untrackedRelPath };
+  }
 
   return {
     exists: false,
@@ -922,7 +1185,7 @@ function resolveDocTarget(rootDir, docRelPath, rawTarget) {
   };
 }
 
-function checkPub06(findings, rootDir, relPath, content, strict) {
+function checkPub06(findings, rootDir, relPath, content, strict, trackedSet = null, trackedList = null) {
   if (!isPublicDoc(relPath)) return;
   const links = extractDocLinks(content);
   for (const { line, target } of links) {
@@ -993,7 +1256,7 @@ function checkPub06(findings, rootDir, relPath, content, strict) {
     const pathOnly = target.split("#")[0].split("?")[0].trim();
     if (!pathOnly) continue;
 
-    const resolved = resolveDocTarget(rootDir, relPath, pathOnly);
+    const resolved = resolveDocTarget(rootDir, relPath, pathOnly, trackedSet, trackedList);
     if (resolved.escapesRoot) {
       addFinding(
         findings,
@@ -1028,6 +1291,19 @@ function checkPub06(findings, rootDir, relPath, content, strict) {
           file: relPath,
           line,
           message: `对外文档禁止链接指向符号链接目标 (${target} -> ${resolved.resolvedRelPath})`,
+        },
+        strict
+      );
+      continue;
+    }
+    if (resolved.untrackedTarget) {
+      addFinding(
+        findings,
+        {
+          rule: "PUB-06",
+          file: relPath,
+          line,
+          message: `对外文档相对链接目标未受 Git 跟踪或大小写不一致 (${target} -> ${resolved.resolvedRelPath})`,
         },
         strict
       );
@@ -1070,6 +1346,8 @@ export function auditPublicRelease(options = {}) {
   const env = options.env ?? process.env;
   const registeredAssets = options.registeredAssets ?? REGISTERED_ASSETS;
   const trackedFiles = options.trackedFiles ?? listTrackedFiles(rootDir, env);
+  const normalizedTrackedFiles = trackedFiles.map((entry) => toPosix(entry));
+  const trackedSet = new Set(normalizedTrackedFiles);
 
   const findings = [];
   let realRootDir = null;
@@ -1079,8 +1357,7 @@ export function auditPublicRelease(options = {}) {
     realRootDir = null;
   }
 
-  for (const rawRelPath of trackedFiles) {
-    const relPath = toPosix(rawRelPath);
+  for (const relPath of normalizedTrackedFiles) {
     checkPub02Path(findings, relPath, strict);
     checkPub04(findings, relPath, strict);
     checkPub07(findings, relPath, registeredAssets, strict);
@@ -1131,8 +1408,9 @@ export function auditPublicRelease(options = {}) {
     checkPub01(findings, relPath, lines, strict);
     checkPub02Text(findings, relPath, lines, strict);
     checkPub03(findings, relPath, lines, strict);
+    checkSvgSafety(findings, relPath, lines, strict);
     checkPub05(findings, relPath, lines, strict);
-    checkPub06(findings, rootDir, relPath, text, strict);
+    checkPub06(findings, rootDir, relPath, text, strict, trackedSet, normalizedTrackedFiles);
   }
 
   const blocking = findings.filter((item) => item.severity === "blocking");
@@ -1158,8 +1436,12 @@ function formatFinding(item) {
 function runCli() {
   const args = process.argv.slice(2);
   if (args.includes("--self-test")) {
-    const testFile = path.join(__dirname, "audit-public-release.test.mjs");
-    execFileSync(process.execPath, ["--test", testFile], { stdio: "inherit" });
+    const testFiles = fs
+      .readdirSync(__dirname)
+      .filter((name) => name.endsWith(".test.mjs"))
+      .sort()
+      .map((name) => path.join(__dirname, name));
+    execFileSync(process.execPath, ["--test", ...testFiles], { stdio: "inherit" });
     return;
   }
 

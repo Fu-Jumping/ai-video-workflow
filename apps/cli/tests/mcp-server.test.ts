@@ -246,7 +246,7 @@ describe("MCP tools", () => {
     expect(parsed.batch.files.some((f) => f.relPath === "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md")).toBe(true);
 
     await client.close();
-  }, 20000);
+  });
 
   test("returns shot context by shot id without writing files", async () => {
     const projectRoot = await createChineseMcpProject();
@@ -301,7 +301,7 @@ describe("MCP server", () => {
     expect(serverInfo?.version).toBe("0.1.0");
 
     await client.close();
-  }, 20000);
+  });
 
   test("D1: listResources deduplicates context loading per request (1 tree scan) and refreshes immediately on next request", async () => {
     const projectRoot = await createChineseMcpProject();
@@ -353,7 +353,7 @@ describe("MCP server", () => {
     } finally {
       await client.close();
     }
-  }, 20000);
+  });
 
   test("D4: damaged project.config.yaml still handshakes, lists static resources safely, and diagnoses via run_project_verify", async () => {
     const parent = await fs.mkdtemp(path.join(os.tmpdir(), "avw-mcp-broken-"));
@@ -415,7 +415,7 @@ describe("MCP server", () => {
     } finally {
       await client.close();
     }
-  }, 20000);
+  });
 
   test("D3: get_project_summary is lightweight and isomorphic to project/summary, list_shots filters/paginates, run_project_verify accepts step/strict/includeAdvice", async () => {
     const projectRoot = await createChineseMcpProject();
@@ -571,7 +571,7 @@ describe("MCP server", () => {
     } finally {
       await client.close();
     }
-  }, 20000);
+  });
 
   test("D5: review_push sanitizes host absolute paths in MCP response while preserving disk batch and relative paths", async () => {
     const projectRoot = await createChineseMcpProject();
@@ -631,7 +631,7 @@ describe("MCP server", () => {
     } finally {
       await client.close();
     }
-  }, 20000);
+  });
 
   test("P2-6: 路径脱敏保留中文感叹号/问号/省略号（！？…）并脱敏紧邻中文的 Unix 绝对路径，同时保护中文相对路径", () => {
     const fakeRoot = path.join(os.tmpdir(), "avw-p2-6-proj");

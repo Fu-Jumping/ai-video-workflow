@@ -500,7 +500,7 @@ describe("R1-A1 Review Queue & Concurrency Regressions", () => {
     ]);
     expect(results.every((r) => r.status === "fulfilled")).toBe(true);
     expect(await fs.pathExists(lockAbs)).toBe(false);
-  }, 20000);
+  });
 
   test("A1-08: CRLF baseline + content assemble + revert converges cleanly with zero false drift", async () => {
     const projectRoot = await seedReviewProject({ withTwoShots: true, crlf: true });

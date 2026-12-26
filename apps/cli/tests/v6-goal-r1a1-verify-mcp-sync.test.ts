@@ -180,7 +180,7 @@ describe("R1-A1 Verify, Prompt Linter, MCP, Doctor, Impact & Sync Regressions", 
     } finally {
       await client.close();
     }
-  }, 20000);
+  });
 
   test("A2-09 (verify + doctor + impact): single_file_shot passes traceability, appears in freshness, and avoids impact duplicates", async () => {
     const base = await makeTempDir("avw-r1a1-single-vdi-");

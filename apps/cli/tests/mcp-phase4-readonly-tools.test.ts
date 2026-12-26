@@ -314,7 +314,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 20000);
+  });
 
   test("analyze_impact supports keyword and imageNode modes, validates arguments, and sanitizes paths", async () => {
     const projectRoot = await createPhase4FixtureProject();
@@ -383,7 +383,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 20000);
+  });
 
   test("check_project_freshness performs zero buildContentTree and strictly strips projectRoot from suggestion and issues[].message (D5)", async () => {
     const projectRoot = await createPhase4FixtureProject("Freshness Space Project");
@@ -441,7 +441,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 20000);
+  });
 
   test("lint_project_prompts attaches PROMPT_LINT_SUGGESTIONS, supports step filtering, and tolerates corrupt project.config.yaml (D4)", async () => {
     const projectRoot = await createPhase4FixtureProject();
@@ -475,7 +475,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 20000);
+  });
 
   test("get_review_queue_status & review/queue resource strip field diff bodies by default, support includeDiffs & pagination, and write zero files", async () => {
     const projectRoot = await createPhase4FixtureProject();
@@ -597,7 +597,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 20000);
+  });
 
   test("list_media_status & media/status resource summarize records/references/settings, sanitize signed URLs, and perform zero buildContentTree", async () => {
     const projectRoot = await createPhase4FixtureProject();
@@ -825,7 +825,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 20000);
+  });
 
   test("get_dreamina_status & dreamina/status resource return public binding summary with zero disk writes", async () => {
     const projectRoot = await createPhase4FixtureProject();
@@ -885,7 +885,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 20000);
+  });
 
   test("D4 + Zero-Write Torture: corrupt project.config.yaml, .cranefilm/references.json, .cranefilm/dreamina-bindings.json & baseline return corrupt flags with ZERO .corrupt-*.bak or lock files", async () => {
     const projectRoot = await createPhase4FixtureProject("Corrupt Zero Write Project");
@@ -962,7 +962,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 20000);
+  });
 
   test("sanitizeExternalUrlForMcp strips credentials, queries, hashes, and rejects non-http(s)", () => {
     expect(sanitizeExternalUrlForMcp("https://cdn.example.com/a/b.png")).toEqual({
@@ -1072,7 +1072,7 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
       expect(sharedAiWorkspaceDocs["边界与交接.md"]).toContain(token);
       expect(exampleBoundary).toContain(token);
     }
-  }, 20000);
+  });
 
   test("I-03 回归：4 镜多文件 2 批次默认 includeDiffs:false 时 get_review_queue_status 与 review/queue 响应体积紧凑（< 20 KB），includeDiffs:true 仍返回完整明细", async () => {
     const projectRoot = await createPhase4FixtureProject("Phase4 Compact Queue");
@@ -1209,5 +1209,5 @@ describe("Direction 4 Slice 4 (Module 4B): 6 new read-only MCP tools & 3 static 
     } finally {
       await close();
     }
-  }, 30000);
+  });
 });

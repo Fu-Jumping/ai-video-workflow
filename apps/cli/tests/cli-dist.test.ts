@@ -283,7 +283,7 @@ describe("built CLI", () => {
     await expect(fs.readFile(path.join(projectRoot, "06_执行计划", "00_执行计划.md"), "utf8")).resolves.toContain("custom-pack-marker");
     // Official fallback for templates the custom pack does not provide
     await expect(fs.pathExists(path.join(projectRoot, "01_概念策划", "故事内核.md"))).resolves.toBe(true);
-  }, 20000);
+  });
 
   test("init --pack rejects an unknown pack with a readable error", async () => {
     const cliRoot = path.resolve(__dirname, "..");
@@ -314,7 +314,7 @@ describe("built CLI", () => {
 
     expect(result.stdout + result.stderr).toContain("Pack not found: no-such-pack");
     await expect(fs.pathExists(path.join(targetRoot, "bad-pack-demo"))).resolves.toBe(false);
-  }, 20000);
+  });
 
   test("init supports script mode for complete-script projects", async () => {
     const cliRoot = path.resolve(__dirname, "..");

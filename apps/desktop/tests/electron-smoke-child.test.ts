@@ -20,8 +20,11 @@ try {
 
 const mainEntry = fileURLToPath(new URL("../out/main/main.js", import.meta.url));
 const childEntry = fileURLToPath(new URL("../out/main/service-child.mjs", import.meta.url));
+const hasDisplay =
+  process.platform !== "linux" ||
+  Boolean(process.env.DISPLAY?.trim() || process.env.WAYLAND_DISPLAY?.trim());
 const smokeRunnable =
-  electronBinary !== null && existsSync(mainEntry) && existsSync(childEntry);
+  electronBinary !== null && existsSync(mainEntry) && existsSync(childEntry) && hasDisplay;
 
 /** 以「应用」方式启动 Electron：剔除本机 node 垫片注入的 ELECTRON_RUN_AS_NODE（否则会退化成纯 Node）。 */
 function electronAppEnv(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

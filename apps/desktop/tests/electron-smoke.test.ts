@@ -22,7 +22,10 @@ try {
 }
 
 const mainEntry = fileURLToPath(new URL("../out/main/main.js", import.meta.url));
-const smokeRunnable = electronBinary !== null && existsSync(mainEntry);
+const hasDisplay =
+  process.platform !== "linux" ||
+  Boolean(process.env.DISPLAY?.trim() || process.env.WAYLAND_DISPLAY?.trim());
+const smokeRunnable = electronBinary !== null && existsSync(mainEntry) && hasDisplay;
 
 /**
  * 以「应用」方式启动 Electron 的子进程环境。
