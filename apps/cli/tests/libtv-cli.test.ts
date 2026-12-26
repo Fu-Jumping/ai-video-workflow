@@ -62,14 +62,14 @@ function runCliWithClosedStdin(entry: string, args: string[]): Promise<{ code: n
 }
 
 describe("libtv CLI", () => {
-  test("--version is exposed", { timeout: 20000 }, async () => {
+  test("--version is exposed", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const result = await runCli(entry, ["--version"]);
     expect(result.stdout.trim()).toBe("0.1.0");
   });
 
-  test("libtv plan prints official example asset plan", { timeout: 20000 }, async () => {
+  test("libtv plan prints official example asset plan", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const repoRoot = path.resolve(cliRoot, "..", "..");
     const exampleRoot = path.join(repoRoot, "examples", "官方示例-云上早市");
@@ -80,7 +80,7 @@ describe("libtv CLI", () => {
     expect(result.stdout).toContain("视频：3");
   });
 
-  test("libtv review and refine work with mock backend", { timeout: 20000 }, async () => {
+  test("libtv review and refine work with mock backend", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-libtv-cli-refine-"));
@@ -194,7 +194,7 @@ describe("libtv CLI", () => {
     expect(impact.stdout).toContain("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md");
     expect(impact.stdout).not.toContain("undefined");
   });
-  test("libtv apply requires --allow-generation for keyframe generation", { timeout: 30000 }, async () => {
+  test("libtv apply requires --allow-generation for keyframe generation", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const repoRoot = path.resolve(cliRoot, "..", "..");
@@ -229,7 +229,7 @@ describe("libtv CLI", () => {
     expect(executed.stdout).toContain("成功");
   });
 
-  test("libtv apply gate fires before credential loading (I6)", { timeout: 30000 }, async () => {
+  test("libtv apply gate fires before credential loading (I6)", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const repoRoot = path.resolve(cliRoot, "..", "..");
@@ -283,7 +283,7 @@ describe("libtv CLI", () => {
     expect(credentialFailure.stderr).not.toContain("--allow-generation");
   });
 
-  test("libtv project delete refuses to run without --yes in non-interactive mode", { timeout: 30000 }, async () => {
+  test("libtv project delete refuses to run without --yes in non-interactive mode", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
 
@@ -308,7 +308,7 @@ describe("libtv CLI", () => {
     expect(confirmed.stdout).toContain("已删除项目 mock-project");
   });
 
-  test("libtv node create and group create --run require --allow-generation", { timeout: 30000 }, async () => {
+  test("libtv node create and group create --run require --allow-generation", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
 
@@ -377,7 +377,7 @@ describe("libtv CLI", () => {
     expect(groupNoRun.stdout).toContain('"id"');
   });
 
-  test("libtv upload/download missing local binary throws CliUserError without remote install scripts", { timeout: 30000 }, async () => {
+  test("libtv upload/download missing local binary throws CliUserError without remote install scripts", async () => {
     const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-no-bin-home-"));
     const emptyPathDir = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-no-bin-path-"));
     tempRoots.push(fakeHome, emptyPathDir);
@@ -526,7 +526,7 @@ describe("libtv CLI", () => {
     }
   });
 
-  test("libtv verify (local) and libtv apply --dry-run do not require credentials", { timeout: 30000 }, async () => {
+  test("libtv verify (local) and libtv apply --dry-run do not require credentials", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const repoRoot = path.resolve(cliRoot, "..", "..");
@@ -560,7 +560,7 @@ describe("libtv CLI", () => {
     expect(verifyRes.stdout + verifyRes.stderr).not.toContain("未找到 LibTV 登录凭据");
   });
 
-  test("media prune cancels cleanly on confirm=false and parsePositiveInteger rejects 0", { timeout: 30000 }, async () => {
+  test("media prune cancels cleanly on confirm=false and parsePositiveInteger rejects 0", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const { pathToFileURL } = await import("node:url");
@@ -647,7 +647,7 @@ describe("libtv CLI", () => {
     expect(badLimit.stderr).not.toMatch(/^\s+at /m);
   });
 
-  test("libtv login web honors --timeout & --non-interactive, and libtv node only reads stdin with --stdin", { timeout: 30000 }, async () => {
+  test("libtv login web honors --timeout & --non-interactive, and libtv node only reads stdin with --stdin", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
 

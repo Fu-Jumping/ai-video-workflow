@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "fs-extra";
 import path from "node:path";
 import { buildLibTvPlan } from "./assets.js";
-import { requireBinding, statePath } from "./project-binding.js";
+import { requireBinding, resolveSafeLibTvFilePath, writeLibTvJsonLocked } from "./project-binding.js";
 import type { LibTvBackend } from "./backend.js";
 import type { LibTvVerifyIssue } from "./types.js";
 
@@ -141,8 +141,10 @@ export async function writeOrderContracts(projectRoot: string, backend: LibTvBac
   }
 
   const file = orderContractPath(projectRoot);
-  await fs.ensureDir(path.dirname(file));
-  await fs.writeJson(file, { generatedAt: new Date().toISOString(), contracts }, { spaces: 2 });
+  await writeLibTvJsonLocked(projectRoot, file, ".libtv/order-contracts.json", {
+    generatedAt: new Date().toISOString(),
+    contracts
+  });
   return file;
 }
 
@@ -162,8 +164,12 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
   const byName = new Map(nodes.map((node) => [node.name, node]));
 
   let contractData: { contracts?: Record<string, { orderHash?: string }> } | null = null;
-  const contractFile = orderContractPath(projectRoot);
-  if (fs.existsSync(contractFile)) {
+  const contractFile = await resolveSafeLibTvFilePath(
+    projectRoot,
+    [".libtv", "order-contracts.json"],
+    ".libtv/order-contracts.json"
+  );
+  if (contractFile && fs.existsSync(contractFile)) {
     try {
       const parsed = JSON.parse(await fs.readFile(contractFile, "utf8")) as unknown;
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {

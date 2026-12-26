@@ -44,6 +44,19 @@ export function libTvTokenFromEnv(): string | undefined {
   return process.env.LIBTV_TOKEN?.trim() || undefined;
 }
 
+export function libTvAccountIdFromEnv(): number | undefined {
+  const raw = process.env.LIBTV_ACCOUNT_ID?.trim();
+  if (!raw) return undefined;
+  if (!/^\d+$/u.test(raw)) {
+    throw new CliUserError(`无效的环境变量 LIBTV_ACCOUNT_ID: ${raw}，必须是正整数`);
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new CliUserError(`无效的环境变量 LIBTV_ACCOUNT_ID: ${raw}，必须是正整数`);
+  }
+  return parsed;
+}
+
 // Masks an account identifier for display: keeps the first/last 4 chars (or the
 // last 2 for short values) so logs never carry a full account identity.
 export function maskLibTvAccountIdentifier(value: string | undefined): string | undefined {
@@ -59,13 +72,18 @@ export function maskLibTvAccountIdentifier(value: string | undefined): string | 
 // source (and a masked account identity when available) is printed to stderr
 // before any real network call.
 export function describeLibTvCredentialsSource(creds: LibTvCredentials): string {
+  if (libTvTokenFromEnv()) {
+    const envIdentity =
+      creds.activeAccountId !== undefined
+        ? maskLibTvAccountIdentifier(String(creds.activeAccountId))
+        : undefined;
+    const identityLabel = envIdentity ? `（账户 ${envIdentity}）` : "";
+    return `使用 LibTV 凭据：环境变量 LIBTV_TOKEN（已隔离凭据文件 ${libTvCredentialsPath()} 的账户信息）${identityLabel}`;
+  }
   const identity =
     maskLibTvAccountIdentifier(creds.useruuid) ??
     (creds.activeAccountId !== undefined ? maskLibTvAccountIdentifier(String(creds.activeAccountId)) : undefined);
   const identityLabel = identity ? `（账户 ${identity}）` : "";
-  if (libTvTokenFromEnv()) {
-    return `使用 LibTV 凭据：环境变量 LIBTV_TOKEN（覆盖凭据文件 ${libTvCredentialsPath()} 的 token）${identityLabel}`;
-  }
   return `使用 LibTV 凭据：凭据文件 ${libTvCredentialsPath()}${identityLabel}`;
 }
 
@@ -73,24 +91,27 @@ export function printLibTvCredentialsSource(creds: LibTvCredentials): void {
   console.error(describeLibTvCredentialsSource(creds));
 }
 
+async function readCredentialsFileRaw(): Promise<Record<string, unknown> | null> {
+  const credsPath = libTvCredentialsPath();
+  if (!(await fs.pathExists(credsPath))) {
+    return null;
+  }
+  const parsed = await fs.readJson(credsPath).catch(() => null);
+  return isPlainObject(parsed) ? parsed : null;
+}
+
 export async function readLibTvCredentials(): Promise<LibTvCredentials | null> {
   const envToken = libTvTokenFromEnv();
-  const credsPath = libTvCredentialsPath();
-  let existing: Record<string, unknown> | null = null;
-  if (await fs.pathExists(credsPath)) {
-    const parsed = await fs.readJson(credsPath).catch(() => null);
-    if (isPlainObject(parsed)) {
-      existing = parsed;
-    }
-  }
   if (envToken) {
+    const envAccountId = libTvAccountIdFromEnv();
     return {
-      ...(existing ?? {}),
-      useruuid: typeof existing?.useruuid === "string" ? existing.useruuid : "",
-      webid: typeof existing?.webid === "string" ? existing.webid : "",
-      usertoken: envToken
-    } as LibTvCredentials;
+      usertoken: envToken,
+      useruuid: "",
+      webid: "",
+      ...(envAccountId !== undefined ? { activeAccountId: envAccountId } : {})
+    };
   }
+  const existing = await readCredentialsFileRaw();
   if (!existing) {
     return null;
   }
@@ -105,7 +126,11 @@ export async function writeLibTvCredentials(
   extra: Partial<LibTvCredentials> = {},
   options: { mergeExisting?: boolean } = {}
 ): Promise<string> {
-  const existing = options.mergeExisting === true ? await readLibTvCredentials() : null;
+  const existingRaw = options.mergeExisting === true ? await readCredentialsFileRaw() : null;
+  const existing =
+    existingRaw && typeof existingRaw.usertoken === "string" && existingRaw.usertoken.trim().length > 0
+      ? (existingRaw as unknown as LibTvCredentials)
+      : null;
   const creds: LibTvCredentials = {
     ...(existing ?? { usertoken: "", useruuid: "", webid: "" }),
     ...extra,
@@ -139,6 +164,28 @@ export async function writeLibTvCredentials(
   }
   await fs.chmod(credsPath, 0o600).catch(() => undefined);
   return credsPath;
+}
+
+/**
+ * 同步当前激活账户 ID 到本机 credentials.json（仅在使用凭据文件、未设置 LIBTV_TOKEN 时写入）。
+ */
+export async function updateLibTvActiveAccountId(accountId: number): Promise<boolean> {
+  if (libTvTokenFromEnv()) {
+    return false;
+  }
+  if (!Number.isSafeInteger(accountId) || accountId <= 0) {
+    return false;
+  }
+  const existingRaw = await readCredentialsFileRaw();
+  if (!existingRaw || typeof existingRaw.usertoken !== "string" || existingRaw.usertoken.trim().length === 0) {
+    return false;
+  }
+  const existing = existingRaw as unknown as LibTvCredentials;
+  await writeLibTvCredentials(existing.usertoken, {
+    ...existing,
+    activeAccountId: accountId
+  });
+  return true;
 }
 
 export async function requireLibTvCredentials(): Promise<LibTvCredentials> {

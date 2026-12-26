@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { CliUserError } from "../cli-errors.js";
-import { extractNetworkErrorCode, LibTvApiError } from "./api.js";
+import { extractNetworkErrorCode, isTransientPollError, LibTvApiError } from "./api.js";
 import type { LibTvBackend } from "./backend.js";
 import { STRUCTURAL_PARAM_KEYS } from "./http-backend.js";
 import type { LibTvGenerationProgress, LibTvGenerationResult, LibTvNodeDetail } from "./types.js";
@@ -258,11 +258,22 @@ export async function runNodeGeneration(
   }
 
   const deadline = Date.now() + timeoutMs;
+  const maxConsecutivePollErrors = 3;
+  let consecutivePollErrors = 0;
   for (;;) {
     let progresses: LibTvGenerationProgress[];
     try {
       progresses = await backend.getGenerationProgress([taskId]);
+      consecutivePollErrors = 0;
     } catch (error) {
+      if (isTransientPollError(error) && consecutivePollErrors < maxConsecutivePollErrors && Date.now() < deadline) {
+        consecutivePollErrors += 1;
+        const remaining = deadline - Date.now();
+        if (remaining > 0) {
+          await sleep(Math.min(pollIntervalMs, remaining));
+          continue;
+        }
+      }
       throw new LibTvGenerationError(
         "remote-unknown",
         `查询生成进度失败 (${taskId}): ${error instanceof Error ? error.message : String(error)}`,

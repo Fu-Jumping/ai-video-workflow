@@ -4,6 +4,7 @@ import path from "node:path";
 import { CliUserError } from "../cli-errors.js";
 import { CONTENT_ROOT_DIRECTORY } from "../constants.js";
 import { assertNoSymlinkInsideRoot, writeTextAtomic } from "../fs-utils.js";
+import { withProjectFileLock } from "../project-file-lock.js";
 import {
   deriveProcessMediaDirectory,
   describeMediaFile,
@@ -237,124 +238,126 @@ function outcomeStates(outcome: LibTvRecordOutcome): {
 
 /** 写（或更新）素材主记录 + 生成批次记录。返回写好的主记录，便于上层审计。 */
 export async function recordLibtvOutcome(projectRoot: string, args: RecordLibtvOutcomeArgs): Promise<MediaRecord> {
-  const now = new Date().toISOString();
-  const existing = await readMediaRecord(projectRoot, args.identity);
-  const versions = await existingMediaVersions(projectRoot, args.identity);
-  const reusable = args.taskId
-    ? existing?.candidates.find((candidate) => candidate.taskId === args.taskId)
-    : undefined;
-  const parsedFile = args.filePath ? parseMediaFileName(path.basename(args.filePath)) : undefined;
-  const version = reusable?.version ?? parsedFile?.version ?? nextMediaVersion(versions);
-  const candidateNumber = reusable?.candidate ?? parsedFile?.candidate ?? 1;
+  return withProjectFileLock(projectRoot, "project-write", async () => {
+    const now = new Date().toISOString();
+    const existing = await readMediaRecord(projectRoot, args.identity);
+    const versions = await existingMediaVersions(projectRoot, args.identity);
+    const reusable = args.taskId
+      ? existing?.candidates.find((candidate) => candidate.taskId === args.taskId)
+      : undefined;
+    const parsedFile = args.filePath ? parseMediaFileName(path.basename(args.filePath)) : undefined;
+    const version = reusable?.version ?? parsedFile?.version ?? nextMediaVersion(versions);
+    const candidateNumber = reusable?.candidate ?? parsedFile?.candidate ?? 1;
 
-  const fileName = args.filePath
-    ? path.basename(args.filePath)
-    : mediaFileStem(args.identity, version, candidateNumber) + extensionFor(args.identity.category);
-  const states = outcomeStates(args.outcome);
-  const fileInfo = args.filePath && args.outcome === "saved" ? await describeMediaFile(args.filePath) : undefined;
+    const fileName = args.filePath
+      ? path.basename(args.filePath)
+      : mediaFileStem(args.identity, version, candidateNumber) + extensionFor(args.identity.category);
+    const states = outcomeStates(args.outcome);
+    const fileInfo = args.filePath && args.outcome === "saved" ? await describeMediaFile(args.filePath) : undefined;
 
-  // 候选落盘目录随候选一起冻结；短标题或镜头组改名后，旧候选仍按这里原地定位。
-  const projectRootAbs = path.resolve(projectRoot);
-  const projectRootReal = await fs.realpath(projectRootAbs).catch(() => projectRootAbs);
-  let savedDir: string | undefined;
-  if (args.filePath) {
-    const fileAbs = path.resolve(args.filePath);
-    const fileReal = await fs.realpath(fileAbs).catch(() => fileAbs);
-    const normRoot = process.platform === "win32" ? projectRootReal.toLowerCase() : projectRootReal;
-    const normFile = process.platform === "win32" ? fileReal.toLowerCase() : fileReal;
-    const rootPrefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
-    if (normFile.startsWith(rootPrefix)) {
-      savedDir = path.relative(projectRootReal, path.dirname(fileReal)).split(path.sep).join("/");
-    }
-  }
-  const frozenMediaDir = savedDir ?? reusable?.mediaDir ?? args.identity.mediaDir;
-
-  const nextCandidate: MediaCandidateRecord = {
-    version,
-    candidate: candidateNumber,
-    fileName,
-    platformStatus: states.platformStatus,
-    downloadStatus: states.downloadStatus,
-    // 审核与选用永远保留人工值；工具写入时只能是默认未审 / 未选用。
-    reviewStatus: reusable?.reviewStatus ?? "unreviewed",
-    selected: reusable?.selected ?? false,
-    ...(args.taskId ? { taskId: args.taskId } : {}),
-    ...(fileInfo ? { bytes: fileInfo.bytes, sha256: fileInfo.sha256 } : {}),
-    ...(states.failureClass ? { failureClass: states.failureClass } : {}),
-    ...(frozenMediaDir ? { mediaDir: frozenMediaDir } : {}),
-    ...(args.note ? { note: args.note } : {})
-  };
-
-  // 老记录没有候选级目录：在身份改指新目录之前，先把旧目录冻结到每条旧候选上。
-  const previousDir = existing?.identity.mediaDir;
-  const candidates = existing
-    ? existing.candidates.map((item) => ({
-        ...item,
-        ...(item.mediaDir || !previousDir ? {} : { mediaDir: previousDir })
-      }))
-    : [];
-  const at = candidates.findIndex(
-    (item) => item.version === version && item.candidate === candidateNumber
-  );
-  if (at >= 0) candidates[at] = nextCandidate;
-  else candidates.push(nextCandidate);
-
-  const record: MediaRecord = {
-    identity: {
-      ...args.identity,
-      mediaDir: args.identity.mediaDir ?? existing?.identity.mediaDir,
-      shortTitle: args.identity.shortTitle ?? existing?.identity.shortTitle
-    },
-    displayName: existing?.displayName ?? args.displayName,
-    source: existing?.source ?? "generated",
-    ...(existing?.currentSelection ? { currentSelection: existing.currentSelection } : {}),
-    ...(existing?.active_variants ? { active_variants: existing.active_variants } : {}),
-    ...(existing?.totalCredits !== undefined ? { totalCredits: existing.totalCredits } : {}),
-    candidates,
-    ...(existing?.notes ? { notes: existing.notes } : {}),
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now
-  };
-  await writeMediaRecord(projectRoot, record);
-
-  const batch: MediaBatchRecord = {
-    identity: record.identity,
-    version,
-    mode: "generate",
-    prompt: args.prompt,
-    references: [],
-    ...(args.model ? { model: args.model } : {}),
-    ...(args.taskId ? { taskId: args.taskId } : {}),
-    expectedCount: 1,
-    actualCount: nextCandidate.downloadStatus === "downloaded" ? 1 : 0,
-    candidates: [
-      {
-        candidate: candidateNumber,
-        fileName,
-        complete: nextCandidate.downloadStatus === "downloaded",
-        ...(args.note ? { note: args.note } : {})
+    // 候选落盘目录随候选一起冻结；短标题或镜头组改名后，旧候选仍按这里原地定位。
+    const projectRootAbs = path.resolve(projectRoot);
+    const projectRootReal = await fs.realpath(projectRootAbs).catch(() => projectRootAbs);
+    let savedDir: string | undefined;
+    if (args.filePath) {
+      const fileAbs = path.resolve(args.filePath);
+      const fileReal = await fs.realpath(fileAbs).catch(() => fileAbs);
+      const normRoot = process.platform === "win32" ? projectRootReal.toLowerCase() : projectRootReal;
+      const normFile = process.platform === "win32" ? fileReal.toLowerCase() : fileReal;
+      const rootPrefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+      if (normFile.startsWith(rootPrefix)) {
+        savedDir = path.relative(projectRootReal, path.dirname(fileReal)).split(path.sep).join("/");
       }
-    ],
-    sources: [
-      { kind: "镜头源文件", path: args.sourcePath ?? "未知" },
-      { kind: "生成模型口径", path: "project.config.yaml" }
-    ],
-    createdAt: now
-  };
-  const batchesRoot = path.resolve(projectRoot, generationBatchesDirectory);
-  const batchPath = path.resolve(projectRoot, ...mediaBatchRecordPath(record.identity, version).split("/"));
-  const normBatchesRoot = process.platform === "win32" ? batchesRoot.toLowerCase() : batchesRoot;
-  const normBatchPath = process.platform === "win32" ? batchPath.toLowerCase() : batchPath;
-  const relBatch = path.relative(normBatchesRoot, normBatchPath);
-  if (!relBatch || relBatch === ".." || relBatch.startsWith(`..${path.sep}`) || path.isAbsolute(relBatch)) {
-    throw new CliUserError("生成批次记录路径越出允许目录：" + batchPath);
-  }
-  await assertNoSymlinkInsideRoot(projectRoot, batchPath, "生成批次记录路径");
-  await fs.ensureDir(path.dirname(batchPath));
-  await assertNoSymlinkInsideRoot(projectRoot, batchPath, "生成批次记录路径");
-  await writeTextAtomic(batchPath, renderMediaBatchRecord(batch));
+    }
+    const frozenMediaDir = savedDir ?? reusable?.mediaDir ?? args.identity.mediaDir;
 
-  return record;
+    const nextCandidate: MediaCandidateRecord = {
+      version,
+      candidate: candidateNumber,
+      fileName,
+      platformStatus: states.platformStatus,
+      downloadStatus: states.downloadStatus,
+      // 审核与选用永远保留人工值；工具写入时只能是默认未审 / 未选用。
+      reviewStatus: reusable?.reviewStatus ?? "unreviewed",
+      selected: reusable?.selected ?? false,
+      ...(args.taskId ? { taskId: args.taskId } : {}),
+      ...(fileInfo ? { bytes: fileInfo.bytes, sha256: fileInfo.sha256 } : {}),
+      ...(states.failureClass ? { failureClass: states.failureClass } : {}),
+      ...(frozenMediaDir ? { mediaDir: frozenMediaDir } : {}),
+      ...(args.note ? { note: args.note } : {})
+    };
+
+    // 老记录没有候选级目录：在身份改指新目录之前，先把旧目录冻结到每条旧候选上。
+    const previousDir = existing?.identity.mediaDir;
+    const candidates = existing
+      ? existing.candidates.map((item) => ({
+          ...item,
+          ...(item.mediaDir || !previousDir ? {} : { mediaDir: previousDir })
+        }))
+      : [];
+    const at = candidates.findIndex(
+      (item) => item.version === version && item.candidate === candidateNumber
+    );
+    if (at >= 0) candidates[at] = nextCandidate;
+    else candidates.push(nextCandidate);
+
+    const record: MediaRecord = {
+      identity: {
+        ...args.identity,
+        mediaDir: args.identity.mediaDir ?? existing?.identity.mediaDir,
+        shortTitle: args.identity.shortTitle ?? existing?.identity.shortTitle
+      },
+      displayName: existing?.displayName ?? args.displayName,
+      source: existing?.source ?? "generated",
+      ...(existing?.currentSelection ? { currentSelection: existing.currentSelection } : {}),
+      ...(existing?.active_variants ? { active_variants: existing.active_variants } : {}),
+      ...(existing?.totalCredits !== undefined ? { totalCredits: existing.totalCredits } : {}),
+      candidates,
+      ...(existing?.notes ? { notes: existing.notes } : {}),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now
+    };
+    await writeMediaRecord(projectRoot, record);
+
+    const batch: MediaBatchRecord = {
+      identity: record.identity,
+      version,
+      mode: "generate",
+      prompt: args.prompt,
+      references: [],
+      ...(args.model ? { model: args.model } : {}),
+      ...(args.taskId ? { taskId: args.taskId } : {}),
+      expectedCount: 1,
+      actualCount: nextCandidate.downloadStatus === "downloaded" ? 1 : 0,
+      candidates: [
+        {
+          candidate: candidateNumber,
+          fileName,
+          complete: nextCandidate.downloadStatus === "downloaded",
+          ...(args.note ? { note: args.note } : {})
+        }
+      ],
+      sources: [
+        { kind: "镜头源文件", path: args.sourcePath ?? "未知" },
+        { kind: "生成模型口径", path: "project.config.yaml" }
+      ],
+      createdAt: now
+    };
+    const batchesRoot = path.resolve(projectRoot, generationBatchesDirectory);
+    const batchPath = path.resolve(projectRoot, ...mediaBatchRecordPath(record.identity, version).split("/"));
+    const normBatchesRoot = process.platform === "win32" ? batchesRoot.toLowerCase() : batchesRoot;
+    const normBatchPath = process.platform === "win32" ? batchPath.toLowerCase() : batchPath;
+    const relBatch = path.relative(normBatchesRoot, normBatchPath);
+    if (!relBatch || relBatch === ".." || relBatch.startsWith(`..${path.sep}`) || path.isAbsolute(relBatch)) {
+      throw new CliUserError("生成批次记录路径越出允许目录：" + batchPath);
+    }
+    await assertNoSymlinkInsideRoot(projectRoot, batchPath, "生成批次记录路径");
+    await fs.ensureDir(path.dirname(batchPath));
+    await assertNoSymlinkInsideRoot(projectRoot, batchPath, "生成批次记录路径");
+    await writeTextAtomic(batchPath, renderMediaBatchRecord(batch));
+
+    return record;
+  });
 }
 
 /** 给上层用的记录路径（便于日志审计）。 */

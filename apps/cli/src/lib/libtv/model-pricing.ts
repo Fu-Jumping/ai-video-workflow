@@ -10,7 +10,7 @@ import {
  * LibTV（哩布视频平台）独立可维护的 65 模型固定点数参考单价表。
  * 所有估价结果均显式标注 isEstimate: true 与 updatedAt，平台调价时只需更新本文件。
  */
-export const MODEL_PRICING_UPDATED_AT = "2026-12-08";
+export const MODEL_PRICING_UPDATED_AT = "2026-12-25";
 
 export interface ModelPricingEntry {
   modelKey: string;
@@ -98,77 +98,98 @@ function videoEntry(
 
 const STANDARD_IMAGE_RES = { "1K": 1, "2K": 1.2, "4K": 2 };
 const STANDARD_IMAGE_QUALITY = { low: 0.8, medium: 1, high: 1.4, xhigh: 1.8, max: 2.2 };
-const STANDARD_VIDEO_RES = { "480p": 0.7, "512P": 0.75, "540P": 0.8, "720p": 1, "720P": 1, std: 1, "768P": 1, "1080p": 1.5, "1080P": 1.5, pro: 1.5, "2k": 1.8, "4k": 2.4 };
+const LIB_IMAGE_2_QUALITY = { low: 0.8, medium: 1, high: 1.4 };
+const STANDARD_VIDEO_RES = {
+  auto: 1,
+  "480p": 0.7,
+  "512P": 0.75,
+  "540P": 0.8,
+  "720p": 1,
+  "720P": 1,
+  std: 1,
+  "768P": 1,
+  "1080p": 1.5,
+  "1080P": 1.5,
+  pro: 1.5,
+  "2k": 1.8,
+  "4k": 2.4
+};
+const KLING_QUALITY_4K = { low: 1, high: 1.4, "4k": 2.4 };
+const KLING_QUALITY_STD = { low: 1, high: 1.4 };
 
 export const MODEL_PRICING_TABLE: Record<string, ModelPricingEntry> = Object.fromEntries([
   // 26 个图像模型
   imageEntry("lib-prism", 10, { resolutionMultipliers: STANDARD_IMAGE_RES, notes: "AutoPic 智能优化生图参考估算" }),
-  imageEntry("lib-image-2.6-a", 12, { resolutionMultipliers: STANDARD_IMAGE_RES, qualityMultipliers: STANDARD_IMAGE_QUALITY }),
+  imageEntry("lib-image-2.6-a", 6, { resolutionMultipliers: STANDARD_IMAGE_RES, qualityMultipliers: STANDARD_IMAGE_QUALITY }),
   imageEntry("lib-image-2.6-s", 10, { resolutionMultipliers: STANDARD_IMAGE_RES, qualityMultipliers: STANDARD_IMAGE_QUALITY }),
   imageEntry("kling-image-4.0", 12, { resolutionMultipliers: { "2k": 1, "4k": 1.6, "8k": 2.4 } }),
-  imageEntry("doubao-seedream-5-5", 10, { qualityMultipliers: { basic: 1, high: 1.5, "2k": 1, "4k": 1.6 } }),
-  imageEntry("minimax-h3-image", 10, { qualityMultipliers: { "2k": 1, "4k": 1.6 } }),
-  imageEntry("minimax-h3-image-hs", 6, { qualityMultipliers: { "2k": 1, "4k": 1.5 } }),
-  imageEntry("mj-niji8", 12, { qualityMultipliers: { auto: 1, draft: 0.6, standard: 1, high: 1.4 }, notes: "固定 4 张拼版计价参考" }),
+  imageEntry("doubao-seedream-5-5", 10, { qualityMultipliers: { "1.5K": 0.9, "2K": 1, "3K": 1.4 } }),
+  imageEntry("minimax-h3-image", 10, { qualityMultipliers: { "1K": 0.8, "2K": 1, "4K": 1.6 } }),
+  imageEntry("minimax-h3-image-hs", 6, { qualityMultipliers: { "1K": 0.8, "2K": 1, "4K": 1.5 } }),
+  imageEntry("mj-niji8", 12, { qualityMultipliers: { auto: 1, hd: 1.4 }, notes: "固定 4 张拼版计价参考" }),
   imageEntry("lib-image-2.5-s", 10, { resolutionMultipliers: STANDARD_IMAGE_RES, qualityMultipliers: STANDARD_IMAGE_QUALITY }),
   imageEntry("lib-image-2.5-f", 6, { resolutionMultipliers: STANDARD_IMAGE_RES, qualityMultipliers: STANDARD_IMAGE_QUALITY }),
-  imageEntry("lib-image-2", 8, { resolutionMultipliers: STANDARD_IMAGE_RES, qualityMultipliers: STANDARD_IMAGE_QUALITY }),
+  imageEntry("lib-image-2", 8, { resolutionMultipliers: STANDARD_IMAGE_RES, qualityMultipliers: LIB_IMAGE_2_QUALITY }),
   imageEntry("nebula-ultra", 12, { qualityMultipliers: { "1K": 1, "2K": 1.3, "4K": 2 } }),
   imageEntry("nebula-2.1", 10, { qualityMultipliers: { "1K": 1, "2K": 1.3, "4K": 2 } }),
   imageEntry("nebula-2-flash", 5, { qualityMultipliers: { "1K": 1, "2K": 1.2, "4K": 1.8 } }),
-  imageEntry("doubao-seedream-5-0-pro", 10, { qualityMultipliers: { "2k": 1, "4k": 1.6 } }),
-  imageEntry("flux-3-image", 8),
-  imageEntry("qwen-image-3", 8, { resolutionMultipliers: STANDARD_IMAGE_RES }),
-  imageEntry("mj-v8.2", 12, { qualityMultipliers: { auto: 1, draft: 0.6, standard: 1, high: 1.4 } }),
-  imageEntry("mj-v8.1", 10, { qualityMultipliers: { auto: 1, draft: 0.6, standard: 1, high: 1.4 } }),
-  imageEntry("mj-v7", 10, { qualityMultipliers: { auto: 1, draft: 0.6, standard: 1, high: 1.4 } }),
-  imageEntry("mj-niji7", 10, { qualityMultipliers: { auto: 1, draft: 0.6, standard: 1, high: 1.4 } }),
-  imageEntry("jimeng-4.6", 8, { qualityMultipliers: { "2k": 1, "4k": 1.6 } }),
-  imageEntry("z-image", 4, { qualityMultipliers: { "1K": 1, "2K": 1.3 } }),
-  imageEntry("qwen", 6),
-  imageEntry("qwen-edit", 8),
-  imageEntry("seedream-4", 8, { qualityMultipliers: { "2k": 1, "4k": 1.6 } }),
+  imageEntry("doubao-seedream-5-0-pro", 10, { qualityMultipliers: { "1K": 0.8, "2K": 1 } }),
+  imageEntry("flux-3-image", 8, { qualityMultipliers: { auto: 1, "1k": 0.8, "2k": 1, "4k": 1.6 } }),
+  imageEntry("qwen-image-3", 8, { resolutionMultipliers: { "1K": 1, "2K": 1.2 }, qualityMultipliers: { std: 1, pro: 1.4 } }),
+  imageEntry("mj-v8.2", 12, { qualityMultipliers: { auto: 1 } }),
+  imageEntry("mj-v8.1", 10, { qualityMultipliers: { auto: 1 } }),
+  imageEntry("mj-v7", 10, { qualityMultipliers: { auto: 1 } }),
+  imageEntry("mj-niji7", 10, { qualityMultipliers: { auto: 1 } }),
+  imageEntry("jimeng-4.6", 8, { qualityMultipliers: { "2K": 1, "4K": 1.6 } }),
+  imageEntry("z-image", 4, { qualityMultipliers: { "1K": 1, "2K": 1.3, "4K": 1.8 } }),
+  imageEntry("qwen", 6, { qualityMultipliers: { auto: 1 } }),
+  imageEntry("qwen-edit", 8, { qualityMultipliers: { auto: 1 } }),
+  imageEntry("seedream-4", 8, { qualityMultipliers: { "2K": 1, "4K": 1.6 } }),
 
   // 39 个视频模型
   videoEntry("star-video2.5-flash", 8, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
   videoEntry("star-video2.5", 12, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
-  videoEntry("star-video2.5-draft", 5, { resolutionMultipliers: STANDARD_VIDEO_RES }),
+  videoEntry("star-video2.5-draft", 5, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
   videoEntry("star-video2", 10, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
   videoEntry("magi-2", 12, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("wanx3.0", 12, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
   videoEntry("kling-v4", 14, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("kling-v4-flash", 9, { resolutionMultipliers: STANDARD_VIDEO_RES }),
-  videoEntry("MiniMax-Hailuo-H3", 10, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
-  videoEntry("minimax-h3-hs", 6, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
+  videoEntry("MiniMax-Hailuo-H3", 10, { resolutionMultipliers: STANDARD_VIDEO_RES }),
+  videoEntry("minimax-h3-hs", 6, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("star-video2-fast", 7, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
   videoEntry("wanx3.0-prime", 14, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
-  videoEntry("vidu-q4", 12, { resolutionMultipliers: STANDARD_VIDEO_RES }),
-  videoEntry("MiniMax-Hailuo-H3-Max", 14, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
-  videoEntry("star-video2-mini", 5, { resolutionMultipliers: STANDARD_VIDEO_RES }),
+  videoEntry("vidu-q4", 12, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.15 }),
+  videoEntry("MiniMax-Hailuo-H3-Max", 14, { resolutionMultipliers: STANDARD_VIDEO_RES }),
+  videoEntry("star-video2-mini", 5, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
   videoEntry("happy-horse-1.1", 10, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("happy-horse-1", 8, { resolutionMultipliers: STANDARD_VIDEO_RES }),
-  videoEntry("kling-v3-omni", 12, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
+  videoEntry("kling-v3-omni", 12, { qualityMultipliers: KLING_QUALITY_4K, soundMultiplier: 1.2 }),
   videoEntry("kling-v3-turbo", 8, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
-  videoEntry("kling-video-o3", 12, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
-  videoEntry("wanx2.7-video", 10, { resolutionMultipliers: STANDARD_VIDEO_RES }),
-  videoEntry("kling-video-o1", 10, { resolutionMultipliers: STANDARD_VIDEO_RES }),
+  videoEntry("kling-video-o3", 12, { qualityMultipliers: KLING_QUALITY_4K, soundMultiplier: 1.2 }),
+  videoEntry("wanx2.7-video", 10, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
+  videoEntry("kling-video-o1", 10, { resolutionMultipliers: { auto: 1 }, qualityMultipliers: KLING_QUALITY_STD }),
   videoEntry("wanxiang-v2-6", 9, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.15 }),
   videoEntry("MiniMax-Hailuo-2.3-Fast", 6, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("MiniMax-Hailuo-2.3", 10, { resolutionMultipliers: STANDARD_VIDEO_RES }),
-  videoEntry("kling-v2-6", 10, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
-  videoEntry("kling-v3-motion-control", 12, { resolutionMultipliers: STANDARD_VIDEO_RES }),
-  videoEntry("midjourney-video", 40, { unit: "per-generation", notes: "Midjourney 视频按每次生成固定档位估算" }),
+  videoEntry("kling-v2-6", 10, { qualityMultipliers: KLING_QUALITY_STD, soundMultiplier: 1.2 }),
+  videoEntry("kling-v3-motion-control", 12, { qualityMultipliers: KLING_QUALITY_STD }),
+  videoEntry("midjourney-video", 40, {
+    unit: "per-generation",
+    resolutionMultipliers: { "480P": 0.7, "720P": 1 },
+    notes: "Midjourney 视频按每次生成固定档位估算（默认 720P=40 点）"
+  }),
   videoEntry("MiniMax-Hailuo-o2", 8, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("viduq2", 8, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("viduq2-pro", 10, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("viduq2-turbo", 6, { resolutionMultipliers: STANDARD_VIDEO_RES }),
   videoEntry("viduq3-pro", 12, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.15 }),
-  videoEntry("omnihuman-1.5", 12, { resolutionMultipliers: STANDARD_VIDEO_RES }),
-  videoEntry("kling-v2-5-turbo-pro", 8, { resolutionMultipliers: STANDARD_VIDEO_RES }),
+  videoEntry("omnihuman-1.5", 12, { resolutionMultipliers: { auto: 1 } }),
+  videoEntry("kling-v2-5-turbo-pro", 8, { qualityMultipliers: KLING_QUALITY_STD }),
   videoEntry("wanxiang-plus", 10, { resolutionMultipliers: STANDARD_VIDEO_RES }),
-  videoEntry("wanxiang-preview", 8, { resolutionMultipliers: STANDARD_VIDEO_RES }),
+  videoEntry("wanxiang-preview", 8, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.15 }),
   videoEntry("pixverse-v5.5", 9, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 }),
-  videoEntry("pixverse-v5", 8, { resolutionMultipliers: STANDARD_VIDEO_RES })
+  videoEntry("pixverse-v5", 8, { resolutionMultipliers: STANDARD_VIDEO_RES, soundMultiplier: 1.2 })
 ]);
 
 function lookupMultiplier(table: Record<string, number> | undefined, rawValue: unknown): number {
@@ -218,28 +239,30 @@ export function estimateGenerationCredits(input: CreditEstimateInput): CreditEst
   const resolutionValue =
     settings.resolution ??
     settings.resolution_txt ??
+    catalogModel?.properties?.resolution?.default ??
+    catalogModel?.properties?.resolution_txt?.default ??
+    catalogModel?.resolutionDefault;
+  const qualityValue =
     settings.quality_4k ??
     settings.quality_high ??
-    catalogModel?.resolutionDefault;
-  const qualityValue = settings.quality ?? catalogModel?.qualityDefault;
+    settings.quality ??
+    catalogModel?.properties?.quality_4k?.default ??
+    catalogModel?.properties?.quality_high?.default ??
+    catalogModel?.properties?.quality?.default ??
+    catalogModel?.qualityDefault;
   const resMultiplier = lookupMultiplier(pricing.resolutionMultipliers, resolutionValue);
   const qualMultiplier = lookupMultiplier(pricing.qualityMultipliers, qualityValue);
   const rawCount: unknown = input.count;
   const hasExplicitCount =
     rawCount !== undefined && rawCount !== null && rawCount !== "" && typeof rawCount !== "boolean";
   const parsedCount = hasExplicitCount ? Number(rawCount) : Number.NaN;
-  const count = Math.max(
-    1,
-    Number.isFinite(parsedCount) && parsedCount > 0
-      ? parsedCount
-      : catalogModel?.fixedCount
-        ? (catalogModel.counts[0] ?? 4)
-        : 1
-  );
+  const count = catalogModel?.fixedCount
+    ? Math.max(1, Math.ceil(catalogModel.counts[0] ?? 4))
+    : Math.max(1, Number.isFinite(parsedCount) && parsedCount > 0 ? Math.ceil(parsedCount) : 1);
 
   if (pricing.modality === "image") {
     const unitCredits = Math.max(1, Math.ceil(pricing.baseCredits * resMultiplier * qualMultiplier));
-    const credits = unitCredits * count;
+    const credits = Math.ceil(unitCredits * count);
     return {
       modelKey: pricing.modelKey,
       modality: "image",
@@ -259,17 +282,25 @@ export function estimateGenerationCredits(input: CreditEstimateInput): CreditEst
     parsePositiveDuration(input.durationSeconds) ??
     parsePositiveDuration(settings.duration) ??
     (Number.isFinite(defaultDuration) && defaultDuration > 0 ? defaultDuration : 5);
-  const durationSeconds = pricing.unit === "per-generation" ? 1 : Math.max(1, resolvedDuration);
+  const durationSeconds = pricing.unit === "per-generation" ? 1 : Math.max(1, Math.ceil(resolvedDuration));
+  const rawSoundSetting =
+    settings.enableSound !== undefined
+      ? settings.enableSound
+      : settings.soundEffect !== undefined
+        ? settings.soundEffect
+        : catalogModel?.properties?.enableSound !== undefined
+          ? catalogModel.properties.enableSound.default
+          : catalogModel?.properties?.soundEffect?.default;
   const soundMult =
-    pricing.soundMultiplier && isSwitchOn(settings.enableSound) ? pricing.soundMultiplier : 1;
+    pricing.soundMultiplier && isSwitchOn(rawSoundSetting) ? pricing.soundMultiplier : 1;
   const unitCredits = Math.max(
     1,
     Math.ceil(pricing.baseCredits * resMultiplier * qualMultiplier * soundMult)
   );
   const credits =
     pricing.unit === "per-generation"
-      ? unitCredits * count
-      : unitCredits * durationSeconds * count;
+      ? Math.ceil(unitCredits * count)
+      : Math.ceil(unitCredits * durationSeconds * count);
   const unitDesc =
     pricing.unit === "per-generation"
       ? `${unitCredits} 点/次 × ${count} 条`

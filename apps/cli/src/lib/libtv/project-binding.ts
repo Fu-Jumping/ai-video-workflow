@@ -3,6 +3,8 @@ import fs from "fs-extra";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { CliUserError } from "../cli-errors.js";
+import { assertNoSymlinkInsideRoot } from "../fs-utils.js";
+import { withProjectFileLock } from "../project-file-lock.js";
 import type { LibTvProjectBinding, LibTvState } from "./types.js";
 
 const BINDING_FILE = ".libtv/project.json";
@@ -104,11 +106,63 @@ export function statePath(projectRoot: string): string {
   return path.join(libTvDir(projectRoot), "state.json");
 }
 
+export function assertStateMatchesBinding(
+  state: Pick<LibTvState, "projectUuid"> | null | undefined,
+  bindingProjectUuid: string | undefined
+): void {
+  const stateUuid = state?.projectUuid?.trim();
+  const bindingUuid = bindingProjectUuid?.trim();
+  if (stateUuid && bindingUuid && stateUuid !== bindingUuid) {
+    throw new CliUserError(
+      `本地状态文件 (.libtv/state.json) 绑定的画布 (${stateUuid}) 与当前 .libtv/project.json 绑定的画布 (${bindingUuid}) 不一致。请切回原画布，或先手动备份/重置 .libtv/state.json 后再执行。`
+    );
+  }
+}
+
+/**
+ * 解析并校验 `.libtv/` 下目标路径的内层符号链接边界：
+ * - 允许桌面端 Strategy B 目录联结（Junction）作为 `projectRoot` 本身（先 `fs.stat` 确认目录再 `realpath`）；
+ * - 拒绝指向不存在目标的悬空符号链接 `projectRoot`；
+ * - 对规范化真实根目录 `realRoot` 内部的 `.libtv/` 及子文件严格执行 `assertNoSymlinkInsideRoot`，
+ *   任何内层符号链接均抛出 `CliUserError`。
+ */
+export async function resolveSafeLibTvFilePath(
+  projectRoot: string,
+  relSegments: readonly string[],
+  label: string
+): Promise<string | null> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const rootStat = await fs.stat(resolvedRoot).catch(async (error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      const lstat = await fs.lstat(resolvedRoot).catch(() => null);
+      if (lstat?.isSymbolicLink()) {
+        throw new CliUserError(`${label}所在根目录是无效符号链接，已拒绝操作：${resolvedRoot}`);
+      }
+      return null;
+    }
+    throw error;
+  });
+  if (!rootStat) {
+    return null;
+  }
+  if (!rootStat.isDirectory()) {
+    throw new CliUserError(`${label}所在根目录不是普通目录：${resolvedRoot}`);
+  }
+  const realRoot = await fs.realpath(resolvedRoot);
+  const targetPath = path.join(realRoot, ...relSegments);
+  await assertNoSymlinkInsideRoot(realRoot, targetPath, label);
+  return targetPath;
+}
+
 export async function readBinding(
   projectRoot: string,
   options: ReadLibTvJsonOptions = {}
 ): Promise<LibTvProjectBinding | null> {
-  const file = bindingPath(projectRoot);
+  const file = await resolveSafeLibTvFilePath(projectRoot, [".libtv", "project.json"], BINDING_FILE);
+  if (!file) {
+    return null;
+  }
   const strict = options.strict === true;
   let raw: string;
   try {
@@ -168,52 +222,80 @@ export async function requireBinding(projectRoot: string): Promise<BoundLibTvPro
   return { ...binding, projectUuid: binding.projectUuid };
 }
 
+async function writeBindingUnlocked(projectRoot: string, binding: LibTvProjectBinding): Promise<void> {
+  const safePath =
+    (await resolveSafeLibTvFilePath(projectRoot, [".libtv", "project.json"], BINDING_FILE)) ??
+    bindingPath(projectRoot);
+  await writeJsonAtomic(safePath, binding);
+}
+
+async function clearBindingUnlocked(projectRoot: string): Promise<void> {
+  const safePath = await resolveSafeLibTvFilePath(projectRoot, [".libtv", "project.json"], BINDING_FILE);
+  if (!safePath) return;
+  await fs.remove(safePath);
+}
+
 export async function writeBinding(projectRoot: string, binding: LibTvProjectBinding): Promise<void> {
-  await writeJsonAtomic(bindingPath(projectRoot), binding);
+  await withProjectFileLock(projectRoot, "project-write", async () => {
+    await writeBindingUnlocked(projectRoot, binding);
+  });
 }
 
 export async function clearBinding(projectRoot: string): Promise<void> {
-  await fs.remove(bindingPath(projectRoot));
+  await withProjectFileLock(projectRoot, "project-write", async () => {
+    await clearBindingUnlocked(projectRoot);
+  });
 }
 
 export async function writeGroupBinding(projectRoot: string, groupNodeKey: string): Promise<void> {
-  const binding = (await readBinding(projectRoot, { strict: true })) ?? { projectUuid: "" };
-  if (!binding.projectUuid) {
-    throw new CliUserError(`缺少项目：请先执行 cranefilm libtv project use <项目UUID> 写入 ${BINDING_FILE}`);
-  }
-  await writeBinding(projectRoot, { ...binding, groupNodeKey });
+  await withProjectFileLock(projectRoot, "project-write", async () => {
+    const binding = (await readBinding(projectRoot, { strict: true })) ?? { projectUuid: "" };
+    if (!binding.projectUuid) {
+      throw new CliUserError(`缺少项目：请先执行 cranefilm libtv project use <项目UUID> 写入 ${BINDING_FILE}`);
+    }
+    await writeBindingUnlocked(projectRoot, { ...binding, groupNodeKey });
+  });
 }
 
 export async function clearGroupBinding(projectRoot: string): Promise<void> {
-  const binding = await readBinding(projectRoot, { strict: true });
-  if (!binding) return;
-  const { groupNodeKey: _groupNodeKey, ...rest } = binding;
-  await writeBinding(projectRoot, rest);
+  await withProjectFileLock(projectRoot, "project-write", async () => {
+    const binding = await readBinding(projectRoot, { strict: true });
+    if (!binding) return;
+    const { groupNodeKey: _groupNodeKey, ...rest } = binding;
+    await writeBindingUnlocked(projectRoot, rest);
+  });
 }
 
 export async function writeWorkspaceBinding(projectRoot: string, workspaceId: number | string, teamId?: number | string): Promise<LibTvProjectBinding> {
-  const binding: LibTvProjectBinding = { workspaceId, teamId };
-  await writeBinding(projectRoot, binding);
-  return binding;
+  return withProjectFileLock(projectRoot, "project-write", async () => {
+    const binding: LibTvProjectBinding = { workspaceId, teamId };
+    await writeBindingUnlocked(projectRoot, binding);
+    return binding;
+  });
 }
 
 export async function clearWorkspaceBinding(projectRoot: string): Promise<LibTvProjectBinding | null> {
-  const binding = await readBinding(projectRoot, { strict: true });
-  if (!binding) return null;
-  const { workspaceId: _workspaceId, teamId: _teamId, ...rest } = binding;
-  if (rest.projectUuid) {
-    await writeBinding(projectRoot, rest);
-    return rest;
-  }
-  await clearBinding(projectRoot);
-  return null;
+  return withProjectFileLock(projectRoot, "project-write", async () => {
+    const binding = await readBinding(projectRoot, { strict: true });
+    if (!binding) return null;
+    const { workspaceId: _workspaceId, teamId: _teamId, ...rest } = binding;
+    if (rest.projectUuid) {
+      await writeBindingUnlocked(projectRoot, rest);
+      return rest;
+    }
+    await clearBindingUnlocked(projectRoot);
+    return null;
+  });
 }
 
 export async function readState(
   projectRoot: string,
   options: ReadLibTvJsonOptions = {}
 ): Promise<LibTvState | null> {
-  const file = statePath(projectRoot);
+  const file = await resolveSafeLibTvFilePath(projectRoot, [".libtv", "state.json"], STATE_FILE);
+  if (!file) {
+    return null;
+  }
   const strict = options.strict === true;
   let raw: string;
   try {
@@ -250,8 +332,58 @@ export async function readState(
   return parsed;
 }
 
+async function writeStateUnlocked(projectRoot: string, state: LibTvState): Promise<void> {
+  const safePath =
+    (await resolveSafeLibTvFilePath(projectRoot, [".libtv", "state.json"], STATE_FILE)) ??
+    statePath(projectRoot);
+  await writeJsonAtomic(safePath, state);
+}
+
 export async function writeState(projectRoot: string, state: LibTvState): Promise<void> {
-  await writeJsonAtomic(statePath(projectRoot), state);
+  await withProjectFileLock(projectRoot, "project-write", async () => {
+    await writeStateUnlocked(projectRoot, state);
+  });
+}
+
+/**
+ * 短临界区跨进程加锁读-改-原子写 `.libtv/state.json`。
+ * 严禁在回调内发起远端网络请求或长时轮询；所有远端调用应在锁外完成后再通过本函数合并落盘。
+ */
+export async function mutateLibTvState<T>(
+  projectRoot: string,
+  updater: (
+    state: LibTvState | null
+  ) => Promise<{ state?: LibTvState; result: T }> | { state?: LibTvState; result: T }
+): Promise<T> {
+  return withProjectFileLock(projectRoot, "project-write", async () => {
+    const latest = await readState(projectRoot, { strict: true });
+    const outcome = await updater(latest);
+    if (outcome.state !== undefined) {
+      outcome.state.updatedAt = new Date().toISOString();
+      await writeStateUnlocked(projectRoot, outcome.state);
+    }
+    return outcome.result;
+  });
+}
+
+/**
+ * 在跨进程项目写锁与防符号链接校验保护下原子写入 `.libtv/` 下的 JSON 文件（如 order-contracts.json）。
+ */
+export async function writeLibTvJsonLocked(
+  projectRoot: string,
+  filePath: string,
+  label: string,
+  data: unknown
+): Promise<void> {
+  await withProjectFileLock(projectRoot, "project-write", async () => {
+    const rel = path.relative(path.resolve(projectRoot), path.resolve(filePath));
+    const relSegments = rel.split(path.sep).filter((segment) => segment.length > 0);
+    const safePath =
+      rel && !rel.startsWith("..") && !path.isAbsolute(rel)
+        ? ((await resolveSafeLibTvFilePath(projectRoot, relSegments, label)) ?? filePath)
+        : (await assertNoSymlinkInsideRoot(projectRoot, filePath, label), filePath);
+    await writeJsonAtomic(safePath, data);
+  });
 }
 
 export async function resolveProjectRoot(projectOption: string | undefined, cwd: string): Promise<string> {

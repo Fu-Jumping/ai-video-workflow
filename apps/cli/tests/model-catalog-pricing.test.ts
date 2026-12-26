@@ -370,4 +370,104 @@ describe("65 模型统一能力目录（C-17）", () => {
     expect(getModelPricing("seedance-2.0")?.modelKey).toBe("star-video2.5");
     expect(() => estimateGenerationCredits({ modelKey: "unknown-model-xyz" })).toThrow("未找到模型单价配置");
   });
+
+  test("U-051: 65 模型定价与目录枚举、默认音频、fixedCount 及档位单调性严格一致", () => {
+    const hasKeyCI = (table: Record<string, number> | undefined, val: unknown): boolean => {
+      if (!table) return false;
+      const lower = String(val).trim().toLowerCase();
+      return Object.keys(table).some((k) => k.toLowerCase() === lower);
+    };
+
+    for (const model of LIBTV_ALL_MODELS) {
+      const entry = MODEL_PRICING_TABLE[model.key];
+      expect(entry, `missing pricing entry for ${model.key}`).toBeDefined();
+      const props = model.properties ?? {};
+
+      // 1. 分辨率枚举 100% 命中 resolutionMultipliers
+      const resEnumVals = [
+        ...(props.resolution?.enum?.map((e) => e.value) ?? []),
+        ...(props.resolution_txt?.enum?.map((e) => e.value) ?? [])
+      ];
+      for (const val of resEnumVals) {
+        expect(
+          hasKeyCI(entry!.resolutionMultipliers, val),
+          `${model.key} resolution enum "${String(val)}" missing in resolutionMultipliers`
+        ).toBe(true);
+      }
+
+      // 2. 画质档位枚举 100% 命中 qualityMultipliers
+      const qualEnumVals = [
+        ...(props.quality?.enum?.map((e) => e.value) ?? []),
+        ...(props.quality_4k?.enum?.map((e) => e.value) ?? []),
+        ...(props.quality_high?.enum?.map((e) => e.value) ?? [])
+      ];
+      for (const val of qualEnumVals) {
+        expect(
+          hasKeyCI(entry!.qualityMultipliers, val),
+          `${model.key} quality enum "${String(val)}" missing in qualityMultipliers`
+        ).toBe(true);
+      }
+
+      // 3. 图像模型不允许在倍率表残留目录不存在的死键
+      if (model.modality === "image") {
+        const resSet = new Set(resEnumVals.map((v) => String(v).trim().toLowerCase()));
+        for (const k of Object.keys(entry!.resolutionMultipliers ?? {})) {
+          expect(resSet.has(k.toLowerCase()), `${model.key} dead resolution key "${k}"`).toBe(true);
+        }
+        const qualSet = new Set(qualEnumVals.map((v) => String(v).trim().toLowerCase()));
+        for (const k of Object.keys(entry!.qualityMultipliers ?? {})) {
+          expect(qualSet.has(k.toLowerCase()), `${model.key} dead quality key "${k}"`).toBe(true);
+        }
+      }
+
+      // 4. 音频倍率有无与目录音频开关属性严格 1:1 匹配
+      const hasAudioProp = Boolean(props.enableSound || props.soundEffect);
+      expect(
+        entry!.soundMultiplier !== undefined,
+        `${model.key} soundMultiplier mismatch with catalog audio prop (${String(hasAudioProp)})`
+      ).toBe(hasAudioProp);
+    }
+
+    // 5. 修复 Fast/Pro 倒挂与高档位倒挂
+    const lib26Pro = estimateGenerationCredits({ modelKey: "lib-image-2.6-s", count: 1, settings: { resolution: "2K", quality: "medium" } });
+    const lib26Fast = estimateGenerationCredits({ modelKey: "lib-image-2.6-a", count: 1, settings: { resolution: "2K", quality: "medium" } });
+    expect(lib26Pro.credits).toBeGreaterThan(lib26Fast.credits);
+
+    const z1k = estimateGenerationCredits({ modelKey: "z-image", count: 1, settings: { quality: "1K" } });
+    const z2k = estimateGenerationCredits({ modelKey: "z-image", count: 1, settings: { quality: "2K" } });
+    const z4k = estimateGenerationCredits({ modelKey: "z-image", count: 1, settings: { quality: "4K" } });
+    expect(z4k.credits).toBeGreaterThan(z2k.credits);
+    expect(z2k.credits).toBeGreaterThan(z1k.credits);
+
+    const klingO3Low = estimateGenerationCredits({ modelKey: "kling-video-o3", durationSeconds: 5, settings: { quality: "low", enableSound: "off" } });
+    const klingO3High = estimateGenerationCredits({ modelKey: "kling-video-o3", durationSeconds: 5, settings: { quality: "high", enableSound: "off" } });
+    const klingO34k = estimateGenerationCredits({ modelKey: "kling-video-o3", durationSeconds: 5, settings: { quality: "4k", enableSound: "off" } });
+    expect(klingO34k.credits).toBeGreaterThan(klingO3High.credits);
+    expect(klingO3High.credits).toBeGreaterThan(klingO3Low.credits);
+
+    const mjVid480 = estimateGenerationCredits({ modelKey: "midjourney-video", count: 1, settings: { resolution: "480P" } });
+    const mjVid720 = estimateGenerationCredits({ modelKey: "midjourney-video", count: 1, settings: { resolution: "720P" } });
+    expect(mjVid720.credits).toBe(40);
+    expect(mjVid480.credits).toBeLessThan(mjVid720.credits);
+
+    // 6. fixedCount: true 模型（Midjourney）即使显式传 count=1 也强制按 4 张计价
+    const mjExplicitOne = estimateGenerationCredits({ modelKey: "mj-v8.2", count: 1 });
+    expect(mjExplicitOne.credits).toBe(48);
+    expect(mjExplicitOne.breakdown).toContain("× 4 张");
+
+    // 7. 默认开启音频的视频模型在未传 enableSound / soundEffect 时自动按目录默认值计入音频倍率
+    const starDefault = estimateGenerationCredits({ modelKey: "star-video2.5", durationSeconds: 5, settings: { resolution: "720p" } });
+    const starSoundOff = estimateGenerationCredits({ modelKey: "star-video2.5", durationSeconds: 5, settings: { resolution: "720p", enableSound: "off" } });
+    expect(starDefault.credits).toBeGreaterThan(starSoundOff.credits);
+
+    const pixverseDefault = estimateGenerationCredits({ modelKey: "pixverse-v5", durationSeconds: 5, settings: { resolution: "720P" } });
+    const pixverseSilent = estimateGenerationCredits({ modelKey: "pixverse-v5", durationSeconds: 5, settings: { resolution: "720P", soundEffect: 0 } });
+    expect(pixverseDefault.credits).toBeGreaterThan(pixverseSilent.credits);
+
+    // 8. 非整数张数/秒数向上取整（Math.ceil），不向下抹零
+    const fractionalImg = estimateGenerationCredits({ modelKey: "z-image", count: 1.2, settings: { quality: "1K" } });
+    expect(fractionalImg.credits).toBe(8);
+    const fractionalVid = estimateGenerationCredits({ modelKey: "kling-v4", durationSeconds: 5.1, settings: { resolution: "720p" } });
+    expect(fractionalVid.breakdown).toContain("6 秒");
+  });
 });

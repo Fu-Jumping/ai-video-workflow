@@ -92,21 +92,38 @@ describe("LibTV credential source visibility", () => {
     expect(description).not.toContain("stub-token");
   });
 
-  test("describes the environment variable source when LIBTV_TOKEN overrides the file token", async () => {
+  test("describes the environment variable source when LIBTV_TOKEN overrides the file token without leaking file identity", async () => {
     const dir = await stubCredentialsDir();
     setEnv("LIBTV_CONFIG_DIR", dir);
     setEnv("LIBTV_TOKEN", "stub-env-token");
+    setEnv("LIBTV_ACCOUNT_ID", undefined);
     await fs.writeJson(path.join(dir, "credentials.json"), {
       usertoken: "stub-file-token",
-      useruuid: "user-uuid-12345678"
+      useruuid: "user-uuid-12345678",
+      webid: "web-file-id",
+      activeAccountId: 998877
     });
     const creds = await readLibTvCredentials();
     expect(creds?.usertoken).toBe("stub-env-token");
+    expect(creds?.useruuid).toBe("");
+    expect(creds?.webid).toBe("");
+    expect(creds?.activeAccountId).toBeUndefined();
     const description = describeLibTvCredentialsSource(creds!);
     expect(description).toContain("环境变量 LIBTV_TOKEN");
-    expect(description).toContain("user****5678");
+    expect(description).not.toContain("user****5678");
+    expect(description).not.toContain("998877");
     expect(description).not.toContain("stub-env-token");
     expect(description).not.toContain("stub-file-token");
+
+    setEnv("LIBTV_ACCOUNT_ID", "42001234");
+    const credsWithEnvAccount = await readLibTvCredentials();
+    expect(credsWithEnvAccount?.activeAccountId).toBe(42001234);
+    expect(describeLibTvCredentialsSource(credsWithEnvAccount!)).toContain("****34");
+
+    setEnv("LIBTV_ACCOUNT_ID", "420012345");
+    const credsWithLongEnvAccount = await readLibTvCredentials();
+    expect(credsWithLongEnvAccount?.activeAccountId).toBe(420012345);
+    expect(describeLibTvCredentialsSource(credsWithLongEnvAccount!)).toContain("4200****2345");
   });
 
   test("falls back to the path-only wording when no account identity exists", async () => {
@@ -174,7 +191,7 @@ describe("LibTV credential source notice on real backend calls", () => {
     LIBTV_ALLOW_INSECURE_LOCAL_HTTP: "1"
   };
 
-  test("prints the credential source before the network call and never touches a real API", { timeout: 30000 }, async () => {
+  test("prints the credential source before the network call and never touches a real API", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const dir = await stubCredentialsDir();
@@ -198,7 +215,7 @@ describe("LibTV credential source notice on real backend calls", () => {
     expect(noticeIndex).toBeLessThan(errorIndex);
   });
 
-  test("prints the environment variable source when LIBTV_TOKEN is set", { timeout: 30000 }, async () => {
+  test("prints the environment variable source when LIBTV_TOKEN is set", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const dir = await stubCredentialsDir();
@@ -215,7 +232,7 @@ describe("LibTV credential source notice on real backend calls", () => {
     expect(result.stderr).toContain("环境变量 LIBTV_TOKEN");
   });
 
-  test("prints no credential notice under --mock", { timeout: 30000 }, async () => {
+  test("prints no credential notice under --mock", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const dir = await stubCredentialsDir();
@@ -278,7 +295,7 @@ describe("LibTV project list response shape guard", () => {
 });
 
 describe("LibTV project list fails loudly on unexpected response shapes", () => {
-  test("reports a readable error instead of an empty success when the body lacks projectMetaList", { timeout: 30000 }, async () => {
+  test("reports a readable error instead of an empty success when the body lacks projectMetaList", async () => {
     const cliRoot = path.resolve(__dirname, "..");
     const entry = await buildCliToTemp(cliRoot);
     const dir = await stubCredentialsDir();

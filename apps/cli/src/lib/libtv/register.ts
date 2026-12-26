@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import http from "node:http";
 import { execFile, type ExecFileOptions } from "node:child_process";
@@ -6,19 +7,75 @@ import fs from "fs-extra";
 import { confirm } from "@inquirer/prompts";
 import { runCliAction, runCliPrompt, CliUserError, isNonInteractiveRuntime } from "../cli-errors.js";
 import { sanitizeMediaFileNameBase, saveUrlOutput } from "./download.js";
-import { requireLibTvCredentials, writeLibTvCredentials, libTvCredentialsPath, printLibTvCredentialsSource } from "./credentials.js";
+import {
+  libTvCredentialsPath,
+  libTvTokenFromEnv,
+  printLibTvCredentialsSource,
+  requireLibTvCredentials,
+  updateLibTvActiveAccountId,
+  writeLibTvCredentials
+} from "./credentials.js";
 import { LibTvApiClient } from "./api.js";
 import { DEFAULT_LOCAL_LIBTV_TIMEOUT_MS, execLocalLibtvBinary, HttpLibTvBackend, requireLocalLibtvBinary } from "./http-backend.js";
 import { MockLibTvBackend } from "./mock-backend.js";
 import type { LibTvBackend } from "./backend.js";
-import { readBinding, resolveProjectRoot, writeBinding, clearBinding, writeGroupBinding, clearGroupBinding, readState, writeState, writeWorkspaceBinding, clearWorkspaceBinding } from "./project-binding.js";
+import { readBinding, resolveProjectRoot, writeBinding, clearBinding, writeGroupBinding, clearGroupBinding, writeWorkspaceBinding, clearWorkspaceBinding } from "./project-binding.js";
 import { buildPlan, renderPlan } from "./plan.js";
 import { applyPlan, pullLibTvTargets, redownloadLibTvOutputs, renderApplySummary, renderPullSummary, renderRedownloadSummary } from "./apply.js";
 import { describeLibTvTargets } from "./targets.js";
 import { buildStatus, renderStatus } from "./status.js";
 import { verifyLibtvProject, renderVerifyIssues } from "./verify.js";
 import { verifyLibtvOrder, renderOrderVerifyIssues, writeOrderContracts } from "./order.js";
-import { recordReview, runRefine } from "./refine.js";
+import { approveImageNode, recordReview, runRefine } from "./refine.js";
+import type { LibTvFetchLike } from "./types.js";
+
+// 最小合法 1x1 透明 PNG 字节，供 --mock 下载/补下载/拉取路径离线生成占位文件（零真实网络访问）。
+const MOCK_PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64"
+);
+const MOCK_MP4_BYTES = Buffer.from([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+  0x6d, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00,
+  0x6d, 0x70, 0x34, 0x32, 0x69, 0x73, 0x6f, 0x6d
+]);
+
+function createMockDownloadFetch(): LibTvFetchLike {
+  return async (url: string) => {
+    const lower = url.toLowerCase();
+    const payload = lower.includes(".mp4") || lower.includes(".mov") || lower.includes(".webm")
+      ? MOCK_MP4_BYTES
+      : MOCK_PNG_BYTES;
+    const copy = new Uint8Array(payload.byteLength);
+    copy.set(payload);
+    return {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      arrayBuffer: async () => copy.buffer
+    };
+  };
+}
+
+function loginCallbackHeaders(contentType: string, extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    "content-type": contentType,
+    "cache-control": "no-store",
+    pragma: "no-cache",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    ...extra
+  };
+}
+
+function timingSafePathEquals(actual: string, expected: string): boolean {
+  const actualBuf = Buffer.from(actual, "utf8");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  if (actualBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return timingSafeEqual(actualBuf, expectedBuf);
+}
 
 const LOGIN_URL_CONTROL_OR_QUOTE_PATTERN = /[\u0000-\u001f\u007f"'`]/u;
 
@@ -424,6 +481,10 @@ export function registerLibTvCommands(program: Command): void {
     .option("--open", "尝试用系统默认浏览器打开登录链接", false)
     .option("--timeout <seconds>", "等待浏览器登录回调的超时秒数（默认 300）", "300")
     .action((options, command) => runCliAction(async () => {
+      if (getAncestorOption(command, "mock") === true) {
+        console.log(JSON.stringify({ ok: true, mock: true, mode: "web", credentialsPath: null }, null, 2));
+        return;
+      }
       if (isExplicitNonInteractive(command)) {
         throw new CliUserError(
           "非交互模式下已拒绝启动等待浏览器回调的 `libtv login web`。",
@@ -442,9 +503,13 @@ export function registerLibTvCommands(program: Command): void {
       const timeoutMs = timeoutSeconds * 1000;
       const rawBaseUrl = process.env.LIBTV_LOGIN_WEB_URL ?? `https://www.liblib.tv${process.env.LIBTV_LOGIN_WEB_PATH ?? "/zh"}`;
       validateLibTvLoginWebUrl(rawBaseUrl);
+      const callbackNonce = randomBytes(16).toString("hex");
+      const expectedCallbackPath = `/callback/${callbackNonce}`;
       const server = http.createServer();
       await new Promise<void>((resolve, reject) => {
         let settled = false;
+        let consumed = false;
+        let expectedPort = 0;
         let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
         const closeServer = (): void => {
@@ -503,43 +568,67 @@ export function registerLibTvCommands(program: Command): void {
         });
         server.on("close", resolveOnce);
         server.on("request", (req, res) => {
+          // 1. 先解析请求 URL，畸形 URL 立即返回 400（兼容 r3-cli-hardening 回归契约）。
           let url: URL;
           try {
             url = new URL(req.url ?? "/", "http://127.0.0.1");
           } catch {
-            res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+            res.writeHead(400, loginCallbackHeaders("text/plain; charset=utf-8"));
             res.end("无效的请求地址");
             return;
           }
-          if (url.pathname === "/callback") {
-            const token = url.searchParams.get("token");
-            if (!token) {
-              res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
-              res.end("缺少 token");
-              return;
-            }
-            void (async () => {
-              try {
-                const credsPath = await writeLibTvCredentials(token);
-                res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-                console.log(credsPath);
-                res.end("登录成功，可以关闭此页面。", () => {
-                  closeServer();
-                });
-              } catch (error) {
-                rejectOnce(error);
-                if (!res.headersSent) {
-                  res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
-                }
-                res.end("保存登录凭据失败", () => {
-                  closeServer();
-                });
-              }
-            })();
+          // 2. 仅允许 GET。
+          if (req.method !== "GET") {
+            res.writeHead(405, loginCallbackHeaders("text/plain; charset=utf-8", { allow: "GET" }));
+            res.end("Method Not Allowed");
             return;
           }
-          res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
-          res.end("Not Found");
+          // 3. 严格校验 Host 为 127.0.0.1:<port>，防范 DNS 重绑定。
+          const expectedHost = `127.0.0.1:${expectedPort}`;
+          if (expectedPort <= 0 || req.headers.host !== expectedHost) {
+            res.writeHead(403, loginCallbackHeaders("text/plain; charset=utf-8"));
+            res.end("Forbidden Host");
+            return;
+          }
+          // 4. 常量时间比对单次随机 nonce 路径，防 CSRF / 跨站探测。
+          if (!timingSafePathEquals(url.pathname, expectedCallbackPath)) {
+            res.writeHead(404, loginCallbackHeaders("text/plain; charset=utf-8"));
+            res.end("Not Found");
+            return;
+          }
+          // 5. 单次消费锁，防并发回调重复写盘。
+          if (consumed) {
+            res.writeHead(409, loginCallbackHeaders("text/plain; charset=utf-8"));
+            res.end("登录回调已处理");
+            return;
+          }
+          // 6. 校验非空且无控制字符的 token。
+          const rawToken = url.searchParams.get("token");
+          const token = typeof rawToken === "string" ? rawToken.trim() : "";
+          if (!token || /[\u0000-\u001f\u007f]/u.test(rawToken ?? "")) {
+            res.writeHead(400, loginCallbackHeaders("text/plain; charset=utf-8"));
+            res.end("缺少有效 token");
+            return;
+          }
+          consumed = true;
+          void (async () => {
+            try {
+              const credsPath = await writeLibTvCredentials(token);
+              res.writeHead(200, loginCallbackHeaders("text/html; charset=utf-8"));
+              console.log(credsPath);
+              res.end("登录成功，可以关闭此页面。", () => {
+                closeServer();
+              });
+            } catch (error) {
+              rejectOnce(error);
+              if (!res.headersSent) {
+                res.writeHead(500, loginCallbackHeaders("text/plain; charset=utf-8"));
+              }
+              res.end("保存登录凭据失败", () => {
+                closeServer();
+              });
+            }
+          })();
         });
         server.listen(0, "127.0.0.1", () => {
           timeoutHandle = setTimeout(() => {
@@ -555,8 +644,9 @@ export function registerLibTvCommands(program: Command): void {
           try {
             const address = server.address();
             const port = typeof address === "object" && address !== null ? address.port : 0;
+            expectedPort = port;
             const parsedUrl = validateLibTvLoginWebUrl(rawBaseUrl);
-            parsedUrl.searchParams.set("callback_url", `http://127.0.0.1:${port}/callback`);
+            parsedUrl.searchParams.set("callback_url", `http://127.0.0.1:${port}${expectedCallbackPath}`);
             const loginUrl = parsedUrl.toString();
             console.error(`在浏览器中打开以下链接完成登录（成功后会自动回调本机并结束本命令）：
 
@@ -581,6 +671,7 @@ ${loginUrl}
     .option("--platform <x>", "平台标识")
     .option("--captcha <captcha-payload>", "人机验证返回串")
     .action((options, command) => runCliAction(async () => {
+      const isMock = getAncestorOption(command, "mock") === true;
       const backend = backendWithoutRequiredCredentials(command);
       if (!options.code) {
         const result = await backend.sendLoginPhoneCode({ phone: options.phone, captcha: options.captcha });
@@ -588,6 +679,10 @@ ${loginUrl}
         return;
       }
       const result = await backend.loginByPhoneCode({ phone: options.phone, code: options.code, captcha: options.captcha });
+      if (isMock) {
+        console.log(JSON.stringify({ ok: true, mock: true, credentialsPath: null, result }, null, 2));
+        return;
+      }
       const token = extractToken(result);
       if (token) {
         const credsPath = await writeLibTvCredentials(token);
@@ -601,8 +696,10 @@ ${loginUrl}
     .command("logout")
     .description("退出登录：删除凭据文件")
     .action((_options, command) => runCliAction(async () => {
-      const { libTvCredentialsPath } = await import("./credentials.js");
-      const fs = await import("fs-extra");
+      if (getAncestorOption(command, "mock") === true) {
+        console.log("mock 模式：未修改本机 LibTV 凭据文件");
+        return;
+      }
       await fs.remove(libTvCredentialsPath());
       console.log("已删除本机 LibTV 凭据文件");
     }, libtvActionOptions(command)));
@@ -634,11 +731,27 @@ ${loginUrl}
       if (trimmed.length === 0) {
         throw new CliUserError("无效的 <account>: 不能为空");
       }
+      const isMock = getAncestorOption(command, "mock") === true;
       const backend = await backendWithCredentials(command);
       const parsedNumeric = /^\d+$/u.test(trimmed) ? Number(trimmed) : undefined;
-      const result = await backend.activateAccount(
-        parsedNumeric !== undefined && Number.isSafeInteger(parsedNumeric) ? parsedNumeric : trimmed
-      );
+      const requestedRef =
+        parsedNumeric !== undefined && Number.isSafeInteger(parsedNumeric) ? parsedNumeric : trimmed;
+      const result = await backend.activateAccount(requestedRef);
+      if (!isMock && !libTvTokenFromEnv() && Array.isArray(result?.accounts)) {
+        const active =
+          result.accounts.find((acc) => acc.isActive) ??
+          (typeof requestedRef === "number"
+            ? result.accounts.find((acc) => acc.accountId === requestedRef)
+            : result.accounts.find((acc) => acc.accountName === requestedRef));
+        if (
+          active &&
+          typeof active.accountId === "number" &&
+          Number.isSafeInteger(active.accountId) &&
+          active.accountId > 0
+        ) {
+          await updateLibTvActiveAccountId(active.accountId);
+        }
+      }
       console.log(JSON.stringify(result, null, 2));
     }, libtvActionOptions(command)));
 
@@ -1271,12 +1384,13 @@ ${loginUrl}
       }
       const saved: string[] = [];
       const safeNodeBase = sanitizeMediaFileNameBase(node.name, "node");
+      const mockFetch = isMock ? createMockDownloadFetch() : undefined;
       for (const [index, url] of urls.entries()) {
         const fileNameBase = `${safeNodeBase}${urls.length > 1 ? `-${index + 1}` : ""}`;
         const result = await saveUrlOutput(url, {
           outputDir,
           fileNameBase,
-          ...(isMock ? { fetchImpl: globalThis.fetch } : {})
+          ...(mockFetch ? { fetchImpl: mockFetch } : {})
         });
         if (result.status !== "saved") {
           throw new Error(result.status === "failed" ? result.error : `下载失败 ${url}: 没有可用地址`);
@@ -1322,6 +1436,7 @@ ${loginUrl}
         );
       }
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
+      const isMock = getAncestorOption(command, "mock") === true;
       const backend = options.dryRun === true ? undefined : await backendWithCredentials(command);
       const retryIds = options.retry.length > 0 ? options.retry : undefined;
       const result = await applyPlan(projectRoot, backend, {
@@ -1331,7 +1446,8 @@ ${loginUrl}
         targets: options.target.length > 0 ? options.target : undefined,
         retryIds,
         pollIntervalMs: parsePositiveIntegerOption(options.pollInterval, "--poll-interval"),
-        timeoutMs: parsePositiveIntegerOption(options.timeout, "--timeout")
+        timeoutMs: parsePositiveIntegerOption(options.timeout, "--timeout"),
+        ...(isMock ? { fetchImpl: createMockDownloadFetch() } : {})
       });
       if (getOption(command, "json") === true) {
         console.log(JSON.stringify(result, null, 2));
@@ -1357,11 +1473,13 @@ ${loginUrl}
     .option("--only <kind>", "只补 keyframes|videos，可重复", collect, [])
     .action((options, command) => runCliAction(async () => {
       const only = parseOnlyOption(options.only, ["keyframes", "videos"] as const, "libtv redownload");
+      const isMock = getAncestorOption(command, "mock") === true;
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
       const result = await redownloadLibTvOutputs(projectRoot, {
         ids: options.id.length > 0 ? options.id : undefined,
         targets: options.target.length > 0 ? options.target : undefined,
-        only
+        only,
+        ...(isMock ? { fetchImpl: createMockDownloadFetch() } : {})
       });
       console.log(renderRedownloadSummary(result));
       if (result.failed > 0) process.exitCode = 1;
@@ -1375,11 +1493,13 @@ ${loginUrl}
     .option("--only <kind>", "只拉取 keyframes|videos，可重复", collect, [])
     .action((options, command) => runCliAction(async () => {
       const only = parseOnlyOption(options.only, ["keyframes", "videos"] as const, "libtv pull");
+      const isMock = getAncestorOption(command, "mock") === true;
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
       const targets = options.target.length > 0 ? options.target : undefined;
       const result = await pullLibTvTargets(projectRoot, {
         targets,
-        only
+        only,
+        ...(isMock ? { fetchImpl: createMockDownloadFetch() } : {})
       });
       console.log(`拉取范围：${describeLibTvTargets(targets)}`);
       console.log(renderPullSummary(result));
@@ -1435,30 +1555,7 @@ ${loginUrl}
     .option("--project <path>", "本地项目目录")
     .action((id, options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
-      const state = await readState(projectRoot, { strict: true });
-      if (!state) throw new Error("没有本地状态，请先执行 libtv apply --only anchors/keyframes");
-      const keyframe = state.keyframes.find((candidate) => `${candidate.groupId}/${candidate.shotId}/${candidate.keyframeId}` === id);
-      const anchor = state.anchors.find((candidate) => candidate.token === id || candidate.token.replace(/^@/, "") === id.replace(/^@/, ""));
-      const item = keyframe ?? anchor;
-      if (!item) throw new Error(`未找到图片节点: ${id}`);
-      const rounds = item.refineRounds ?? [];
-      let lastValidRefine: (typeof rounds)[number] | undefined;
-      for (let i = rounds.length - 1; i >= 0; i -= 1) {
-        const candidate = rounds[i];
-        if (candidate?.status === "generated" && Boolean(candidate.refineNodeId)) {
-          lastValidRefine = candidate;
-          break;
-        }
-      }
-      if (!lastValidRefine && !item.nodeId) {
-        throw new CliUserError(`没有可用于批准的有效节点: ${id}`);
-      }
-      item.finalNodeId = lastValidRefine?.refineNodeId ?? item.nodeId;
-      if (keyframe) {
-        keyframe.status = lastValidRefine ? "final_approved" : "approved";
-      }
-      state.updatedAt = new Date().toISOString();
-      await writeState(projectRoot, state);
+      const { lastValidRefine } = await approveImageNode(projectRoot, id);
       console.log(`已通过图片节点 ${id}${lastValidRefine ? `（精修版 ${lastValidRefine.refineNodeId}）` : ""}`);
     }, libtvActionOptions(command)));
 
@@ -1506,6 +1603,7 @@ ${loginUrl}
         throw new CliUserError(`无效的 --base 参数: ${String(options.base)}，只能是 first 或 current`);
       }
       const base = options.base;
+      const isMock = getAncestorOption(command, "mock") === true;
       const result = await runRefine(projectRoot, backend, id, {
         allowGeneration: true,
         base,
@@ -1514,7 +1612,8 @@ ${loginUrl}
         pollIntervalMs: parsePositiveIntegerOption(options.pollInterval, "--poll-interval"),
         timeoutMs: parsePositiveIntegerOption(options.timeout, "--timeout"),
         x: options.x !== undefined ? parseFiniteNumberOption(options.x, "--x") : undefined,
-        y: options.y !== undefined ? parseFiniteNumberOption(options.y, "--y") : undefined
+        y: options.y !== undefined ? parseFiniteNumberOption(options.y, "--y") : undefined,
+        ...(isMock ? { fetchImpl: createMockDownloadFetch() } : {})
       });
       console.log(`已创建精修节点 ${result.refineNodeId} (round ${result.round})`);
     }, libtvActionOptions(command)));

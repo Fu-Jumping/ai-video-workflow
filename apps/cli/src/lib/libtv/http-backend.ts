@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import fs from "fs-extra";
-import { LibTvApiClient } from "./api.js";
+import { isTransientPollError, LibTvApiClient } from "./api.js";
 import type { LibTvBackend, LibTvCreateGroupInput, LibTvCreateNodeInput, LibTvGenerationInput, LibTvUpdateNodeInput, LibTvUploadInput } from "./backend.js";
 import type {
   LibTvGenerationProgress,
@@ -733,13 +733,27 @@ export class HttpLibTvBackend implements LibTvBackend {
     if (!result.taskId) {
       return node;
     }
+    const maxConsecutivePollErrors = 3;
+    let consecutivePollErrors = 0;
     for (let i = 0; i < 600; i += 1) {
       await sleep(2000);
-      const progress = await this.client.getGenerationProgress({ taskIds: [result.taskId] });
+      let progress: LibTvGenerationProgress[];
+      try {
+        progress = await this.client.getGenerationProgress({ taskIds: [result.taskId] });
+        consecutivePollErrors = 0;
+      } catch (error) {
+        if (isTransientPollError(error) && consecutivePollErrors < maxConsecutivePollErrors) {
+          consecutivePollErrors += 1;
+          continue;
+        }
+        throw new CliUserError(
+          `查询生成进度失败 (taskId: ${result.taskId}): ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
       const current = progress?.[0];
       if (current?.status === 2 || current?.status === 3) {
         if (current.status === 3) {
-          throw new CliUserError(`生成失败: ${result.taskId} status=${current.status} result=${typeof current.taskResult === "string" ? current.taskResult.slice(0, 200) : ""}`);
+          throw new CliUserError(`生成失败 (taskId: ${result.taskId}): status=${current.status} result=${typeof current.taskResult === "string" ? current.taskResult.slice(0, 200) : ""}`);
         }
         if (current.status === 2) {
           await this.saveGenerationResult({ projectUuid, node, progress: current });
@@ -747,7 +761,7 @@ export class HttpLibTvBackend implements LibTvBackend {
         return (await this.getNode(projectUuid, node.nodeKey)) ?? node;
       }
     }
-    throw new CliUserError(`生成超时: ${result.taskId}`);
+    throw new CliUserError(`生成超时 (taskId: ${result.taskId})`);
   }
 
   async saveGenerationResult(
