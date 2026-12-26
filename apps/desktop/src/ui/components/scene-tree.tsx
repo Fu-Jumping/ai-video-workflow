@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "./ui/badge.js";
 import { Button } from "./ui/button.js";
+import { UserText } from "./user-text.js";
 import { cn } from "../lib/utils.js";
 import type { SceneNode } from "../lib/types.js";
 
@@ -63,7 +64,7 @@ function DisclosureRow({
       <span className="tree-disclosure__ordinal" aria-hidden>{ordinal}</span>
       <ChevronRight aria-hidden className={cn("tree-disclosure__chevron", expanded && "tree-disclosure__chevron--open")} />
       <span aria-hidden className="tree-disclosure__icon">{icon}</span>
-      <span className="tree-disclosure__title">{title}</span>
+      <UserText as="span" className="tree-disclosure__title">{title}</UserText>
       <Badge variant="secondary" className="tree-disclosure__count">
         {level === "scene" ? `${count} 镜` : `${count} 镜`}
       </Badge>
@@ -102,11 +103,11 @@ function ShotRow({
         <span className="tree-shot__bullet" aria-hidden />
         <Film aria-hidden className="tree-shot__icon" />
         {displayName === undefined ? (
-          <span className="tree-shot__id tree-shot__id--only">{shotId}</span>
+          <UserText as="span" className="tree-shot__id tree-shot__id--only">{shotId}</UserText>
         ) : (
           <>
-            <span className="tree-shot__name">{displayName}</span>
-            <span className="tree-shot__id">{shotId}</span>
+            <UserText as="span" className="tree-shot__name">{displayName}</UserText>
+            <UserText as="span" className="tree-shot__id">{shotId}</UserText>
           </>
         )}
         {pendingCount > 0 && (

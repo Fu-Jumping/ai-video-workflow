@@ -709,7 +709,7 @@ html[data-theme="light"] {
   flex-direction: column;
   overflow: hidden;
   background: var(--wb-gutter);
-  container: surface / inline-size;
+  /* 严禁在此处声明 container / container-type / contain：会制造 position: fixed 包含块，截断工作区模态弹窗 */
 }
 
 .app-surface__content {

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Archive, Check, CheckCircle2, CheckSquare, ClipboardCopy, Eye, MessageSquarePlus, RefreshCw, RotateCcw } from "lucide-react";
 
 import { ApiError, type ApiErrorDriftedFile } from "../../lib/api-client.js";
+import { UserText } from "../../components/user-text.js";
+import { useLocale } from "../../lib/i18n.js";
 import { isImeComposing } from "../../lib/keyboard-guards.js";
 import {
   friendlyObjectLabelFromRelPath,
@@ -280,6 +282,7 @@ export function ExternalReviewCard({
   onBatchUpdated,
   showTechFingerprint = false,
 }: ExternalReviewCardProps) {
+  const effectiveLocale = useLocale();
   const globalWriteMode = useWriteMode();
   const isGlobalReadonly = writeModeReadOnly || globalWriteMode === "readonly";
   const effectiveReadOnly = readOnly || isGlobalReadonly;
@@ -773,16 +776,16 @@ export function ExternalReviewCard({
         <div className="stage-head-inner">
           <div className="stage-head-left">
             <div className="stage-title-row">
-              <h1 className="stage-title" data-testid="external-review-title" title={batch.title}>
+              <UserText as="h1" className="stage-title" data-testid="external-review-title" title={batch.title}>
                 {sanitizeForCreatorView(batch.title)}
-              </h1>
+              </UserText>
               <span
                 className={`ext-source-badge ${isCatchall ? "ext-source-badge--catchall" : "ext-source-badge--push"}`}
                 data-testid="external-review-source-badge"
               >
                 {isCatchall ? "未推送" : "外部推送"}
               </span>
-              <span className="stage-version">{shortTime(batch.createdAt)}</span>
+              <span className="stage-version">{shortTime(batch.createdAt, effectiveLocale)}</span>
               {batch.status === "resolved" && <span className="stage-chosen">已处理</span>}
             </div>
             {resolvedAnnotationIds.length > 0 && (
@@ -820,9 +823,9 @@ export function ExternalReviewCard({
         <div className="stage-column">
           {/* AI 意图说明与体检徽章 */}
           <div className="ext-summary-card" data-testid="external-review-summary">
-            <p className="ext-summary-text">{sanitizeForCreatorView(batch.summary)}</p>
+            <UserText as="p" className="ext-summary-text">{sanitizeForCreatorView(batch.summary)}</UserText>
             {batch.groupNote && (
-              <p className="ext-group-note">分组说明：{sanitizeForCreatorView(batch.groupNote)}</p>
+              <p className="ext-group-note">分组说明：<UserText>{sanitizeForCreatorView(batch.groupNote)}</UserText></p>
             )}
             <div className="ext-checks-bar" data-testid="external-checks-bar">
               <button
@@ -1043,7 +1046,7 @@ export function ExternalReviewCard({
               >
                 <div className="ext-file-bar">
                   <div className="ext-file-meta">
-                    <span className="obj-main-title">{objLabel}</span>
+                    <UserText as="span" className="obj-main-title">{objLabel}</UserText>
                     <span className="loc-chip">{stepLabel}</span>
                     <span className={typeBadge.cls}>{typeBadge.text}</span>
                     <span className="q-metrics">

@@ -867,6 +867,25 @@ describe("交付页 · 窄窗口", () => {
       routingApiRequest([
         { method: "GET", path: "/api/sequence", respond: () => okBody(viewFixture([segmentView()])) },
         { method: "GET", path: "/api/project/recheck", respond: () => okBody({ derivedAt: "2026-11-01T00:00:00.000Z", shots: [] }) },
+        {
+          method: "POST",
+          path: "/api/export/preflight",
+          respond: () =>
+            okBody({
+              canProceed: true,
+              sequenceFingerprint: "a".repeat(64),
+              totalUsages: 1,
+              missingCount: 0,
+              unreviewedCount: 0,
+              needsRecheckCount: 0,
+              placeholderStillCount: 0,
+              intentionalStillCount: 0,
+              needsMissingStrategyChoice: false,
+              blockers: [],
+              warnings: [],
+              summary: { readyVideoCount: 1, stillCount: 0, totalDurationSeconds: 4, aspectRatio: "16:9", fps: 24 },
+            }),
+        },
         { method: "POST", path: "/api/export", respond: () => okBody(running) },
         { method: "GET", path: /^\/api\/tasks\/[^/]+$/, respond: () => okBody(exportTaskView("finished", { id: running.id, result: { ok: false, error: { code: "export-failed", message: "导出任务失败。" } } })) },
       ]),

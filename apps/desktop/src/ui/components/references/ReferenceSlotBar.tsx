@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, Crop, GripVertical, Lock, X } from "lucide-react";
 import { mediaFileUrl } from "../../lib/media-files.js";
+import { UserText } from "../user-text.js";
 import type {
   CharacterReferenceSubtype,
   ReferenceAdherenceStrength,
@@ -228,7 +229,7 @@ export function ReferenceSlotBar({
                     className="h-9 w-9 shrink-0 rounded object-cover"
                   />
                 ) : null}
-                <span className="min-w-0 flex-1 truncate font-medium text-[var(--wb-ink)]">{slot.title}</span>
+                <UserText as="span" className="min-w-0 flex-1 truncate font-medium text-[var(--wb-ink)]">{slot.title}</UserText>
                 <div className="flex flex-wrap justify-end gap-1">
                   {onCropSlot && (slot.referenceId || slot.id) ? (
                     <button

@@ -1,7 +1,7 @@
 // E2 界面 —— 任务与体检结果的展示侧格式化与窄化工具：
 // 把任务视图、导出回执折叠成人读文案（阶段名、耗时、本地时间），
 // 支持全部 5 种界面语种的 Intl 日期/时长格式化。
-import { formatDurationMs, formatTimestampLocalized } from "../../shared/i18n/formatter.js";
+import { formatDurationMs, formatShortTimeLocalized, formatTimestampLocalized } from "../../shared/i18n/formatter.js";
 import { getEffectiveLocale, type ResolvedLocale } from "./i18n.js";
 import type { ExportSummary, TaskView } from "./types.js";
 
@@ -62,10 +62,7 @@ export function readExportSummary(task: TaskView): ExportSummary | null {
   return task.result.data as ExportSummary;
 }
 
-/** 时间戳短展示（月-日 时:分）。审核屏（V1）共用本函数。 */
-export function shortTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  const pad = (value: number): string => String(value).padStart(2, "0");
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+/** 时间戳短展示（按当前语言格式化为月/日 时:分）。审核屏（V1）共用本函数。 */
+export function shortTime(iso: string, locale: ResolvedLocale = getEffectiveLocale()): string {
+  return formatShortTimeLocalized(iso, locale);
 }

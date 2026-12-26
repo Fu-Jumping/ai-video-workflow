@@ -1259,7 +1259,10 @@ export function SettingsPage({
   const lastServerExternalFfmpegRef = useRef<string | null | undefined>(undefined);
   const draftRef = useRef<Draft | null>(null);
   const inFlightRef = useRef<Set<Promise<boolean>>>(new Set());
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
   const persistSeqRef = useRef(0);
+  const hasUnbroadcastCommitRef = useRef(false);
+  const fieldSeqRef = useRef<Partial<Record<keyof Draft, number>>>({});
   const viewReadSeqRef = useRef(0);
   const aboutSeqRef = useRef(0);
   const diagBusyRef = useRef(false);
@@ -1304,16 +1307,46 @@ export function SettingsPage({
 
   const persistPatchWithMeta = useCallback(async (patch: AppSettingsSaveInput): Promise<{ ok: boolean; isLatest: boolean }> => {
     const seq = ++persistSeqRef.current;
+    if (patch.writeMode !== undefined) fieldSeqRef.current.writeMode = seq;
+    if (patch.themeMode !== undefined) fieldSeqRef.current.themeMode = seq;
+    if (patch.localeMode !== undefined) fieldSeqRef.current.localeMode = seq;
+    if (patch.defaultWorkspaceDir !== undefined) fieldSeqRef.current.defaultWorkspaceDir = seq;
+
     let isLatest = true;
+    const previousQueue = persistQueueRef.current;
     const task = (async (): Promise<boolean> => {
+      await previousQueue;
       try {
         const saved = await desktopClient.saveAppSettings(patch);
         isLatest = seq === persistSeqRef.current;
+        // U-085: 每次成功落盘都推进已提交快照 viewRef，绝不因已有后续队列请求而丢弃旧成功结果。
+        viewRef.current = saved;
         if (!mountedRef.current) return true;
+        setView(saved);
+        const nextExternalFfmpeg = saved.externalFfmpegPath ?? null;
+        if (lastServerExternalFfmpegRef.current === undefined || lastServerExternalFfmpegRef.current !== nextExternalFfmpeg) {
+          lastServerExternalFfmpegRef.current = nextExternalFfmpeg;
+          setFfmpegPathInput(nextExternalFfmpeg ?? "");
+        }
+        const serverDraft = draftFromView(saved);
+        const currentDraft = draftRef.current;
+        const mergedDraft: Draft = {
+          writeMode: (fieldSeqRef.current.writeMode ?? 0) > seq && currentDraft ? currentDraft.writeMode : serverDraft.writeMode,
+          themeMode: (fieldSeqRef.current.themeMode ?? 0) > seq && currentDraft ? currentDraft.themeMode : serverDraft.themeMode,
+          localeMode: (fieldSeqRef.current.localeMode ?? 0) > seq && currentDraft ? currentDraft.localeMode : serverDraft.localeMode,
+          defaultWorkspaceDir:
+            (fieldSeqRef.current.defaultWorkspaceDir ?? 0) > seq && currentDraft
+              ? currentDraft.defaultWorkspaceDir
+              : serverDraft.defaultWorkspaceDir,
+        };
+        draftRef.current = mergedDraft;
+        setDraft(mergedDraft);
         if (isLatest) {
-          absorbView(saved);
+          hasUnbroadcastCommitRef.current = false;
           broadcastViewUpdated(saved);
           setError(null);
+        } else {
+          hasUnbroadcastCommitRef.current = true;
         }
         if (patch.generationExtension !== undefined) {
           notifyGenerationExtensionChanged();
@@ -1321,19 +1354,53 @@ export function SettingsPage({
         return true;
       } catch (cause: unknown) {
         isLatest = seq === persistSeqRef.current;
-        if (mountedRef.current && isLatest) {
+        if (mountedRef.current) {
           setError(`保存没有成功：${toMessage(cause)}`);
+          if (isLatest && hasUnbroadcastCommitRef.current && viewRef.current !== null) {
+            hasUnbroadcastCommitRef.current = false;
+            broadcastViewUpdated(viewRef.current);
+          }
+          const committed = viewRef.current ? draftFromView(viewRef.current) : null;
+          const currentDraft = draftRef.current;
+          if (committed && currentDraft) {
+            const nextDraft: Draft = { ...currentDraft };
+            let changed = false;
+            if (patch.writeMode !== undefined && fieldSeqRef.current.writeMode === seq) {
+              nextDraft.writeMode = committed.writeMode;
+              changed = true;
+            }
+            if (patch.themeMode !== undefined && fieldSeqRef.current.themeMode === seq) {
+              nextDraft.themeMode = committed.themeMode;
+              changed = true;
+              applyDocumentTheme(committed.themeMode);
+              window.dispatchEvent(new CustomEvent("avw-theme-change", { detail: { themeMode: committed.themeMode } }));
+            }
+            if (patch.localeMode !== undefined && fieldSeqRef.current.localeMode === seq) {
+              nextDraft.localeMode = committed.localeMode;
+              changed = true;
+              setLocaleMode(committed.localeMode);
+            }
+            if (patch.defaultWorkspaceDir !== undefined && fieldSeqRef.current.defaultWorkspaceDir === seq) {
+              nextDraft.defaultWorkspaceDir = committed.defaultWorkspaceDir;
+              changed = true;
+            }
+            if (changed) {
+              draftRef.current = nextDraft;
+              setDraft(nextDraft);
+            }
+          }
         }
         return false;
       }
     })();
+    persistQueueRef.current = task.then(() => undefined, () => undefined);
     inFlightRef.current.add(task);
     void task.finally(() => {
       inFlightRef.current.delete(task);
     });
     const ok = await task;
     return { ok, isLatest };
-  }, [absorbView, broadcastViewUpdated]);
+  }, [broadcastViewUpdated]);
 
   const persistPatch = useCallback(async (patch: AppSettingsSaveInput): Promise<boolean> => {
     const res = await persistPatchWithMeta(patch);
@@ -1623,14 +1690,7 @@ export function SettingsPage({
         draftRef.current = nextDraft;
         setDraft(nextDraft);
       }
-      const res = await persistPatchWithMeta({ defaultWorkspaceDir: picked });
-      if (!res.ok && res.isLatest && mountedRef.current) {
-        const rollback = viewRef.current ? draftFromView(viewRef.current) : previous;
-        if (rollback) {
-          draftRef.current = rollback;
-          setDraft(rollback);
-        }
-      }
+      await persistPatchWithMeta({ defaultWorkspaceDir: picked });
     } catch (cause: unknown) {
       if (mountedRef.current) setError(`选择默认目录失败：${toMessage(cause)}`);
     } finally {
@@ -1647,14 +1707,7 @@ export function SettingsPage({
         draftRef.current = nextDraft;
         setDraft(nextDraft);
       }
-      const res = await persistPatchWithMeta({ defaultWorkspaceDir: null });
-      if (!res.ok && res.isLatest && mountedRef.current) {
-        const rollback = viewRef.current ? draftFromView(viewRef.current) : previous;
-        if (rollback) {
-          draftRef.current = rollback;
-          setDraft(rollback);
-        }
-      }
+      await persistPatchWithMeta({ defaultWorkspaceDir: null });
     } finally {
       if (mountedRef.current) setSavingWorkspace(false);
     }
@@ -1678,20 +1731,7 @@ export function SettingsPage({
     if (patch.themeMode !== undefined) saveInput.themeMode = patch.themeMode;
     if (patch.localeMode !== undefined) saveInput.localeMode = patch.localeMode;
     if (patch.defaultWorkspaceDir !== undefined) saveInput.defaultWorkspaceDir = patch.defaultWorkspaceDir;
-    void persistPatchWithMeta(saveInput).then((res) => {
-      if (!res.ok && res.isLatest && mountedRef.current) {
-        const rollback = viewRef.current ? draftFromView(viewRef.current) : previous;
-        draftRef.current = rollback;
-        setDraft(rollback);
-        if (patch.themeMode !== undefined) {
-          applyDocumentTheme(rollback.themeMode);
-          window.dispatchEvent(new CustomEvent("avw-theme-change", { detail: { themeMode: rollback.themeMode } }));
-        }
-        if (patch.localeMode !== undefined) {
-          setLocaleMode(rollback.localeMode);
-        }
-      }
-    });
+    void persistPatchWithMeta(saveInput);
   };
 
   let body: React.ReactNode;

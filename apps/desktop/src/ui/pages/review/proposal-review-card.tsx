@@ -13,9 +13,12 @@ import {
   type ProposalConfirmationReceipt,
 } from "../../components/workspace/proposal-confirmation.js";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
+import { ModalPortal } from "../../components/modal-portal.js";
+import { UserText } from "../../components/user-text.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { recordCompletion } from "../../lib/completion-store.js";
 import { errorGuidance } from "../../lib/error-guidance.js";
+import { useLocale } from "../../lib/i18n.js";
 import { isImeComposing } from "../../lib/keyboard-guards.js";
 import {
   friendlyObjectLabelFromRelPath,
@@ -118,6 +121,7 @@ export function ProposalReviewCard({
   onToolbarState,
   showTechFingerprint = false,
 }: ProposalReviewCardProps) {
+  const effectiveLocale = useLocale();
   const globalWriteMode = useWriteMode();
   const isGlobalReadonly = writeModeReadOnly || globalWriteMode === "readonly";
   const effectiveReadOnly = readOnly || isGlobalReadonly;
@@ -691,9 +695,9 @@ export function ProposalReviewCard({
         <div className="stage-head-inner">
           <div className="stage-head-left">
             <div className="stage-title-row">
-              <h1 className="stage-title" data-testid="proposal-review-title" title={displayTitle}>
+              <UserText as="h1" className="stage-title" data-testid="proposal-review-title" title={displayTitle}>
                 {displayTitle}
-              </h1>
+              </UserText>
               <span className="stage-version">第 {detail.record.version} 版</span>
               {detail.record.flags.includes("rebased") && <span className="stage-chosen">已重算</span>}
               {detail.record.status === "stale" && <span className="stage-chosen stage-chosen--reject">已过期</span>}
@@ -915,7 +919,7 @@ export function ProposalReviewCard({
                 <details className="ws-subtle" data-testid="proposal-write-technical" ref={writeTechnicalRef}>
                   <summary className="cursor-pointer">技术明细</summary>
                   <p data-testid="proposal-write-technical-receipt">
-                    回执：v{detail.record.version} · {shortTime(writeResult.at)} · {writeResult.mode} · {writeResult.status}
+                    回执：v{detail.record.version} · {shortTime(writeResult.at, effectiveLocale)} · {writeResult.mode} · {writeResult.status}
                   </p>
                   {(applyReceipt?.unappliedChangeIds ?? detail.unappliedChangeIds ?? []).length > 0 && (
                     <p data-testid="proposal-write-technical-unapplied">
@@ -1062,7 +1066,7 @@ export function ProposalReviewCard({
                     >
                       <div className="diff-card-bar">
                         <div className="diff-card-label">
-                          <span className="obj-main-title">{objLabel}</span>
+                          <UserText as="span" className="obj-main-title">{objLabel}</UserText>
                           <span className="loc-chips">
                             <span className="loc-chip">{stepLabel}</span>
                           </span>
@@ -1103,7 +1107,7 @@ export function ProposalReviewCard({
                       </div>
 
                       {targetRec?.reason && (
-                        <p className="ws-muted diff-card-reason">缘由：{sanitizeForCreatorView(targetRec.reason)}</p>
+                        <p className="ws-muted diff-card-reason">缘由：<UserText>{sanitizeForCreatorView(targetRec.reason)}</UserText></p>
                       )}
 
                       {diff.message && <p className="ws-muted diff-card-reason">{sanitizeForCreatorView(diff.message)}</p>}
@@ -1134,57 +1138,59 @@ export function ProposalReviewCard({
               </summary>
               <div className="stage-fields ws-subtle">
                 {detail.record.requirements.original.map((item, idx) => (
-                  <p key={idx}>· 原意：{sanitizeForCreatorView(item)}</p>
+                  <p key={idx}>· 原意：<UserText>{sanitizeForCreatorView(item)}</UserText></p>
                 ))}
                 {detail.record.requirements.candidateKeeps.map((keep, idx) => (
-                  <p key={`keep-${idx}`}>· 保持不变：{sanitizeForCreatorView(keep)}</p>
+                  <p key={`keep-${idx}`}>· 保持不变：<UserText>{sanitizeForCreatorView(keep)}</UserText></p>
                 ))}
                 {detail.record.requirements.conflicts.map((conf, idx) => (
-                  <p key={`conf-${idx}`}>· 需留意：{sanitizeForCreatorView(conf.description)}</p>
+                  <p key={`conf-${idx}`}>· 需留意：<UserText>{sanitizeForCreatorView(conf.description)}</UserText></p>
                 ))}
-                <p>提案标识：{detail.record.id} · 版本 v{detail.record.version}</p>
+                <p>提案标识：<UserText>{detail.record.id}</UserText> · 版本 v{detail.record.version}</p>
                 {detail.targetDiffs.map((td) => (
-                  <p key={td.relPath}>目标文档：{td.relPath}（{td.diffStatus}）</p>
+                  <p key={td.relPath}>目标文档：<UserText>{td.relPath}</UserText>（{td.diffStatus}）</p>
                 ))}
               </div>
             </details>
           )}
 
           {wholeConfirm && (
-            <div
-              className="wb-modal-backdrop"
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget) setWholeConfirm(null);
-              }}
-              role="presentation"
-            >
-              <FocusTrapDialog label="替换所选" onClose={() => setWholeConfirm(null)} className="wb-dialog">
-                <div className="wb-dialog-head">
-                  <h2 className="wb-dialog-title">替换所选</h2>
-                </div>
-                <div className="wb-dialog-body">
-                  <p>
-                    {wholeConfirm.label}，v{detail.record.version}，{wholeConfirm.files} 个文件、{wholeConfirm.count} 处改动。
-                    将替换该范围内已有选择，范围外保留。
-                  </p>
-                </div>
-                <div className="wb-dialog-foot">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => {
-                      replaceSelection(wholeConfirm.ids);
-                      setWholeConfirm(null);
-                    }}
-                  >
-                    确认替换
-                  </button>
-                  <button type="button" className="btn btn-sm btn-soft" onClick={() => setWholeConfirm(null)}>
-                    取消
-                  </button>
-                </div>
-              </FocusTrapDialog>
-            </div>
+            <ModalPortal>
+              <div
+                className="wb-modal-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setWholeConfirm(null);
+                }}
+                role="presentation"
+              >
+                <FocusTrapDialog label="替换所选" onClose={() => setWholeConfirm(null)} className="wb-dialog">
+                  <div className="wb-dialog-head">
+                    <h2 className="wb-dialog-title">替换所选</h2>
+                  </div>
+                  <div className="wb-dialog-body">
+                    <p>
+                      {wholeConfirm.label}，v{detail.record.version}，{wholeConfirm.files} 个文件、{wholeConfirm.count} 处改动。
+                      将替换该范围内已有选择，范围外保留。
+                    </p>
+                  </div>
+                  <div className="wb-dialog-foot">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => {
+                        replaceSelection(wholeConfirm.ids);
+                        setWholeConfirm(null);
+                      }}
+                    >
+                      确认替换
+                    </button>
+                    <button type="button" className="btn btn-sm btn-soft" onClick={() => setWholeConfirm(null)}>
+                      取消
+                    </button>
+                  </div>
+                </FocusTrapDialog>
+              </div>
+            </ModalPortal>
           )}
         </div>
       </div>
@@ -1195,9 +1201,9 @@ export function ProposalReviewCard({
             <ul className="discussion-box" data-testid="review-discussion">
               {discussion.map((entry, index) => (
                 <li key={index} className="discussion-item">
-                  <span className="discussion-time">{shortTime(entry.at)}</span>
-                  {entry.targetRelPath && <span className="ctx-tag">{friendlyObjectLabelFromRelPath(entry.targetRelPath)}</span>}
-                  <span>{sanitizeForCreatorView(entry.text)}</span>
+                  <span className="discussion-time">{shortTime(entry.at, effectiveLocale)}</span>
+                  {entry.targetRelPath && <UserText as="span" className="ctx-tag">{friendlyObjectLabelFromRelPath(entry.targetRelPath)}</UserText>}
+                  <UserText>{sanitizeForCreatorView(entry.text)}</UserText>
                 </li>
               ))}
             </ul>

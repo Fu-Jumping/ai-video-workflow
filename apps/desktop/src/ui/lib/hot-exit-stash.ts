@@ -1,4 +1,16 @@
+import { sha256HexSync } from "./steps13-client.js";
+
 export const HOT_EXIT_STASH_PREFIX = "avw.hot-exit.v1:";
+const MAX_HOT_EXIT_ENTRIES = 64;
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function computeHotExitBaseHash(value: unknown): string {
+  const serialized = typeof value === "string" ? value : JSON.stringify(value);
+  return sha256HexSync(serialized ?? "");
+}
 
 const unsavedSources = new Map<string, string>();
 const listeners = new Set<() => void>();
@@ -65,25 +77,122 @@ export function subscribeUnsavedChanges(listener: () => void): () => void {
   };
 }
 
-export function saveHotExitStash(key: string, payload: unknown): void {
+function collectEvictableStashKeys(
+  store: Storage,
+  excludeFullKey: string,
+  protectPrefix?: string,
+): string[] {
+  if (typeof store.length !== "number" || typeof store.key !== "function") return [];
+  const entries: Array<{ fullKey: string; savedAtMs: number; isProtected: boolean }> = [];
+  const protectedFullPrefix = protectPrefix ? `${HOT_EXIT_STASH_PREFIX}${protectPrefix}` : null;
+  for (let index = 0; index < store.length; index += 1) {
+    const k = store.key(index);
+    if (k === null || !k.startsWith(HOT_EXIT_STASH_PREFIX) || k === excludeFullKey) continue;
+    let savedAtMs = Number.NEGATIVE_INFINITY;
+    try {
+      const raw = store.getItem(k);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw) as { savedAt?: unknown };
+        if (typeof parsed?.savedAt === "string") {
+          const ts = Date.parse(parsed.savedAt);
+          if (Number.isFinite(ts)) savedAtMs = ts;
+        }
+      }
+    } catch {
+      savedAtMs = Number.NEGATIVE_INFINITY;
+    }
+    const isProtected = protectedFullPrefix !== null && k.startsWith(protectedFullPrefix);
+    entries.push({ fullKey: k, savedAtMs, isProtected });
+  }
+  // 优先淘汰非当前项目的最旧暂存，再淘汰同项目最旧暂存。
+  entries.sort((a, b) => {
+    if (a.isProtected !== b.isProtected) return a.isProtected ? 1 : -1;
+    return a.savedAtMs - b.savedAtMs;
+  });
+  return entries.map((entry) => entry.fullKey);
+}
+
+export function saveHotExitStash(
+  key: string,
+  payload: unknown,
+  options?: { protectPrefix?: string },
+): boolean {
   const store = localStorageSafe();
-  if (store === null) return;
+  if (store === null) return false;
+  const fullKey = `${HOT_EXIT_STASH_PREFIX}${key}`;
+  let serialized: string;
   try {
-    store.setItem(`${HOT_EXIT_STASH_PREFIX}${key}`, JSON.stringify({ savedAt: new Date().toISOString(), payload }));
+    serialized = JSON.stringify({ savedAt: new Date().toISOString(), payload });
   } catch {
-    // 浏览器配额满或隐私模式时忽略本地暂存失败，不阻断编辑。
+    return false;
+  }
+
+  // 软条目上限：新增键前若超出配额上限，先按 LRU 淘汰最旧条目。
+  try {
+    if (store.getItem(fullKey) === null && typeof store.length === "number" && typeof store.key === "function") {
+      const evictables = collectEvictableStashKeys(store, fullKey, options?.protectPrefix);
+      const excess = evictables.length + 1 - MAX_HOT_EXIT_ENTRIES;
+      for (let i = 0; i < excess; i += 1) {
+        try {
+          store.removeItem(evictables[i]!);
+        } catch {
+          // 忽略单项淘汰失败
+        }
+      }
+    }
+  } catch {
+    // 忽略软上限预检失败，继续尝试直接写入
+  }
+
+  try {
+    store.setItem(fullKey, serialized);
+    return true;
+  } catch {
+    // QuotaExceededError 或配额不足时，按 LRU 逐条淘汰最旧暂存后重试。
+    const evictables = collectEvictableStashKeys(store, fullKey, options?.protectPrefix);
+    for (const candidate of evictables) {
+      try {
+        store.removeItem(candidate);
+      } catch {
+        continue;
+      }
+      try {
+        store.setItem(fullKey, serialized);
+        return true;
+      } catch {
+        // 继续淘汰下一条更旧的暂存
+      }
+    }
+    return false;
   }
 }
 
-export function readHotExitStash<T>(key: string): T | null {
+export function readHotExitStash<T>(
+  key: string,
+  validate?: (value: unknown) => value is T,
+): T | null {
   const store = localStorageSafe();
   if (store === null) return null;
   try {
     const raw = store.getItem(`${HOT_EXIT_STASH_PREFIX}${key}`);
     if (raw === null) return null;
-    const parsed = JSON.parse(raw) as { payload?: T };
-    return parsed?.payload ?? null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed) || !Object.prototype.hasOwnProperty.call(parsed, "payload")) {
+      clearHotExitStash(key);
+      return null;
+    }
+    const payload = parsed.payload;
+    if (payload === undefined || payload === null) {
+      clearHotExitStash(key);
+      return null;
+    }
+    if (validate && !validate(payload)) {
+      clearHotExitStash(key);
+      return null;
+    }
+    return payload as T;
   } catch {
+    clearHotExitStash(key);
     return null;
   }
 }

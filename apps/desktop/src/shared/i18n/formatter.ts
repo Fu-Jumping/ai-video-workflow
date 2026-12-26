@@ -176,6 +176,23 @@ export function formatTimestampLocalized(iso: string, locale: ResolvedLocale): s
   }
 }
 
+/** Format an ISO timestamp as localized short month/day + 24h time (MM/DD HH:mm). */
+export function formatShortTimeLocalized(iso: string, locale: ResolvedLocale): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat(getIntlLocale(locale), {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(date);
+  } catch {
+    return iso;
+  }
+}
+
 /** Format a relative timestamp ("Just now", "5 minutes ago", or localized short date beyond 7 days). */
 export function formatRelativeOpenedAt(openedAt: string, locale: ResolvedLocale, nowMs: number = Date.now()): string {
   const at = Date.parse(openedAt);

@@ -171,8 +171,8 @@ describe("B1-B .cranefilm/ 单一隐藏目录与静态契约不变量", () => {
     ];
     for (const file of files) {
       const rel = path.relative(desktopRoot, file).replaceAll("\\", "/");
-      // F-P1-50：open-project.ts 需只读探测并拒绝 V5 遗留旧目录，豁免该文件
-      if (rel === "src/service/project/open-project.ts") continue;
+      // F-P1-50：open-project.ts 需只读探测并拒绝 V5 遗留旧目录；U-096 已将其报错文案本地化至 5 个语言目录，豁免对应目录
+      if (rel === "src/service/project/open-project.ts" || rel.startsWith("src/shared/i18n/catalogs/")) continue;
       const content = readFileSync(file, "utf8");
       expect(content, `${rel} 不应残留旧运行目录名`).not.toContain(legacyDirToken);
     }

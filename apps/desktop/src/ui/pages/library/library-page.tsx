@@ -9,6 +9,7 @@ import { ArrowRight, Copy, FileText, FolderInput, FolderOpen, FolderSearch, Imag
 import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { SurfaceHeader, Zone } from "../../components/surface.js";
+import { UserText } from "../../components/user-text.js";
 import {
   eventMatchesWorkspacePaths,
   isFocusInEditableControl,
@@ -1332,19 +1333,20 @@ export function LibraryPage() {
                           </div>
                         )}
                         <div className="min-w-0 flex-1 space-y-1">
-                          <div className="truncate text-[12px] font-medium text-[var(--wb-ink)]">{item.creatorView.title}</div>
+                          <UserText as="div" className="truncate text-[12px] font-medium text-[var(--wb-ink)]">{item.creatorView.title}</UserText>
                           <p className="truncate text-[11px] text-[var(--wb-ink-3)]">
                             {[item.creatorView.originLabel, item.creatorView.intentLabel, item.creatorView.usageSummary]
                               .filter(Boolean)
                               .join(" · ")}
                           </p>
                           {item.sourcePlatform || item.sourceModel || item.sourceNote ? (
-                            <p
+                            <UserText
+                              as="p"
                               data-testid={`reference-source-meta-${item.id}`}
                               className="truncate text-[11px] text-[var(--wb-ink-2)]"
                             >
                               {[item.sourcePlatform, item.sourceModel, item.sourceNote].filter(Boolean).join(" · ")}
-                            </p>
+                            </UserText>
                           ) : null}
                           {item.creatorView.noticeText ? (
                             <p className="text-[11px] text-[var(--wb-warn)]">{item.creatorView.noticeText}</p>
@@ -1436,16 +1438,16 @@ export function LibraryPage() {
                                 {doc.sourceId}
                               </span>
                             ) : null}
-                            <span className="truncate font-medium text-[var(--wb-ink)]">{doc.title || doc.fileName}</span>
+                            <UserText as="span" className="truncate font-medium text-[var(--wb-ink)]">{doc.title || doc.fileName}</UserText>
                             {doc.missingOnDisk ? (
                               <span className="text-[11px] text-[var(--wb-warn)]">原件缺失</span>
                             ) : null}
                           </div>
-                          <p className="truncate font-mono text-[11px] text-[var(--wb-ink-3)]">{doc.relativePath}</p>
+                          <UserText as="p" className="truncate font-mono text-[11px] text-[var(--wb-ink-3)]">{doc.relativePath}</UserText>
                           {doc.sourceNote || doc.sourcePlatform ? (
-                            <p className="truncate text-[11px] text-[var(--wb-ink-2)]">
+                            <UserText as="p" className="truncate text-[11px] text-[var(--wb-ink-2)]">
                               {[doc.sourcePlatform, doc.sourceNote].filter(Boolean).join(" · ")}
-                            </p>
+                            </UserText>
                           ) : null}
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -1501,7 +1503,7 @@ export function LibraryPage() {
           }}
         >
           <div data-testid="ref-meta-dialog" className="wb-dialog w-full max-w-md p-4 text-[12px] text-[var(--wb-ink)]">
-            <h2 className="mb-3 text-[14px] font-semibold">{metaEditTarget.displayName}</h2>
+            <UserText as="h2" className="mb-3 text-[14px] font-semibold">{metaEditTarget.displayName}</UserText>
             <div className="mb-3 flex flex-col gap-2">
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--wb-ink-2)]">标题</span>

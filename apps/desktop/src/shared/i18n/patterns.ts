@@ -112,6 +112,11 @@ const CORE_HANDCRAFTED_RULES: readonly SharedPatternRule[] = [
   },
 ];
 
+// Strict UI chrome noun allowlist for fallback action prefixes so user-authored titles
+// (e.g. "新建茶馆分镜", "新建雨夜茶馆") are never machine-translated.
+const FALLBACK_UI_ACTION_NOUNS =
+  "项目|设定|角色|场景|道具|风格|角度|状态|镜头|分镜|场次|镜头组|文档|文稿|目录|文件|画布|草稿|批次|任务|弹窗|窗口|面板|预览|视图|标签|标签页|分组|素材|片段|音轨|字幕|封面|导出|提案|批注|工单|评论|版本|快照|模板|规则|配置|凭据|扩展|放大|故事内核|剧本段落|分镜原文|图片提示词|自定义目录|自定义";
+
 const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   {
     id: "fallback-max-shot-seconds",
@@ -148,6 +153,12 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
     pattern: /^镜头-(\d+[a-zA-Z]*)$/u,
     params: (m) => ({ n: m[1]! }),
     templates: { "zh-TW": "鏡頭-{n}", en: "Shot {n}", ja: "カット {n}", fr: "Plan {n}", es: "Plano {n}" },
+  },
+  {
+    id: "fallback-scene-key",
+    pattern: /^场-(\d+[a-zA-Z]*)$/u,
+    params: (m) => ({ n: m[1]! }),
+    templates: { "zh-TW": "場-{n}", en: "Scene-{n}", ja: "シーン-{n}", fr: "Scène-{n}", es: "Escena-{n}" },
   },
   {
     id: "fallback-count-scenes",
@@ -247,23 +258,32 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
   {
     id: "fallback-new-prefix",
-    pattern: /^新建((?:(?!：| · ).)+)$/u,
+    pattern: new RegExp(`^新建(${FALLBACK_UI_ACTION_NOUNS})$`, "u"),
     params: (m, tr) => ({ what: tr(m[1]!) }),
     templates: { "zh-TW": "新增{what}", en: "New {what}", ja: "新規{what}", fr: "Nouveau : {what}", es: "Nuevo: {what}" },
   },
   {
     id: "fallback-close-prefix",
-    pattern: /^关闭((?:(?!：| · ).)+)$/u,
+    pattern: new RegExp(`^关闭(${FALLBACK_UI_ACTION_NOUNS})$`, "u"),
     params: (m, tr) => ({ what: tr(m[1]!) }),
     templates: { "zh-TW": "關閉{what}", en: "Close {what}", ja: "{what}を閉じる", fr: "Fermer {what}", es: "Cerrar {what}" },
   },
   {
     id: "fallback-delete-prefix",
-    pattern: /^删除((?:(?!：| · ).)+)$/u,
+    pattern: new RegExp(`^删除(${FALLBACK_UI_ACTION_NOUNS})$`, "u"),
     params: (m, tr) => ({ what: tr(m[1]!) }),
     templates: { "zh-TW": "刪除{what}", en: "Delete {what}", ja: "{what}を削除", fr: "Supprimer {what}", es: "Eliminar {what}" },
   },
 ];
+
+export function normalizePatternOutput(formatted: string, hasEmptyCapture: boolean): string {
+  if (!hasEmptyCapture) return formatted;
+  return formatted
+    .replace(/ {2,}/gu, " ")
+    .replace(/ ([.,;!?）)])/gu, "$1")
+    .replace(/([（(]) /gu, "$1")
+    .trim();
+}
 
 function compileTuple(tuple: CompactPatternTuple, idx: number): SharedPatternRule {
   const [source, argIndices, zhTW, en, ja, fr, es] = tuple;

@@ -1,4 +1,5 @@
 /* V6-M3B 暗房选片台增强样式：多视角启用开关、已知瑕疵标签编辑器、外部素材批量入库弹窗 */
+@layer components {
 .darkroom-variants-bar {
   display: flex;
   flex-wrap: wrap;
@@ -172,4 +173,5 @@
   outline: none;
   background: var(--wb-input-focus);
   box-shadow: 0 0 0 1.5px var(--wb-accent);
+}
 }

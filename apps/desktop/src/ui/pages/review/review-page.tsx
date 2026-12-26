@@ -23,6 +23,7 @@ import {
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { IconCast, IconScript, IconSend, IconShotList, IconSparkles } from "../../components/icons.js";
+import { UserText } from "../../components/user-text.js";
 import {
   isFocusInEditableControl,
   normalizeProjectRootForCompare,
@@ -197,6 +198,7 @@ export function ReviewPage() {
   const [showResolvedAnnotations, setShowResolvedAnnotations] = useState(false);
   const [annotationsExpanded, setAnnotationsExpanded] = useState<boolean | null>(null);
   const [annotationBusyId, setAnnotationBusyId] = useState<string | null>(null);
+  const annotationBusyIdRef = useRef<string | null>(null);
   const [annotationActionError, setAnnotationActionError] = useState<string | null>(null);
   const [copiedAnnotationId, setCopiedAnnotationId] = useState<string | null>(null);
   const annotationsSeqRef = useRef(0);
@@ -371,6 +373,7 @@ export function ReviewPage() {
       const seq = ++annotationsSeqRef.current;
       const mutationSeq = ++annotationMutationSeqRef.current;
       const nextStatus = item.status === "open" ? "resolved" : "open";
+      annotationBusyIdRef.current = item.id;
       setAnnotationBusyId(item.id);
       setAnnotationActionError(null);
       try {
@@ -393,11 +396,13 @@ export function ReviewPage() {
           annotationsIdsRef.current = new Set(nextList.map((cur) => cur.id));
           return nextList;
         });
+        refreshShellStatus();
       } catch (err: unknown) {
         if (!mountedRef.current || seq !== annotationsSeqRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
         setAnnotationActionError(err instanceof Error ? err.message : String(err));
       } finally {
         if (mountedRef.current && mutationSeq === annotationMutationSeqRef.current && getOpenSummary()?.projectRoot === startedRoot) {
+          annotationBusyIdRef.current = null;
           setAnnotationBusyId(null);
         }
       }
@@ -615,6 +620,7 @@ export function ReviewPage() {
     setAnnotationsHasLegacyNotes(false);
     setAnnotationsError(null);
     setAnnotationActionError(null);
+    annotationBusyIdRef.current = null;
     setAnnotationBusyId(null);
     setCopiedAnnotationId(null);
     setShowResolvedAnnotations(false);
@@ -640,7 +646,7 @@ export function ReviewPage() {
     void loadAnnotations(false);
   }, [loadAll, loadAnnotations]);
 
-  // 窗口切回/重新可见时轻节流静默刷新队列，创作者在外部 AI 推送批次后切回即见最新条目
+  // 窗口切回/重新可见时轻节流静默刷新队列与返修工单，创作者在外部 AI 推送批次后切回即见最新条目
   useEffect(() => {
     const triggerFocusRefresh = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -649,6 +655,9 @@ export function ReviewPage() {
       if (now - lastFocusRefreshAtRef.current < FOCUS_REFRESH_THROTTLE_MS) return;
       lastFocusRefreshAtRef.current = now;
       void loadAll(true, true);
+      if (annotationBusyIdRef.current === null) {
+        void loadAnnotations();
+      }
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") triggerFocusRefresh();
@@ -659,7 +668,7 @@ export function ReviewPage() {
       window.removeEventListener("focus", triggerFocusRefresh);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [loadAll]);
+  }, [loadAll, loadAnnotations]);
 
   // 模块 2D & 2A：外部文件变更推送时在非加载/非批处理/非输入批注态静默刷新队列与返修工单，保留当前选中项。
   useEffect(() => {
@@ -682,7 +691,7 @@ export function ReviewPage() {
       if (queueRelevant) {
         void loadAll(true, true);
       }
-      if (annotationsRelevant) {
+      if (annotationsRelevant && annotationBusyIdRef.current === null) {
         void loadAnnotations();
       }
     };
@@ -1117,9 +1126,7 @@ export function ReviewPage() {
         }
       }
       void loadAll(true);
-      if (action === "reverted" && info?.reopenedAnnotationIds && info.reopenedAnnotationIds.length > 0) {
-        void loadAnnotations();
-      }
+      void loadAnnotations();
     },
     [autoNext, queueTab, filteredList, loadAll, loadAnnotations],
   );
@@ -1494,6 +1501,7 @@ export function ReviewPage() {
                   setStayOnHandledKey(null);
                   if (peekRequest !== null) setPeekNonce((n) => n + 1);
                   void loadAll(true);
+                  void loadAnnotations();
                 }}
               >
                 <span>刷新列表</span>
@@ -1655,10 +1663,10 @@ export function ReviewPage() {
                                 >
                                   {item.status === "open" ? "未解决" : "已解决"}
                                 </span>
-                                <span className="ann-target">
+                                <UserText as="span" className="ann-target">
                                   {fieldLabel ? `${targetLabel} · ${fieldLabel}` : targetLabel}
-                                </span>
-                                <span className="ann-instruction">{sanitizeForCreatorView(item.instruction)}</span>
+                                </UserText>
+                                <UserText as="span" className="ann-instruction">{sanitizeForCreatorView(item.instruction)}</UserText>
                               </div>
                               <div className="ann-item-actions">
                                 <button
@@ -1866,7 +1874,7 @@ export function ReviewPage() {
                 const cat = categoryOf(entry);
                 if (entry.kind === "external") {
                   const batch = entry.batch;
-                  const cleanTitle = sanitizeForCreatorView(batch.title) || "外部修改批次";
+                  const sanitizedBatchTitle = sanitizeForCreatorView(batch.title);
                   const firstRel = batch.files[0]?.relPath;
                   const stepLabel = firstRel ? friendlyStepNameFromRelPath(firstRel) : "外部推送";
                   const isCatchall = batch.source === "unpushed-catchall";
@@ -1893,7 +1901,11 @@ export function ReviewPage() {
                           <span className="queue-kind-icon" aria-hidden="true">
                             {CATEGORY_ICON[cat] ?? <IconScript size={13} />}
                           </span>
-                          <span className="queue-item-title">{cleanTitle}</span>
+                          {sanitizedBatchTitle ? (
+                            <UserText as="span" className="queue-item-title">{sanitizedBatchTitle}</UserText>
+                          ) : (
+                            <span className="queue-item-title">外部修改批次</span>
+                          )}
                         </div>
                         <div className="queue-item-sub">
                           <span className="loc-chips">
@@ -1915,7 +1927,8 @@ export function ReviewPage() {
                 }
 
                 const item = entry.item;
-                const cleanTitle = sanitizeForCreatorView(item.newGoal) || "文稿修改建议";
+                const sanitizedGoalTitle = sanitizeForCreatorView(item.newGoal);
+                const cleanTitle = sanitizedGoalTitle || "文稿修改建议";
                 const relPaths = relPathsByProposal[item.id] ?? [];
                 const stepLabel = relPaths[0] ? friendlyStepNameFromRelPath(relPaths[0]) : "文稿修改";
                 const conflict = item.flags.includes("write-conflict");
@@ -1952,7 +1965,11 @@ export function ReviewPage() {
                         <span className="queue-kind-icon" aria-hidden="true">
                           {CATEGORY_ICON[cat] ?? <IconScript size={13} />}
                         </span>
-                        <span className="queue-item-title">{cleanTitle}</span>
+                        {sanitizedGoalTitle ? (
+                          <UserText as="span" className="queue-item-title">{sanitizedGoalTitle}</UserText>
+                        ) : (
+                          <span className="queue-item-title">文稿修改建议</span>
+                        )}
                       </div>
                       <div className="queue-item-sub">
                         <span className="loc-chips">

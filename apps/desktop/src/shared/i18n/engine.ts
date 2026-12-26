@@ -13,9 +13,38 @@ import { ZH_TW_CATALOG } from "./catalogs/zh-TW.js";
 import type { TranslationDictionary } from "./catalogs/types.js";
 import { formatMessage } from "./formatter.js";
 import type { ResolvedLocale, TargetLocale } from "./locales.js";
-import { SHARED_PATTERN_RULES } from "./patterns.js";
+import { normalizePatternOutput, SHARED_PATTERN_RULES } from "./patterns.js";
 
 const CJK_RE = /[\u4e00-\u9fff]/u;
+
+/**
+ * Field labels whose value half (`标签：值`) represents user-authored content
+ * (project/character/scene/prop/shot names, file paths, subtitles, titles).
+ * For these labels, translate only the label prefix and preserve the user value verbatim.
+ */
+const USER_CONTENT_COLON_LABELS: ReadonlySet<string> = new Set([
+  "项目",
+  "文件",
+  "名称",
+  "路径",
+  "角色",
+  "场景",
+  "道具",
+  "字幕",
+  "标题",
+  "镜头",
+  "文件名",
+  "目录",
+  "文稿",
+  "展示名",
+  "源路径",
+  "目标路径",
+  "别名",
+  "对象",
+  "素材",
+  "人物",
+  "地点",
+]);
 
 export const LOCALE_CATALOGS: Readonly<Record<TargetLocale, TranslationDictionary>> = {
   "zh-TW": ZH_TW_CATALOG,
@@ -197,7 +226,9 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
         const sep = locale === "ja" || locale === "zh-TW" ? "：" : locale === "fr" ? " :" : ":";
         return `${leadingWs}${exactHead}${sep}${trailingWs}`;
       }
-      const tailTranslated = translateInternal(directTail, locale, depth + 1);
+      const tailTranslated = USER_CONTENT_COLON_LABELS.has(directHead)
+        ? directTail
+        : translateInternal(directTail, locale, depth + 1);
       return `${leadingWs}${exactHead}${COLON_SEPARATOR[locale]}${tailTranslated}${trailingWs}`;
     }
   }
@@ -207,8 +238,9 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
   for (const rule of SHARED_PATTERN_RULES) {
     const match = trimmed.match(rule.pattern);
     if (match) {
+      const hasEmptyCapture = match.slice(1).some((cap) => cap === undefined || cap === "");
       const params = rule.params(match, subTranslate);
-      const formatted = formatMessage(rule.templates[locale], params, locale);
+      const formatted = normalizePatternOutput(formatMessage(rule.templates[locale], params, locale), hasEmptyCapture);
       return `${leadingWs}${formatted}${trailingWs}`;
     }
   }
@@ -240,12 +272,14 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
         const sep = locale === "ja" || locale === "zh-TW" ? "：" : locale === "fr" ? " :" : ":";
         return `${leadingWs}${headTranslated}${sep}${trailingWs}`;
       }
-      const tailTranslated = translateInternal(tail, locale, depth + 1);
+      const tailTranslated = USER_CONTENT_COLON_LABELS.has(head)
+        ? tail
+        : translateInternal(tail, locale, depth + 1);
       return `${leadingWs}${headTranslated}${COLON_SEPARATOR[locale]}${tailTranslated}${trailingWs}`;
     }
   }
 
-  // 6. Safe decomposition for "主文案（补充说明）" when outer or inner matches a known UI phrase
+  // 6. Safe decomposition for "主文案（补充说明）" or standalone "（补充说明）" when inner/outer matches a known UI phrase
   const parenMatch = trimmed.match(/^(.+?)（([^（）]+)）$/u);
   if (parenMatch) {
     const base = parenMatch[1]!.trim();
@@ -255,6 +289,16 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
     if (baseT !== base || innerT !== inner) {
       const [openP, closeP] = PAREN_FORMAT[locale];
       return `${leadingWs}${baseT}${openP}${innerT}${closeP}${trailingWs}`;
+    }
+  }
+  const standaloneParen = trimmed.match(/^（([^（）]+)）$/u);
+  if (standaloneParen) {
+    const inner = standaloneParen[1]!.trim();
+    const innerT = translateInternal(inner, locale, depth + 1);
+    if (innerT !== inner) {
+      const openP = locale === "zh-TW" || locale === "ja" ? "（" : "(";
+      const closeP = locale === "zh-TW" || locale === "ja" ? "）" : ")";
+      return `${leadingWs}${openP}${innerT}${closeP}${trailingWs}`;
     }
   }
 

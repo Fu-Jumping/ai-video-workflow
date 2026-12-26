@@ -4,6 +4,7 @@
 import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "../../lib/utils.js";
+import { USER_TEXT_ATTR } from "../user-text.js";
 
 export type DiffLineKind = "added" | "removed" | "context";
 
@@ -52,7 +53,7 @@ export function DiffLine({ kind, lineNo, marker, contentClassName, children, cla
     >
       <span className="border-gutter-rule text-ink-muted tabular-nums border-r pr-2 text-right text-code-sm leading-5">{lineNo}</span>
       <span aria-hidden className={cn("text-center leading-5 select-none", style.marker)}>{marker ?? style.defaultMarker}</span>
-      <span className={cn("min-w-0 leading-5 break-words whitespace-pre-wrap", style.content, contentClassName)}>{children}</span>
+      <span className={cn("min-w-0 leading-5 break-words whitespace-pre-wrap", style.content, contentClassName)} {...USER_TEXT_ATTR}>{children}</span>
     </div>
   );
 }

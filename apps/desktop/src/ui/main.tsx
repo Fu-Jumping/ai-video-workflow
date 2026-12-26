@@ -8,9 +8,9 @@ import "@fontsource/geist-sans/500.css";
 import "@fontsource/geist-sans/600.css";
 import "@fontsource-variable/jetbrains-mono/index.css";
 
+import "./app.css";
 import { App } from "./app.js";
 import { ErrorBoundary } from "./components/ui/error-boundary.js";
-import "./app.css";
 
 // 仅开发演示：dev server 下带 ?demo=1 打开时装内存桥桩（夹具数据），供浏览器截图验收。
 const demoReady =

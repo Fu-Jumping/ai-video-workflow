@@ -1,5 +1,6 @@
 /* V6-M2 外部 AI 推送审核专属样式（严格收敛于 .pg-review 内，不改 views-hubs.css / components.css） */
 
+@layer components {
 .pg-review .ext-source-badge {
   display: inline-flex;
   align-items: center;
@@ -738,4 +739,5 @@
   inline-size: 100%;
   justify-content: center;
   block-size: 30px;
+}
 }

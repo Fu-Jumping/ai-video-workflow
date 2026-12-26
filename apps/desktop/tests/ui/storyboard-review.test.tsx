@@ -33,7 +33,7 @@ function candidateView(keyframe: string, fileName: string, selected: boolean, re
     identityKey: `keyframe:shot-001/${keyframe}`, categoryLabel: "关键帧", objectId: "镜头-001", purpose: keyframe,
     displayName: keyframe, version: 1, candidate: 1, fileName, fileFound: readable,
     humanState, humanStateLabel: labels[humanState], reviewStatusLabel: humanState === "accepted" ? "已审可用" : humanState === "needs-recheck" ? "待重看" : "未审", selected, matchedKeyframe: keyframe,
-    ...(readable ? { absolutePath: `E:/夹具/素材/${fileName}` } : {}),
+    ...(readable ? { absolutePath: `E:/夹具/夹具项目/素材/${fileName}` } : {}),
   };
 }
 

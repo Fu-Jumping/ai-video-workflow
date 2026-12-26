@@ -43,6 +43,7 @@ import { applyDocumentTheme, type ThemeMode } from "../lib/theme.js";
 import { cn } from "../lib/utils.js";
 import { CompletionReceipts } from "./completion-receipts.js";
 import { LocalePicker } from "./locale-picker.js";
+import { UserText } from "./user-text.js";
 import { SelectionProtection } from "./workspace/selection-protection.js";
 import { useWorkspaceShot } from "./workspace/workspace-selection.js";
 
@@ -531,7 +532,7 @@ function AppTitlebar({
                   setQuickError(null);
                 }}
               >
-                <span className="app-titlebar__project">{summary?.projectName ?? "未打开项目"}</span>
+                <span className="app-titlebar__project">{summary?.projectName ? <UserText>{summary.projectName}</UserText> : "未打开项目"}</span>
                 <ChevronDown aria-hidden size={12} strokeWidth={1.7} className="app-titlebar__caret" />
               </button>
 
@@ -544,7 +545,7 @@ function AppTitlebar({
                 >
                   <div className="app-menu-label">当前项目</div>
                   <div className="app-menu-item app-menu-item--static" aria-current="true">
-                    <span className="truncate font-medium">{summary?.projectName ?? "未打开项目"}</span>
+                    <span className="truncate font-medium">{summary?.projectName ? <UserText>{summary.projectName}</UserText> : "未打开项目"}</span>
                     {!summary && <span className="app-menu-item__meta">未打开</span>}
                   </div>
 
@@ -579,7 +580,7 @@ function AppTitlebar({
                             onClick={() => void quickOpen(item.projectRoot)}
                           >
                             <span className="truncate">
-                              {openingPath === item.projectRoot ? "打开中…" : item.projectName}
+                              {openingPath === item.projectRoot ? "打开中…" : <UserText>{item.projectName}</UserText>}
                             </span>
                             <span className="app-menu-item__meta">
                               {isCur ? "当前" : formatOpenedAt(item.openedAt, effectiveLocale)}
@@ -718,9 +719,9 @@ function AppTitlebar({
                         <FolderOpen aria-hidden size={15} strokeWidth={1.7} />
                         <span className="app-recent-menu__meta">
                           <span className="app-recent-menu__name">
-                            {openingPath === item.projectRoot ? "打开中…" : item.projectName}
+                            {openingPath === item.projectRoot ? "打开中…" : <UserText>{item.projectName}</UserText>}
                           </span>
-                          <span className="app-recent-menu__path">{item.projectRoot}</span>
+                          <UserText as="span" className="app-recent-menu__path">{item.projectRoot}</UserText>
                         </span>
                         <span className="app-recent-menu__time">{formatOpenedAt(item.openedAt, effectiveLocale)}</span>
                       </button>

@@ -743,10 +743,13 @@ describe("F3d PublishWorkspace Regression Fixes", () => {
     });
     expect(screen.queryByText(/检测到外部文件变动/)).not.toBeInTheDocument();
 
-    // D05b-08: declining confirm keeps Kuaishou independent
+    // D05b-08 & U-019: declining controlled FocusTrapDialog keeps Kuaishou independent without calling window.confirm
     fireEvent.click(screen.getByTestId("publish-select-kuaishou"));
     fireEvent.click(screen.getByTestId("kuaishou-same-as-douyin"));
-    expect(confirmSpy).toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("kuaishou-sync-confirm-dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("kuaishou-sync-cancel"));
+    expect(screen.queryByTestId("kuaishou-sync-confirm-dialog")).not.toBeInTheDocument();
     expect((screen.getByTestId("kuaishou-same-as-douyin") as HTMLInputElement).checked).toBe(false);
 
     // D05b-04: canvas fallback retries with croppedPngBase64 and sets crossOrigin + imageOrientation
@@ -797,9 +800,11 @@ describe("F3d PublishWorkspace Regression Fixes", () => {
       render(<PublishWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
       await waitFor(() => expect(screen.getByTestId("publish-workspace")).toBeInTheDocument());
 
-      // Missing window.confirm fails closed and preserves Kuaishou independent copy
+      // U-019: works cleanly even when window.confirm is undefined, using controlled FocusTrapDialog
       fireEvent.click(screen.getByTestId("publish-select-kuaishou"));
       fireEvent.click(screen.getByTestId("kuaishou-same-as-douyin"));
+      expect(screen.getByTestId("kuaishou-sync-confirm-dialog")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("kuaishou-sync-cancel"));
       expect((screen.getByTestId("kuaishou-same-as-douyin") as HTMLInputElement).checked).toBe(false);
       expect((screen.getByTestId("publish-title-input") as HTMLInputElement).value).toBe("快手独有标题");
 

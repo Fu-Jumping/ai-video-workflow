@@ -1161,14 +1161,14 @@ describe("R1-D Section D · 第 6 步粗剪台与 A/B 播放器回归", () => {
         firstCb(100, { mediaTime: 3.5 });
       });
       expect(videoA.currentTime).toBeCloseTo(1.5, 3);
+      fireEvent.seeked(videoA);
       expect(playSpy.mock.calls.length).toBeGreaterThan(playsBeforeLoop);
       expect((rvfcQueue.get(videoA) ?? []).length).toBeGreaterThan(0);
 
-      // (1) 播放中切换灯箱，新挂载的 <video> 必须重新调用 play() 并保持当前位置不冻结
-      const playsBeforeLightbox = playSpy.mock.calls.length;
+      // (1) 播放中切换灯箱，遵循 U-091 零卸载契约：复用同一 <video> 节点不重挂，保持播放与 rVFC 活跃不冻结
       fireEvent.click(screen.getByTestId("player-lightbox-toggle"));
       const lightboxVideoA = screen.getByTestId("ab-video-a") as HTMLVideoElement;
-      expect(playSpy.mock.calls.length).toBeGreaterThan(playsBeforeLightbox);
+      expect(lightboxVideoA).toBe(videoA);
       expect((rvfcQueue.get(lightboxVideoA) ?? []).length).toBeGreaterThan(0);
       // 关回普通视图
       fireEvent.click(screen.getByTestId("player-lightbox-toggle"));

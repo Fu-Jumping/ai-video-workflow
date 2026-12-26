@@ -18,6 +18,7 @@ import type { ProjectDocument } from "../../../service/project/project-documents
 import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
 import type { GenerationExtensionReferenceInput } from "../../lib/generation-extension-client.js";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
+import { UserText } from "../../components/user-text.js";
 import { CropDialog } from "../../components/references/CropDialog.js";
 import { ReferenceSlotBar, type AttachedReferenceSlot } from "../../components/references/ReferenceSlotBar.js";
 import { Button } from "../../components/ui/button.js";
@@ -30,7 +31,14 @@ import {
 } from "../../components/ui/ref-pulse.js";
 import { desktopClient, type SettingMediaChainView } from "../../lib/api-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
-import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
+import {
+  clearHotExitStash,
+  computeHotExitBaseHash,
+  isPlainObject,
+  readHotExitStash,
+  registerUnsavedSource,
+  saveHotExitStash,
+} from "../../lib/hot-exit-stash.js";
 import {
   eventMatchesWorkspacePaths,
   ExternalFilesChangedBanner,
@@ -141,6 +149,72 @@ interface DraftEntry {
 }
 
 type SettingsDraft = Record<string, DraftEntry>;
+
+interface SettingsStashPayload {
+  baseSha256?: string;
+  draft: SettingsDraft;
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isPlainObject(value) && Object.values(value).every((v) => typeof v === "string");
+}
+
+function isAddedFieldsList(value: unknown): value is Array<{ label: string; value: string }> {
+  return Array.isArray(value) && value.every((item) => isPlainObject(item) && typeof item.label === "string" && typeof item.value === "string");
+}
+
+function isSettingsStashPayload(value: unknown): value is SettingsStashPayload {
+  if (!isPlainObject(value)) return false;
+  if (value.baseSha256 !== undefined && typeof value.baseSha256 !== "string") return false;
+  if (!isPlainObject(value.draft)) return false;
+  for (const entry of Object.values(value.draft)) {
+    if (!isPlainObject(entry)) return false;
+    if (entry.name !== undefined && typeof entry.name !== "string") return false;
+    if (entry.overview !== undefined && typeof entry.overview !== "string") return false;
+    if (entry.basePrompt !== undefined && typeof entry.basePrompt !== "string") return false;
+    if (entry.isMain !== undefined && typeof entry.isMain !== "boolean") return false;
+    if (entry.needsImage !== undefined && typeof entry.needsImage !== "boolean") return false;
+    if (entry.fields !== undefined && !isStringRecord(entry.fields)) return false;
+    if (entry.addedFields !== undefined && !isAddedFieldsList(entry.addedFields)) return false;
+    if (entry.states !== undefined) {
+      if (!isPlainObject(entry.states)) return false;
+      for (const st of Object.values(entry.states)) {
+        if (!isPlainObject(st)) return false;
+        if (st.name !== undefined && typeof st.name !== "string") return false;
+        if (st.fields !== undefined && !isStringRecord(st.fields)) return false;
+        if (st.addedFields !== undefined && !isAddedFieldsList(st.addedFields)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function mergeSettingsStash(base: SettingsDraft, stashedDraft: SettingsDraft): SettingsDraft {
+  const merged: SettingsDraft = clone(base);
+  for (const [entityId, stashedEntry] of Object.entries(stashedDraft)) {
+    if (merged[entityId] === undefined) continue;
+    const baseEntry = merged[entityId]!;
+    const mergedStates = { ...(baseEntry.states ?? {}) };
+    if (stashedEntry.states) {
+      for (const [stId, stPatch] of Object.entries(stashedEntry.states)) {
+        if (mergedStates[stId] !== undefined) {
+          mergedStates[stId] = {
+            ...mergedStates[stId],
+            ...stPatch,
+            ...(stPatch.fields ? { fields: { ...(mergedStates[stId]!.fields ?? {}), ...stPatch.fields } } : {}),
+          };
+        }
+      }
+    }
+    merged[entityId] = {
+      ...baseEntry,
+      ...stashedEntry,
+      ...(stashedEntry.fields ? { fields: { ...(baseEntry.fields ?? {}), ...stashedEntry.fields } } : {}),
+      states: mergedStates,
+    };
+  }
+  return merged;
+}
 
 interface SettingRenamePreviewData {
   previewId: string;
@@ -791,6 +865,7 @@ export function SettingsWorkspace({
 
   const [writePreview, setWritePreview] = useState<{ targets: Array<{ relPath: string; oldText: string; newText: string; reason: string }>; downstream: Array<{ relPath: string; oldText: string; newText: string; occurrence?: number }>; changes: string[] } | null>(null);
   const [writeStatus, setWriteStatus] = useState<{ text: string; snapshotPath?: string } | null>(null);
+  const [stashedConflict, setStashedConflict] = useState<{ stashKey: string; merged: SettingsDraft } | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [drilled, setDrilled] = useState(false);
@@ -820,9 +895,19 @@ export function SettingsWorkspace({
   const externalSyncControlRef = useRef<{ markUnsavedConflict: () => void } | null>(null);
   const renamePreviewSeqRef = useRef(0);
   const adoptBusyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+  const quotaWarnedRef = useRef(false);
   const rootRef = useRef(projectRoot);
   const dirtyRef = useRef(false);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const stashKey = useMemo(() => `settings:${projectRoot}`, [projectRoot]);
   const applyMemory = useCallback((patch: Partial<typeof memory>) => { rememberSettingsView(projectRoot, patch); }, [projectRoot]);
@@ -848,7 +933,7 @@ export function SettingsWorkspace({
 
   const load = useCallback(async (
     preferredEntityId?: string | null,
-    options?: { preserveDirtyDraft?: boolean; expectedEditSeq?: number; ignoreStash?: boolean },
+    options?: { preserveDirtyDraft?: boolean; keepLocalDraft?: boolean; expectedEditSeq?: number; ignoreStash?: boolean },
   ): Promise<boolean> => {
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
@@ -859,7 +944,7 @@ export function SettingsWorkspace({
         step2SettingsClient.fetchWorkspace(),
         referencesClient.list().catch(() => ({ items: [] as ReferenceViewItem[], counts: {}, orphans: [] })),
       ]);
-      if (loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return false;
+      if (!mountedRef.current || loadSeqRef.current !== seq || rootRef.current !== requestedRoot) return false;
       const nextLibraryItems = Array.isArray(refRes?.items) ? refRes.items : [];
 
       let nextEntries: SettingEntry[] = [];
@@ -946,39 +1031,52 @@ export function SettingsWorkspace({
       const categoryRank = (cat: Category): number => CATEGORY_ORDER.indexOf(cat);
       nextEntries.sort((a, b) => categoryRank(a.category) - categoryRank(b.category));
       const base = draftFrom(nextEntries);
+      const keepLocal = Boolean(options?.keepLocalDraft && dirtyRef.current);
       const preserveDirty = Boolean(options?.preserveDirtyDraft && dirtyRef.current);
-      if (preserveDirty) {
+      if (preserveDirty && !keepLocal) {
         externalSyncControlRef.current?.markUnsavedConflict();
         return false;
       }
       if (options?.expectedEditSeq !== undefined && editSeqRef.current !== options.expectedEditSeq) {
         return false;
       }
-      savedEntityIdsRef.current.clear();
+      if (!keepLocal) {
+        savedEntityIdsRef.current.clear();
+      }
       setLibraryItems(nextLibraryItems);
       setEntitySource(nextEntitySource);
       setWorkspaceView(nextWorkspaceView);
       setView({ documents: nextDocuments, entries: nextEntries, warnings: [...new Set(nextWarnings)] });
       setBaseline(base);
-      const stashed = options?.ignoreStash ? null : readHotExitStash<{ draft: SettingsDraft }>(stashKey);
-      if (stashed !== null) {
-        const merged: SettingsDraft = clone(base);
-        for (const [entityId, stashedEntry] of Object.entries(stashed.draft)) {
-          if (merged[entityId] === undefined) continue;
-          const mergedStates = { ...(merged[entityId]!.states ?? {}) };
-          if (stashedEntry.states) {
-            for (const [stId, stPatch] of Object.entries(stashedEntry.states)) {
-              if (mergedStates[stId] !== undefined) {
-                mergedStates[stId] = { ...mergedStates[stId], ...stPatch };
-              }
+      if (keepLocal) {
+        // U-083: 内部定妆/生图派发刷新媒体与素材库时，完整保留当前内存未保存草稿，不触发外部冲突横幅或误报草稿恢复。
+        setDraft((prev) => {
+          if (!prev) return clone(base);
+          const merged = clone(base);
+          for (const [entityId, localEntry] of Object.entries(prev)) {
+            if (merged[entityId] !== undefined) {
+              merged[entityId] = clone(localEntry);
             }
           }
-          merged[entityId] = { ...merged[entityId], ...stashedEntry, states: mergedStates };
-        }
-        setDraft(merged);
-        setBanner("已恢复未保存草稿");
+          return merged;
+        });
       } else {
-        setDraft(clone(base));
+        const diskBaseSha = computeHotExitBaseHash(base);
+        const stashed = options?.ignoreStash ? null : readHotExitStash(stashKey, isSettingsStashPayload);
+        if (stashed !== null) {
+          const merged = mergeSettingsStash(base, stashed.draft);
+          if (typeof stashed.baseSha256 === "string" && stashed.baseSha256 !== diskBaseSha) {
+            setDraft(clone(base));
+            setStashedConflict({ stashKey, merged });
+          } else {
+            setStashedConflict(null);
+            setDraft(merged);
+            setBanner("已恢复未保存草稿");
+          }
+        } else {
+          setStashedConflict(null);
+          setDraft(clone(base));
+        }
       }
       setHydratedStashKey(stashKey);
 
@@ -1038,7 +1136,10 @@ export function SettingsWorkspace({
     savedEntityIdsRef.current.clear();
     renamePreviewSeqRef.current += 1;
     adoptBusyRef.current = false;
+    savingRef.current = false;
+    quotaWarnedRef.current = false;
     setLoading(true);
+    setSaving(false);
     setView(null);
     setWorkspaceView(null);
     setDraft(null);
@@ -1047,6 +1148,7 @@ export function SettingsWorkspace({
     setLoadError(null);
     setWriteStatus(null);
     setBanner(null);
+    setStashedConflict(null);
     setRenameDialog(null);
     setRenameQueue([]);
     setCreateDialog(null);
@@ -1162,12 +1264,23 @@ export function SettingsWorkspace({
 
   useEffect(() => {
     if (draft === null || baseline === null || hydratedStashKey !== stashKey) return;
+    if (stashedConflict !== null && stashedConflict.stashKey === stashKey) return;
     if (dirty) {
-      saveHotExitStash(stashKey, { draft });
+      const ok = saveHotExitStash(
+        stashKey,
+        { baseSha256: computeHotExitBaseHash(baseline), draft },
+        { protectPrefix: `settings:${projectRoot}` },
+      );
+      if (ok) {
+        quotaWarnedRef.current = false;
+      } else if (!quotaWarnedRef.current) {
+        quotaWarnedRef.current = true;
+        setBanner("本地暂存空间已满，请尽快保存");
+      }
     } else {
       clearHotExitStash(stashKey);
     }
-  }, [dirty, draft, baseline, hydratedStashKey, stashKey]);
+  }, [dirty, draft, baseline, hydratedStashKey, stashKey, stashedConflict, projectRoot]);
 
   useEffect(() => {
     if (!dirty) {
@@ -1899,26 +2012,41 @@ export function SettingsWorkspace({
   }
 
   async function executeFormalWriteTargets(preview: { targets: Array<{ relPath: string; oldText: string; newText: string; reason: string }> }): Promise<boolean> {
+    if (isReadOnly || savingRef.current) return false;
+    const startedRoot = rootRef.current;
+    const startedStashKey = stashKey;
+    savingRef.current = true;
+    setSaving(true);
     try {
       setWriteStatus({ text: "正在生成修改提案并校验锚点…" });
       const record = await desktopClient.proposeSettings({ userMessage: "第 2 步设定写回正式文档", targets: preview.targets });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return false;
       const confirmed = await desktopClient.confirmProposal(record.id, [...new Set(record.targets.map((t) => t.relPath))]);
+      if (!mountedRef.current || rootRef.current !== startedRoot) return false;
       const applied = confirmed.selectionToken !== undefined
         ? await desktopClient.applyProposal(record.id, { version: confirmed.version, selectionToken: confirmed.selectionToken })
         : await desktopClient.applyProposal(record.id);
+      if (!mountedRef.current || rootRef.current !== startedRoot) return false;
       const written = applied.writeResult?.files.filter((file) => file.status === "written") ?? [];
       const failed = applied.writeResult?.files.filter((file) => file.status !== "written") ?? [];
       setWriteStatus({
         text: `已保存 ${written.length} 项${failed.length > 0 ? `，未写 ${failed.map((f) => f.status).join("、")}` : ""}`,
       });
       if (written.length > 0 && failed.length === 0) {
-        clearHotExitStash(stashKey);
+        clearHotExitStash(startedStashKey);
+        setStashedConflict(null);
         return true;
       }
       return false;
     } catch (error: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return false;
       setWriteStatus({ text: `保存失败：${error instanceof Error ? error.message : String(error)}` });
       return false;
+    } finally {
+      if (rootRef.current === startedRoot) {
+        savingRef.current = false;
+        if (mountedRef.current) setSaving(false);
+      }
     }
   }
 
@@ -2145,7 +2273,7 @@ export function SettingsWorkspace({
       setWriteStatus({
         text: `已设为${label}定妆图`,
       });
-      await load(currentEntryId);
+      await load(currentEntryId, { keepLocalDraft: true });
     } catch (error: unknown) {
       if (rootRef.current !== reqRoot) return;
       setWriteStatus({ text: `设为定妆失败：${error instanceof Error ? error.message : String(error)}` });
@@ -2640,12 +2768,54 @@ export function SettingsWorkspace({
               onRefresh={externalSync.applyRefresh}
               onDiscardAndReload={externalSync.discardAndReload}
             />
-            {(isReadOnly || banner !== null || writeStatus !== null || compare.length >= 2 || (view.warnings && view.warnings.length > 0)) && (
+            {(isReadOnly || banner !== null || stashedConflict !== null || writeStatus !== null || compare.length >= 2 || (view.warnings && view.warnings.length > 0)) && (
               <div className="set-notice-strip">
                 {isReadOnly && (
                   <div className="set-notice-warn" role="status" data-testid="settings-readonly-banner">
                     <ShieldAlert aria-hidden size={13} />
                     <span>只读模式：仅可查看，不可修改</span>
+                  </div>
+                )}
+                {stashedConflict !== null && (
+                  <div className="set-notice-warn flex flex-wrap items-center gap-2" role="status" data-testid="settings-stash-conflict-banner">
+                    <span>磁盘文件已更新，检测到旧未保存草稿</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="settings-stash-keep-disk"
+                      onClick={() => {
+                        clearHotExitStash(stashedConflict.stashKey);
+                        setStashedConflict(null);
+                      }}
+                    >
+                      保留新版
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      data-testid="settings-stash-restore-draft"
+                      onClick={() => {
+                        setDraft(stashedConflict.merged);
+                        setStashedConflict(null);
+                        setBanner("已恢复未保存草稿");
+                      }}
+                    >
+                      恢复草稿
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="settings-stash-discard-draft"
+                      onClick={() => {
+                        clearHotExitStash(stashedConflict.stashKey);
+                        setStashedConflict(null);
+                      }}
+                    >
+                      丢弃草稿
+                    </Button>
                   </div>
                 )}
                 {banner !== null && <span className="set-notice-text">{banner}</span>}
@@ -2816,8 +2986,8 @@ export function SettingsWorkspace({
                                           }}
                                         >
                                           <span className="set-entry-main">
-                                            <span className="wb-tree-title">{entry.name}</span>
-                                            {entry.overview.length > 0 && <span className="set-entry-overview">{entry.overview}</span>}
+                                            <UserText as="span" className="wb-tree-title">{entry.name}</UserText>
+                                            {entry.overview.length > 0 && <UserText as="span" className="set-entry-overview">{entry.overview}</UserText>}
                                           </span>
                                           <span className="wb-tree-meta-group">
                                             {entry.states.length > 0 && (
@@ -2861,7 +3031,7 @@ export function SettingsWorkspace({
                                                     }}
                                                   >
                                                     <span className="set-sub-dot" data-active={stActive ? "true" : "false"} aria-hidden />
-                                                    <span className="wb-tree-title">{switchLabel(st.name)}</span>
+                                                    <UserText as="span" className="wb-tree-title">{switchLabel(st.name)}</UserText>
                                                   </button>
                                                   {entitySource === "live" && !isReadOnly && (
                                                     <button
@@ -2907,7 +3077,7 @@ export function SettingsWorkspace({
                       ? "设定原文"
                       : current === null
                         ? "设定"
-                        : current.name}
+                        : <UserText>{current.name}</UserText>}
                   </h2>
                   <div className="m3-inline-actions">
                     {mode === "review" && current !== null && (
@@ -3326,7 +3496,7 @@ export function SettingsWorkspace({
                                 references={buildSettingExtensionRefs(baseRefSlots)}
                                 onDispatched={() => {
                                   setMediaReloadNonce((n) => n + 1);
-                                  void load(current.id);
+                                  void load(current.id, { keepLocalDraft: true });
                                 }}
                               />
                             )}
@@ -3357,7 +3527,7 @@ export function SettingsWorkspace({
                                   )}
                                   onDispatched={() => {
                                     setMediaReloadNonce((n) => n + 1);
-                                    void load(current.id);
+                                    void load(current.id, { keepLocalDraft: true });
                                   }}
                                 />
                               )}
@@ -3388,7 +3558,7 @@ export function SettingsWorkspace({
                                 references={buildSettingExtensionRefs(baseRefSlots)}
                                 onDispatched={() => {
                                   setMediaReloadNonce((n) => n + 1);
-                                  void load(current.id);
+                                  void load(current.id, { keepLocalDraft: true });
                                 }}
                               />
                             )}
@@ -3419,7 +3589,7 @@ export function SettingsWorkspace({
                                   )}
                                   onDispatched={() => {
                                     setMediaReloadNonce((n) => n + 1);
-                                    void load(current.id);
+                                    void load(current.id, { keepLocalDraft: true });
                                   }}
                                 />
                               )}
@@ -3450,7 +3620,7 @@ export function SettingsWorkspace({
                               references={buildSettingExtensionRefs(refSlots)}
                               onDispatched={() => {
                                 setMediaReloadNonce((n) => n + 1);
-                                void load(current.id);
+                                void load(current.id, { keepLocalDraft: true });
                               }}
                             />
                           )}
@@ -3479,7 +3649,7 @@ export function SettingsWorkspace({
                               references={buildSettingExtensionRefs(refSlots)}
                               onDispatched={() => {
                                 setMediaReloadNonce((n) => n + 1);
-                                void load(current.id);
+                                void load(current.id, { keepLocalDraft: true });
                               }}
                             />
                           )}
@@ -3853,7 +4023,14 @@ export function SettingsWorkspace({
 
       {writePreview !== null && (
         <div className="m3-set-modal-backdrop" role="presentation">
-          <FocusTrapDialog label="确认保存" onClose={() => setWritePreview(null)} className="m3-set-modal" testId="settings-write-preview">
+          <FocusTrapDialog
+            label="确认保存"
+            onClose={() => {
+              if (!savingRef.current && !saving) setWritePreview(null);
+            }}
+            className="m3-set-modal"
+            testId="settings-write-preview"
+          >
             <h3 className="text-base font-semibold">确认保存</h3>
             <ul className="list-disc space-y-1 pl-5 text-body-sm">
               {writePreview.changes.map((c, idx) => <li key={idx}>{c}</li>)}
@@ -3864,17 +4041,20 @@ export function SettingsWorkspace({
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setWritePreview(null)}>取消</Button>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setWritePreview(null)}>取消</Button>
               <Button
                 type="button"
+                disabled={isReadOnly || saving}
                 onClick={async () => {
+                  const reqRoot = rootRef.current;
                   const ok = await executeFormalWriteTargets(writePreview);
+                  if (!mountedRef.current || rootRef.current !== reqRoot) return;
                   setWritePreview(null);
-                  if (ok) await load();
+                  if (ok) await load(current?.id ?? null, { ignoreStash: true });
                 }}
                 data-testid="settings-write-confirm"
               >
-                确认保存
+                {saving ? "保存中…" : "确认保存"}
               </Button>
             </div>
           </FocusTrapDialog>
@@ -3936,10 +4116,10 @@ export function SettingsWorkspace({
                       return;
                     }
                     const ok = await executeFormalWriteTargets(preview);
-                    if (rootRef.current !== reqRoot) return;
+                    if (!mountedRef.current || rootRef.current !== reqRoot) return;
                     if (ok) {
-                      await load();
-                      if (rootRef.current !== reqRoot) return;
+                      await load(current?.id ?? null, { ignoreStash: true });
+                      if (!mountedRef.current || rootRef.current !== reqRoot) return;
                       if (pending.isRouter) allowLeaveRef.current = true;
                       pending.proceed();
                     }

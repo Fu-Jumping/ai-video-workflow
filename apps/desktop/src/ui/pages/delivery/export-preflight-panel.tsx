@@ -47,7 +47,8 @@ export function ExportPreflightPanel({
     onChangeSelection({ ...selection, routes: nextRoutes });
   };
 
-  const blockedByPreflight = preflight !== null && !preflight.canProceed;
+  const blockedByPreflight =
+    preflightLoading || preflightError !== null || (preflight !== null && !preflight.canProceed);
   const audioWarnings = preflight?.audioWarnings ?? [];
   const audioWarningIds = new Set(audioWarnings.map((w) => w.id));
   const generalWarnings = (preflight?.warnings ?? []).filter((w) => !audioWarningIds.has(w.id));

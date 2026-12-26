@@ -136,21 +136,15 @@ export function handleMarkdownRefNavigation(
     return { pulsedElement, navigatedTo: null };
   }
   if (isSettingRefId(refId) && options.currentStep !== "settings") {
-    setPendingRefJump(refId);
-    const ok = navigate("settings");
-    if (!ok) setPendingRefJump(null);
+    const ok = navigate("settings", {}, { onProceed: () => setPendingRefJump(refId) });
     return { pulsedElement, navigatedTo: ok ? "settings" : null };
   }
   if (isShotRefId(refId) && options.currentStep !== "storyboard") {
-    setPendingRefJump(refId);
-    const ok = navigate("storyboard", { shot: refId });
-    if (!ok) setPendingRefJump(null);
+    const ok = navigate("storyboard", { shot: refId }, { onProceed: () => setPendingRefJump(refId) });
     return { pulsedElement, navigatedTo: ok ? "storyboard" : null };
   }
   if (isSceneRefId(refId) && options.currentStep !== "storyboard") {
-    setPendingRefJump(refId);
-    const ok = navigate("storyboard");
-    if (!ok) setPendingRefJump(null);
+    const ok = navigate("storyboard", {}, { onProceed: () => setPendingRefJump(refId) });
     return { pulsedElement, navigatedTo: ok ? "storyboard" : null };
   }
   return { pulsedElement, navigatedTo: null };
@@ -183,14 +177,11 @@ export function useMarkdownRefPulse(options: {
       }
       if (!detail?.stayInStep && !options.stayInStep) {
         if (isSettingRefId(refId) && options.currentStep !== "settings") {
-          setPendingRefJump(refId);
-          if (!navigate("settings")) setPendingRefJump(null);
+          navigate("settings", {}, { onProceed: () => setPendingRefJump(refId) });
         } else if (isShotRefId(refId) && options.currentStep !== "storyboard") {
-          setPendingRefJump(refId);
-          if (!navigate("storyboard", { shot: refId })) setPendingRefJump(null);
+          navigate("storyboard", { shot: refId }, { onProceed: () => setPendingRefJump(refId) });
         } else if (isSceneRefId(refId) && options.currentStep !== "storyboard") {
-          setPendingRefJump(refId);
-          if (!navigate("storyboard")) setPendingRefJump(null);
+          navigate("storyboard", {}, { onProceed: () => setPendingRefJump(refId) });
         }
       }
     };

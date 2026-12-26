@@ -32,6 +32,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } f
 
 import { CraneFilmLogo } from "../components/cranefilm-logo.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
+import { UserText } from "../components/user-text.js";
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { errorGuidance } from "../lib/error-guidance.js";
 import { useLocale } from "../lib/i18n.js";
@@ -714,7 +715,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                       <FolderOpen aria-hidden size={16} strokeWidth={1.7} className="start-recent-item__icon" />
                       <span className="start-recent-item__meta">
                         <span className="start-recent-item__name-row">
-                          <span className="start-recent-item__name">{check?.projectName ?? item.projectName}</span>
+                          <UserText as="span" className="start-recent-item__name">{check?.projectName ?? item.projectName}</UserText>
                           {isMissing && (
                             <span
                               className="start-recent-item__badge"
@@ -725,7 +726,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                             </span>
                           )}
                         </span>
-                        <span className="start-recent-item__path">{formatShortPath(item.projectRoot)}</span>
+                        <UserText as="span" className="start-recent-item__path">{formatShortPath(item.projectRoot)}</UserText>
                       </span>
                       <span className="start-recent-item__time">{formatOpenedAt(item.openedAt, effectiveLocale)}</span>
                     </button>

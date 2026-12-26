@@ -24,16 +24,17 @@ import {
 
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
+import { USER_TEXT_ATTR, UserText } from "../components/user-text.js";
 import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
 import {
   normalizeProjectRootForCompare,
   PROJECT_FILES_CHANGED_EVENT,
 } from "../components/workspace/external-files-changed-banner.js";
 import type { ProjectFilesChangedEvent } from "../lib/desktop.js";
+import { useLocale } from "../lib/i18n.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
+import { formatTimestamp } from "../lib/task-format.js";
 import {
-  clearGenerationHandoff,
-  clearSettingEntityHandoff,
   overviewGenerationClient,
   setGenerationHandoff,
   setSettingEntityHandoff,
@@ -106,13 +107,6 @@ const WRITE_MODE_CN_LABELS: Record<string, string> = {
   approval: "审批档",
   direct: "直写档",
 };
-
-function formatHealthCheckedAt(raw: string): string {
-  if (!raw) return "";
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return raw;
-  return parsed.toLocaleString("zh-CN", { hour12: false });
-}
 
 /** 待办语义标签：把聚合器三类 kind 细化为「改词 / 同步 / 选片 / 缺图 / 缺视频 / 画面」。 */
 function todoTag(todo: OverviewTodoItem): { text: string; tone: "proposal" | "media" | "missing" | "sync" } {
@@ -195,27 +189,41 @@ function mediaLabel(kind: "kf" | "vid", status: ShotNode["kf"]): string {
 }
 
 function navigateToTarget(route: string, params?: Record<string, string>, extra?: { shotId?: string; settingId?: string }): void {
+  const startedRoot = getOpenSummary()?.projectRoot ?? "";
   if (route === "generation") {
     const tab = params?.tab === "tasks" ? "tasks" : "pick";
     const rawCat = params?.category;
     const category = rawCat === "setting" || rawCat === "keyframe" || rawCat === "video" || rawCat === "selected"
       ? rawCat
       : "all";
-    setGenerationHandoff({
+    const handoff = {
       tab,
       shotId: params?.shot ?? extra?.shotId,
       ...(params?.settingId || extra?.settingId ? { settingId: params?.settingId ?? extra?.settingId } : {}),
       ...(params?.taskId ? { taskId: params.taskId } : {}),
       ...(params?.entryKey ? { entryKey: params.entryKey } : {}),
       category,
+    } as const;
+    navigate("generation", {}, {
+      onProceed: () => {
+        if (!startedRoot || (getOpenSummary()?.projectRoot ?? "") === startedRoot) {
+          setGenerationHandoff(handoff);
+        }
+      },
     });
-    if (!navigate("generation")) clearGenerationHandoff();
     return;
   }
   if (route === "settings") {
     const targetSettingId = params?.view ?? params?.entityId ?? extra?.settingId;
-    if (targetSettingId) setSettingEntityHandoff(targetSettingId);
-    if (!navigate("settings") && targetSettingId) clearSettingEntityHandoff();
+    navigate("settings", {}, targetSettingId
+      ? {
+          onProceed: () => {
+            if (!startedRoot || (getOpenSummary()?.projectRoot ?? "") === startedRoot) {
+              setSettingEntityHandoff(targetSettingId);
+            }
+          },
+        }
+      : undefined);
     return;
   }
   const routeParams: RouteParams = {};
@@ -229,6 +237,7 @@ function navigateToTarget(route: string, params?: Record<string, string>, extra?
 }
 
 export function OverviewPage() {
+  const effectiveLocale = useLocale();
   const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
   const projectRoot = summary?.projectRoot ?? "";
   const rootRef = useRef(projectRoot);
@@ -722,9 +731,9 @@ export function OverviewPage() {
         <section className="hero-band" aria-label="项目概况" data-testid="overview-hero">
           <div className="hero-left">
             <div className="hero-title-line">
-              <h1 className="hero-title" data-testid="overview-project-name">
+              <UserText as="h1" className="hero-title" data-testid="overview-project-name">
                 {dashboard.projectName}
-              </h1>
+              </UserText>
               <span className="scale-pill" data-testid="overview-hero-spec">
                 {dashboard.sceneCount === 0 ? (
                   "0 场"
@@ -741,7 +750,7 @@ export function OverviewPage() {
                 className={`hero-logline ${logline.length === 0 ? "hero-logline--empty" : ""}`}
                 data-testid="overview-logline"
               >
-                {logline.length > 0 ? logline : "暂无梗概"}
+                {logline.length > 0 ? <UserText>{logline}</UserText> : "暂无梗概"}
               </p>
               {logline.length > 0 ? (
                 <button
@@ -1150,7 +1159,7 @@ export function OverviewPage() {
                         >
                           <ChevronRight className="scene-chevron" size={13} />
                           <span className="scene-tag">{sceneTag(scene.number)}</span>
-                          <span className="scene-name">{scene.title}</span>
+                          <UserText as="span" className="scene-name">{scene.title}</UserText>
                           <span className="scene-right">
                             <span className="mini-progress" title={`就绪度 ${pct}%`}>
                               <span className="mini-progress__fill" style={{ inlineSize: `${pct}%` }} />
@@ -1174,6 +1183,7 @@ export function OverviewPage() {
                                 type="button"
                                 className="shot-main-btn"
                                 title={shot.name}
+                                {...USER_TEXT_ATTR}
                                 onClick={() => navigate("storyboard", { shot: shot.shotId })}
                               >
                                 <span className="shot-num">{shot.shotNumberLabel ?? shot.number}</span>
@@ -1243,7 +1253,7 @@ export function OverviewPage() {
             </div>
             <div className="wb-dialog-body">
               <p className="ws-muted" data-testid="overview-health-meta">
-                {formatHealthCheckedAt(health.checkedAt)} · {WRITE_MODE_CN_LABELS[health.writeMode] ?? health.writeMode} · {health.summaryText}
+                {health.checkedAt ? formatTimestamp(health.checkedAt, effectiveLocale) : ""} · {WRITE_MODE_CN_LABELS[health.writeMode] ?? health.writeMode} · {health.summaryText}
               </p>
               {health.details.autoFixedItems.length > 0 && (
                 <div>

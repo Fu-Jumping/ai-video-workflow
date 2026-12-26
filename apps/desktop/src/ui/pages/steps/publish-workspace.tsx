@@ -30,6 +30,7 @@ import {
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
+import { UserText } from "../../components/user-text.js";
 import { Badge } from "../../components/ui/badge.js";
 import { Button } from "../../components/ui/button.js";
 import { Input } from "../../components/ui/input.js";
@@ -37,7 +38,14 @@ import { ApiError } from "../../lib/api-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { registerNavigationGuard } from "../../lib/router.js";
-import { registerUnsavedSource } from "../../lib/hot-exit-stash.js";
+import {
+  clearHotExitStash,
+  computeHotExitBaseHash,
+  isPlainObject,
+  readHotExitStash,
+  registerUnsavedSource,
+  saveHotExitStash,
+} from "../../lib/hot-exit-stash.js";
 import {
   eventMatchesWorkspacePaths,
   ExternalFilesChangedBanner,
@@ -292,6 +300,35 @@ function mergeCleanedPublishFields(prev: PublishBundle, snapshot: PublishBundle,
   };
 }
 
+interface PublishStashPayload {
+  baseSha256?: string;
+  bundle: PublishBundle;
+}
+
+function isPublishPlatformCopy(value: unknown): value is PublishPlatformCopy {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.title === "string"
+    && typeof value.body === "string"
+    && Array.isArray(value.titleCandidates)
+    && value.titleCandidates.every((item) => typeof item === "string")
+    && Array.isArray(value.tags)
+    && value.tags.every((item) => typeof item === "string")
+  );
+}
+
+function isPublishStashPayload(value: unknown): value is PublishStashPayload {
+  if (!isPlainObject(value)) return false;
+  if (value.baseSha256 !== undefined && typeof value.baseSha256 !== "string") return false;
+  if (!isPlainObject(value.bundle)) return false;
+  const bundle = value.bundle;
+  if (!isPlainObject(bundle.platforms) || !isPlainObject(bundle.cover)) return false;
+  for (const id of PUBLISH_PLATFORM_IDS) {
+    if (!isPublishPlatformCopy(bundle.platforms[id])) return false;
+  }
+  return true;
+}
+
 export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const writeMode = useWriteMode();
   const isReadOnly = writeMode === "readonly";
@@ -322,6 +359,13 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const [newCandidateInput, setNewCandidateInput] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [serverLeaks, setServerLeaks] = useState<PublishLeakHit[]>([]);
+  const [kuaishouSyncConfirmOpen, setKuaishouSyncConfirmOpen] = useState(false);
+  const [hydratedStashKey, setHydratedStashKey] = useState<string | null>(null);
+  const [stashNotice, setStashNotice] = useState<string | null>(null);
+  const [stashedConflict, setStashedConflict] = useState<PublishBundle | null>(null);
+  const [quotaWarning, setQuotaWarning] = useState(false);
+  const quotaWarnedRef = useRef(false);
+  const stashKey = `publish:${projectRoot}`;
   const historyMeta = {
     canUndo: historyState.undoStack.length > 0,
     canRedo: historyState.redoStack.length > 0,
@@ -381,6 +425,8 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const cropBtnRef = useRef<HTMLButtonElement | null>(null);
   const rootRef = useRef(projectRoot);
   rootRef.current = projectRoot;
+  const isReadOnlyRef = useRef(isReadOnly);
+  isReadOnlyRef.current = isReadOnly;
   const saveStatusRef = useRef(saveStatus);
   saveStatusRef.current = saveStatus;
   const isDraggingCropRef = useRef(isDraggingCrop);
@@ -462,18 +508,42 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     setSaveStatus("saved");
     setCopyStatus(null);
     setLeaveConfirm(null);
+    setKuaishouSyncConfirmOpen(false);
+    setHydratedStashKey(null);
+    setStashNotice(null);
+    setStashedConflict(null);
+    setQuotaWarning(false);
+    quotaWarnedRef.current = false;
     setNewTagInput("");
     setNewCandidateInput("");
     setServerLeaks([]);
+    const activeStashKey = `publish:${activeRoot}`;
     void publishClient
       .getWorkspace()
       .then((res) => {
         if (cancelled || rootRef.current !== activeRoot) return;
-        dispatchHistory({ type: "reset", bundle: res.bundle });
-        setSavedSnapshot(JSON.stringify(res.bundle));
+        const diskSerialized = JSON.stringify(res.bundle);
+        const diskBaseSha = computeHotExitBaseHash(diskSerialized);
+        const stashed = !isReadOnlyRef.current ? readHotExitStash(activeStashKey, isPublishStashPayload) : null;
+        setSavedSnapshot(diskSerialized);
         setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
         setServerLeaks(Array.isArray(res.leaks) ? res.leaks : []);
-        setSaveStatus("saved");
+        if (stashed && JSON.stringify(stashed.bundle) !== diskSerialized) {
+          if (typeof stashed.baseSha256 === "string" && stashed.baseSha256 !== diskBaseSha) {
+            dispatchHistory({ type: "reset", bundle: res.bundle });
+            setStashedConflict(stashed.bundle);
+            setSaveStatus("saved");
+          } else {
+            dispatchHistory({ type: "reset", bundle: stashed.bundle });
+            setStashNotice("已恢复未保存草稿");
+            setSaveStatus("dirty");
+          }
+        } else {
+          dispatchHistory({ type: "reset", bundle: res.bundle });
+          setSaveStatus("saved");
+          if (stashed) clearHotExitStash(activeStashKey);
+        }
+        setHydratedStashKey(activeStashKey);
       })
       .catch((error: unknown) => {
         if (cancelled || rootRef.current !== activeRoot) return;
@@ -525,6 +595,31 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   isDirtyRef.current = isDirty;
 
   useEffect(() => {
+    if (loading || isReadOnly || hydratedStashKey !== stashKey) return;
+    if (stashedConflict !== null) return;
+    if (isDirty) {
+      const ok = saveHotExitStash(
+        stashKey,
+        { baseSha256: computeHotExitBaseHash(savedSnapshot), bundle },
+        { protectPrefix: `publish:${projectRoot}` },
+      );
+      if (ok) {
+        if (quotaWarnedRef.current) {
+          quotaWarnedRef.current = false;
+          setQuotaWarning(false);
+        }
+      } else if (!quotaWarnedRef.current) {
+        quotaWarnedRef.current = true;
+        setQuotaWarning(true);
+      }
+      return;
+    }
+    if (savedSnapshot !== "") {
+      clearHotExitStash(stashKey);
+    }
+  }, [bundle, hydratedStashKey, isDirty, isReadOnly, loading, projectRoot, savedSnapshot, stashKey, stashedConflict]);
+
+  useEffect(() => {
     if (!isDirty && saveStatus !== "saving") {
       allowLeaveRef.current = false;
       return;
@@ -567,6 +662,9 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       setSavedSnapshot(JSON.stringify(res.bundle));
       setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
       setServerLeaks(Array.isArray(res.leaks) ? res.leaks : []);
+      clearHotExitStash(`publish:${activeRoot}`);
+      setStashNotice(null);
+      setStashedConflict(null);
       setSaveError(null);
       setSaveStatus("saved");
     } catch {
@@ -589,6 +687,9 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       setSavedSnapshot(JSON.stringify(res.bundle));
       setSelectedSourceRel(res.bundle.cover.masterCoverRelPath);
       setServerLeaks(Array.isArray(res.leaks) ? res.leaks : []);
+      clearHotExitStash(`publish:${activeRoot}`);
+      setStashNotice(null);
+      setStashedConflict(null);
       setSaveError(null);
       setSaveStatus("saved");
     } catch (error: unknown) {
@@ -632,6 +733,9 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       setServerLeaks(Array.isArray(saved.leaks) ? saved.leaks : []);
       if (latestSerializedRef.current === targetSerialized) {
         dispatchHistory({ type: "replace", bundle: saved.bundle });
+        clearHotExitStash(`publish:${activeRoot}`);
+        setStashNotice(null);
+        setStashedConflict(null);
         setSaveStatus("saved");
       } else {
         setSaveStatus("dirty");
@@ -810,7 +914,6 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
     cropBusyRef.current = true;
     setCropBusy(true);
     setSaveError(null);
-    let coverOnlySaving = false;
     try {
       const bytesBase64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -1406,6 +1509,73 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
         onDiscardAndReload={externalSync.discardAndReload}
       />
 
+      {stashNotice && (
+        <div
+          className="flex items-center justify-between gap-2 border-b border-[var(--wb-hairline)] bg-[var(--wb-surface-2)] px-4 py-1.5 text-[12px] text-[var(--wb-ink-2)]"
+          data-testid="publish-stash-notice"
+          role="status"
+        >
+          <span>{stashNotice}</span>
+        </div>
+      )}
+
+      {quotaWarning && (
+        <div
+          className="flex items-center justify-between gap-2 border-b border-[var(--wb-hairline)] bg-[var(--wb-surface-2)] px-4 py-1.5 text-[12px] text-[var(--wb-warn)]"
+          data-testid="publish-stash-quota-warning"
+          role="status"
+        >
+          <span>本地暂存空间已满，请尽快保存</span>
+        </div>
+      )}
+
+      {stashedConflict && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--wb-hairline)] bg-[var(--wb-surface-2)] px-4 py-2 text-[12px] text-[var(--wb-warn)]"
+          data-testid="publish-stash-conflict-banner"
+          role="status"
+        >
+          <span>磁盘文件已更新，检测到旧未保存草稿</span>
+          <div className="flex items-center gap-2">
+            <Button
+              data-testid="publish-stash-keep-disk"
+              onClick={() => {
+                clearHotExitStash(stashKey);
+                setStashedConflict(null);
+              }}
+              size="sm"
+              variant="outline"
+            >
+              保留新版
+            </Button>
+            <Button
+              data-testid="publish-stash-restore-draft"
+              onClick={() => {
+                dispatchHistory({ type: "reset", bundle: stashedConflict });
+                setStashedConflict(null);
+                setStashNotice("已恢复未保存草稿");
+                setSaveStatus("dirty");
+              }}
+              size="sm"
+              variant="default"
+            >
+              恢复草稿
+            </Button>
+            <Button
+              data-testid="publish-stash-discard-draft"
+              onClick={() => {
+                clearHotExitStash(stashKey);
+                setStashedConflict(null);
+              }}
+              size="sm"
+              variant="outline"
+            >
+              丢弃草稿
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="pub-body">
         {narrow && (railDrawerOpen || previewDrawerOpen) && (
           <button
@@ -1590,10 +1760,10 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                           编辑
                         </Button>
                       </div>
-                      <p className="text-[12px] font-medium">{pCopy.title || "无标题"}</p>
-                      <p className="text-[11px] text-[var(--wb-ink-2)] line-clamp-3">{pCopy.body || "无正文"}</p>
+                      <p className="text-[12px] font-medium">{pCopy.title ? <UserText>{pCopy.title}</UserText> : "无标题"}</p>
+                      <p className="text-[11px] text-[var(--wb-ink-2)] line-clamp-3">{pCopy.body ? <UserText>{pCopy.body}</UserText> : "无正文"}</p>
                       <p className="text-[11px] text-[var(--wb-ink-3)]">
-                        {pCopy.tags.map((t) => `#${t.replace(/^#+/u, "")}`).join(" ") || "无标签"}
+                        {pCopy.tags.length > 0 ? <UserText>{pCopy.tags.map((t) => `#${t.replace(/^#+/u, "")}`).join(" ")}</UserText> : "无标签"}
                       </p>
                     </div>
                   );
@@ -1621,11 +1791,8 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                             || ks.titleCandidates.some((c) => c.trim().length > 0)
                             || ks.tags.some((t) => t.trim().length > 0);
                           if (hasIndependentCopy) {
-                            const confirmed =
-                              typeof window !== "undefined" && typeof window.confirm === "function"
-                                ? window.confirm("启用「同抖音」后，快手现有独立标题、正文与标签将被抖音文案覆盖，确定继续吗？")
-                                : false;
-                            if (!confirmed) return;
+                            setKuaishouSyncConfirmOpen(true);
+                            return;
                           }
                         }
                         patchPlatform("kuaishou", { sameAsDouyin: checked });
@@ -1688,7 +1855,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                   <div className="pub-alt-strip">
                     {effectiveCopy.titleCandidates.map((cand, idx) => (
                       <div key={`${cand}-${idx}`} className="pub-tag-pill" data-testid={`publish-candidate-${idx}`}>
-                        <span>{cleanCandidateText(cand)}</span>
+                        <UserText>{cleanCandidateText(cand)}</UserText>
                         <Button data-testid={`publish-copy-candidate-${idx}`} onClick={() => void handleCopyText(cand, "备选标题")} size="sm" variant="outline">
                           <Copy aria-hidden size={11} />
                           复制
@@ -1799,7 +1966,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                   <div className="pub-tag-list" data-testid="publish-tags-list">
                     {effectiveCopy.tags.map((tag, idx) => (
                       <span key={`${tag}-${idx}`} className="pub-tag-pill">
-                        <span>#{tag.replace(/^#+/u, "")}</span>
+                        <UserText>#{tag.replace(/^#+/u, "")}</UserText>
                         {!kuaishouLocked && !isReadOnly && (
                           <button
                             aria-label={`移除标签 ${tag}`}
@@ -1867,9 +2034,9 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                     value={bundle.cover.coverTitles.sub}
                   />
                   {bundle.cover.masterCoverRelPath && (
-                    <p className="text-[11px] text-[var(--wb-ink-2)] truncate" data-testid="cover-master-info" title={bundle.cover.masterCoverRelPath}>
+                    <UserText as="p" className="text-[11px] text-[var(--wb-ink-2)] truncate" data-testid="cover-master-info" title={bundle.cover.masterCoverRelPath}>
                       {bundle.cover.masterCoverRelPath.split("/").pop() ?? bundle.cover.masterCoverRelPath}（{bundle.cover.masterWidth ?? "?"}×{bundle.cover.masterHeight ?? "?"}）
-                    </p>
+                    </UserText>
                   )}
                 </section>
               </div>
@@ -1912,20 +2079,20 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                 </div>
 
                 <div className="pub-phone-center-cover">
-                  <p className="text-[14px] font-bold tracking-wide">{bundle.cover.coverTitles.main || "封面主标"}</p>
+                  <p className="text-[14px] font-bold tracking-wide">{bundle.cover.coverTitles.main ? <UserText>{bundle.cover.coverTitles.main}</UserText> : "封面主标"}</p>
                   {bundle.cover.coverTitles.sub && (
-                    <p className="text-[11px] opacity-85 mt-0.5">{bundle.cover.coverTitles.sub}</p>
+                    <UserText as="p" className="text-[11px] opacity-85 mt-0.5">{bundle.cover.coverTitles.sub}</UserText>
                   )}
                 </div>
 
                 <div className="flex items-end justify-between gap-2">
                   <div className="pub-phone-meta flex-1 min-w-0">
-                    <p className="text-[11.5px] font-semibold leading-snug line-clamp-2">{previewTitleText || "主标题"}</p>
-                    <p className="text-[11px] opacity-80 line-clamp-2">{effectiveCopy.body || "正文简介"}</p>
+                    <p className="text-[11.5px] font-semibold leading-snug line-clamp-2">{previewTitleText ? <UserText>{previewTitleText}</UserText> : "主标题"}</p>
+                    <p className="text-[11px] opacity-80 line-clamp-2">{effectiveCopy.body ? <UserText>{effectiveCopy.body}</UserText> : "正文简介"}</p>
                     {effectiveCopy.tags.length > 0 && (
-                      <p className="text-[11px] text-cyan-300 truncate">
+                      <UserText as="p" className="text-[11px] text-cyan-300 truncate">
                         {effectiveCopy.tags.slice(0, 4).map((t) => `#${t.replace(/^#+/u, "")}`).join(" ")}
-                      </p>
+                      </UserText>
                     )}
                   </div>
                   <div className="flex flex-col items-center gap-2 pb-1 text-[11px] opacity-85 shrink-0">
@@ -2057,7 +2224,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                         type="button"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-[11px] font-medium truncate" title={src.label}>{displayLabel}</p>
+                          <UserText as="p" className="text-[11px] font-medium truncate" title={src.label}>{displayLabel}</UserText>
                           <p className="text-[11px] text-[var(--wb-ink-3)]">{src.group} · {src.format.toUpperCase()} {src.width}×{src.height}</p>
                         </div>
                       </button>
@@ -2386,6 +2553,9 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                   if (savedSnapshotRef.current) {
                     dispatchHistory({ type: "reset", bundle: JSON.parse(savedSnapshotRef.current) as PublishBundle });
                   }
+                  clearHotExitStash(`publish:${rootRef.current}`);
+                  setStashNotice(null);
+                  setStashedConflict(null);
                   failedSerializedRef.current = null;
                   setSaveError(null);
                   setSaveStatus("saved");
@@ -2417,6 +2587,50 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
               </Button>
             </div>
           </div>
+          </FocusTrapDialog>
+        </div>
+      )}
+
+      {kuaishouSyncConfirmOpen && (
+        <div
+          className="wb-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setKuaishouSyncConfirmOpen(false);
+          }}
+        >
+          <FocusTrapDialog
+            className="wb-dialog"
+            label="同抖音"
+            onClose={() => setKuaishouSyncConfirmOpen(false)}
+            testId="kuaishou-sync-confirm-dialog"
+          >
+            <div className="space-y-3">
+              <h2 className="text-[14px] font-semibold">同抖音</h2>
+              <p className="text-[12px] text-[var(--wb-ink-2)]">
+                启用「同抖音」后，快手现有独立标题、正文与标签将被抖音文案覆盖，确定继续吗？
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  data-testid="kuaishou-sync-cancel"
+                  onClick={() => setKuaishouSyncConfirmOpen(false)}
+                  size="sm"
+                  variant="outline"
+                >
+                  取消
+                </Button>
+                <Button
+                  data-testid="kuaishou-sync-confirm"
+                  onClick={() => {
+                    setKuaishouSyncConfirmOpen(false);
+                    patchPlatform("kuaishou", { sameAsDouyin: true });
+                  }}
+                  size="sm"
+                  variant="default"
+                >
+                  确认
+                </Button>
+              </div>
+            </div>
           </FocusTrapDialog>
         </div>
       )}

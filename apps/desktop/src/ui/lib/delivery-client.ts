@@ -164,7 +164,15 @@ export const deliveryClient = {
     });
   },
 
-  preflightExport(input: { routes?: ExportRouteId[]; ffmpegPath?: string | null; skipFfmpegBinaryCheck?: boolean } = {}): Promise<ExportPreflightReport> {
+  preflightExport(
+    input: {
+      routes?: ExportRouteId[];
+      ffmpegPath?: string | null;
+      skipFfmpegBinaryCheck?: boolean;
+      missingStrategy?: MissingClipStrategy;
+      burnSubtitles?: boolean;
+    } = {},
+  ): Promise<ExportPreflightReport> {
     return callDelivery("POST", "/api/export/preflight", input);
   },
 

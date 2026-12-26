@@ -29,7 +29,7 @@ import { SHARED_PATTERN_RULES } from "../src/shared/i18n/patterns.js";
 
 const CJK_RE = /[\u4e00-\u9fff]/u;
 const ALLOWED_CJK_LITERALS =
-  /简体中文|繁體中文|日本語|00_研究总览\.md|01_资料索引\.md|02_摘录卡片\.md|03_主题归纳\.md|04_创作简报\.md|0[0-7]_[概念策划世界设定分镜与镜头关键帧生成视频生成成片制作导出发布物料前期研究]+|文档\/|导出\/|待返修批注\.md/gu;
+  /简体中文|繁體中文|日本語|00_研究总览\.md|01_资料索引\.md|02_摘录卡片\.md|03_主题归纳\.md|04_创作简报\.md|00_图片发片提示词总单\.md|00_视频发片提示词总单\.md|0[0-7]_[概念策划世界设定分镜与镜头关键帧生成视频生成成片制作导出发布物料前期研究]+|文档\/|导出\/|待返修批注\.md/gu;
 const SIMP_ONLY_RE = /[这为请们将仅无错录镜图频览审设帧导发档备检败删选换载构调齐码标签]/u;
 const NON_IDIOMATIC_TW_TERMS = [
   "視頻",
@@ -64,6 +64,7 @@ const NON_IDIOMATIC_TW_TERMS = [
 
 const DESKTOP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const UI_ROOT = path.join(DESKTOP_ROOT, "src", "ui");
+const ELECTRON_APP_PATH = path.join(DESKTOP_ROOT, "electron", "app.ts");
 
 function walkSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -79,6 +80,7 @@ const NON_UI_DATA_RE = /^(?:0[0-7]_[\u4e00-\u9fff]+(?:\/.*)?|文档\/.*|导出\/
 
 function isUiStringNode(node: ts.Node): boolean {
   let cur: ts.Node | undefined = node.parent;
+  let child: ts.Node = node;
   while (cur) {
     if (ts.isNewExpression(cur) && cur.expression.getText() === "RegExp") return false;
     if (ts.isCallExpression(cur)) {
@@ -90,11 +92,17 @@ function isUiStringNode(node: ts.Node): boolean {
           expr.endsWith(".endsWith") ||
           expr.endsWith(".indexOf") ||
           expr.endsWith(".split") ||
-          expr.endsWith(".replace") ||
           expr.endsWith(".match")) &&
         cur.arguments.some((a) => a === node || (a.pos <= node.pos && node.end <= a.end))
       ) {
         return false;
+      }
+      if (expr.endsWith(".replace") || expr.endsWith(".replaceAll")) {
+        // Skip only arg 0 (search pattern); inspect arg 1 (display replacement string or callback return).
+        const arg0 = cur.arguments[0];
+        if (arg0 && (arg0 === node || (arg0.pos <= node.pos && node.end <= arg0.end))) {
+          return false;
+        }
       }
     }
     if (
@@ -104,10 +112,113 @@ function isUiStringNode(node: ts.Node): boolean {
     ) {
       return false;
     }
-    if (ts.isCaseClause(cur)) return false;
+    // Skip only the `case <expr>:` discriminant, NOT the case body statements.
+    if (ts.isCaseClause(cur)) {
+      if (cur.expression === child || (cur.expression.pos <= node.pos && node.end <= cur.expression.end)) {
+        return false;
+      }
+    }
+    child = cur;
     cur = cur.parent;
   }
   return true;
+}
+
+function isEmptyStringLiteral(node: ts.Node): boolean {
+  return (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && node.text === "";
+}
+
+function exprHasConditionalEmptyBranch(expr: ts.Expression): boolean {
+  if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isNonNullExpression(expr)) {
+    return exprHasConditionalEmptyBranch(expr.expression);
+  }
+  if (ts.isConditionalExpression(expr)) {
+    return (
+      isEmptyStringLiteral(expr.whenTrue) ||
+      isEmptyStringLiteral(expr.whenFalse) ||
+      exprHasConditionalEmptyBranch(expr.whenTrue) ||
+      exprHasConditionalEmptyBranch(expr.whenFalse)
+    );
+  }
+  if (ts.isBinaryExpression(expr)) {
+    const op = expr.operatorToken.kind;
+    if (
+      op === ts.SyntaxKind.QuestionQuestionToken ||
+      op === ts.SyntaxKind.BarBarToken ||
+      op === ts.SyntaxKind.AmpersandAmpersandToken
+    ) {
+      return isEmptyStringLiteral(expr.right) || exprHasConditionalEmptyBranch(expr.right);
+    }
+  }
+  return false;
+}
+
+function isOptionalClauseBranch(node: ts.Expression): boolean {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return CJK_RE.test(node.text) || /^[（，；·=]/u.test(node.text.trim());
+  }
+  if (ts.isTemplateExpression(node)) {
+    const raw = node.head.text + node.templateSpans.map((s) => s.literal.text).join("");
+    return CJK_RE.test(raw) || /^[（，；·=]/u.test(node.head.text.trim());
+  }
+  return false;
+}
+
+function varInitIsOptionalClause(expr: ts.Expression): boolean {
+  if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isNonNullExpression(expr)) {
+    return varInitIsOptionalClause(expr.expression);
+  }
+  if (ts.isConditionalExpression(expr)) {
+    return (
+      (isEmptyStringLiteral(expr.whenFalse) && isOptionalClauseBranch(expr.whenTrue)) ||
+      (isEmptyStringLiteral(expr.whenTrue) && isOptionalClauseBranch(expr.whenFalse))
+    );
+  }
+  return false;
+}
+
+function findScopedEmptyVars(node: ts.Node): Set<string> {
+  const vars = new Set<string>();
+  let cur: ts.Node | undefined = node.parent;
+  while (cur) {
+    if (ts.isBlock(cur) || ts.isSourceFile(cur)) {
+      for (const stmt of cur.statements) {
+        if (stmt.pos >= node.pos) break;
+        if (ts.isVariableStatement(stmt)) {
+          for (const decl of stmt.declarationList.declarations) {
+            if (ts.isIdentifier(decl.name) && decl.initializer && varInitIsOptionalClause(decl.initializer)) {
+              vars.add(decl.name.text);
+            }
+          }
+        }
+      }
+    }
+    cur = cur.parent;
+  }
+  return vars;
+}
+
+function findOptionalSpanIndices(tmpl: ts.TemplateExpression): number[] {
+  const scopedEmpty = findScopedEmptyVars(tmpl);
+  const out: number[] = [];
+  tmpl.templateSpans.forEach((span, idx) => {
+    const e = span.expression;
+    if (exprHasConditionalEmptyBranch(e) || (ts.isIdentifier(e) && scopedEmpty.has(e.text))) {
+      out.push(idx);
+    }
+  });
+  return out;
+}
+
+function fillTemplateSample(skeleton: string, emptyIndices: readonly number[] = []): string {
+  if (emptyIndices.length === 0 && (skeleton === "新建{0}" || skeleton === "删除{0}" || skeleton === "关闭{0}")) {
+    return skeleton.replace("{0}", "角色");
+  }
+  return skeleton
+    .replace(/\{(\d+)\}/gu, (_, n: string) =>
+      emptyIndices.includes(Number(n)) ? "" : n === "0" ? "3" : n === "1" ? "5" : `V${n}`,
+    )
+    .trim();
 }
 
 describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () => {
@@ -316,7 +427,100 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
     expect(leaks).toEqual([]);
   });
 
-  it("AST dynamic template zero-leak gate: all UI template literals translate cleanly across zh-TW / en / ja / fr / es", () => {
+  it("handles optional-branch dynamic patterns (empty & populated) and protects user-authored names from over-translation", () => {
+    const optionalSamples = [
+      "导出目标文件或播放器正在占用资源。请先关闭正在播放或打开该目录的程序后再试。",
+      "导出目标文件或播放器正在占用资源（目标位置：C:/out.mp4）。请先关闭正在播放或打开该目录的程序后再试。",
+      "没有目标目录写入权限或被安全软件拦住。请检查文件夹权限或关闭占用后再试。",
+      "找不到源素材或目标目录已移动。请刷新顺序表核对素材状态后重试。",
+      "磁盘空间不足，无法写入导出文件。请清理该磁盘可用空间后重试。",
+      "已识别 FFmpeg 7.1。",
+      "已识别 FFmpeg 7.1（纯 LGPL 配置）。",
+      "来自环境变量 AVW_WRITE_MODE",
+      "来自环境变量 AVW_WRITE_MODE=direct",
+      "- 目标位置：镜头-01",
+      "- 目标位置：镜头-01（04_关键帧生成/00_图片发片提示词总单.md，只读汇总总单）",
+      "- 执行模型 / 规格：seedance（i2v） · 16:9",
+      "- 执行模型 / 规格：seedance（i2v） · 16:9 · 目标 5 秒",
+      "计划 5s · 生成 5s",
+      "计划 5s · 生成 8s · 差 +3s",
+      "已导入 3 个素材",
+      "已导入 3 个素材，重复 1 个",
+      "已导入 3 个素材，重复 1 个，去重跳过 2 个",
+      "已导入 3 个素材至暗房",
+      "已导入 3 张",
+      "已导入 3 张，重复跳过 1 张",
+      "已重连 3 张",
+      "已收编 3 份文档",
+      "已撤销 3 份",
+      "已撤销 3 份并已刷新关联",
+      "已重拼 2 份总单并刷新对比，核对后请点击「保留」确认",
+      "已写入 待返修批注.md，已复制指令",
+      "已写入 待返修批注.md，请点击下方复制",
+      "已保存 3 项",
+      "已改名为「新名」，更新 2 个文件",
+      "已安装",
+      "已安装 · v1.2.0",
+      "3 笔 · 预估 10 点 · 实扣 8 点",
+      "3 笔 · 估算 10 点 · 实扣 8 点",
+      "3 笔 · 估算 10 点 · 实扣 8 点（历史模拟 2 点）",
+      "3 笔 · 估算 10 点（真实 8 · 模拟 2） · 实扣 8 点",
+      "3 笔 · 模拟 10 点（不扣费）",
+      "3 笔 · 模拟 10 点（不扣费） · 未知 1 笔",
+    ];
+    for (const sample of optionalSamples) {
+      for (const loc of TARGET_LOCALES) {
+        const out = translateUiText(sample, loc);
+        const stripped = out.replace(ALLOWED_CJK_LITERALS, "").replace(/新名/gu, "");
+        if (loc === "en" || loc === "fr" || loc === "es") {
+          expect(stripped, `[${loc}] ${sample}`).not.toMatch(CJK_RE);
+          expect(out, `[${loc}] stray spacing: ${sample}`).not.toMatch(/ {2,}| [.,)]/u);
+        } else {
+          expect(stripped, `[${loc}] ${sample}`).not.toMatch(SIMP_ONLY_RE);
+        }
+      }
+    }
+
+    // U-095: user-authored names and user-content colon values must never be machine-translated
+    expect(translateUiText("新建茶馆分镜", "en")).toBe("新建茶馆分镜");
+    expect(translateUiText("新建雨夜茶馆", "en")).toBe("新建雨夜茶馆");
+    expect(translateUiText("删除雨夜斗笠", "en")).toBe("删除雨夜斗笠");
+    expect(translateUiText("关闭老街茶馆", "en")).toBe("关闭老街茶馆");
+    expect(translateUiText("角色：雨夜斗笠", "en")).toBe("Character: 雨夜斗笠");
+    expect(translateUiText("场景：老街茶馆", "en")).toBe("Scene: 老街茶馆");
+    expect(translateUiText("名称：特写", "en")).toBe("Name: 特写");
+    expect(translateUiText("- 目标位置：镜头-01", "en")).toBe("- Target location: Shot-01");
+  });
+
+  it("AST Electron IPC gate: ipcMain.handle callbacks in electron/app.ts do not hardcode raw Han strings", () => {
+    const code = fs.readFileSync(ELECTRON_APP_PATH, "utf8");
+    const sf = ts.createSourceFile(ELECTRON_APP_PATH, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const leaks: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && node.expression.getText(sf) === "ipcMain.handle") {
+        const channel = node.arguments[0]?.getText(sf) ?? "unknown";
+        const cb = node.arguments[1];
+        if (cb) {
+          const scan = (n: ts.Node): void => {
+            if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && CJK_RE.test(n.text)) {
+              const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+              leaks.push(`electron/app.ts:${line} [${channel}] ${JSON.stringify(n.text)}`);
+            } else if (ts.isTemplateExpression(n) && CJK_RE.test(n.getText(sf))) {
+              const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+              leaks.push(`electron/app.ts:${line} [${channel}] ${n.getText(sf)}`);
+            }
+            ts.forEachChild(n, scan);
+          };
+          scan(cb);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    expect(leaks).toEqual([]);
+  });
+
+  it("AST dynamic template zero-leak gate: all UI template literals (populated & empty optional branches) translate cleanly across zh-TW / en / ja / fr / es", () => {
     const files = walkSourceFiles(UI_ROOT).filter(
       (f) =>
         !f.endsWith("i18n-catalog-en.ts") &&
@@ -324,7 +528,7 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
         !f.endsWith("demo.ts"),
     );
 
-    const templates = new Map<string, string>();
+    const templates = new Map<string, { rel: string; optIdx: number[] }>();
     for (const file of files) {
       const code = fs.readFileSync(file, "utf8");
       const sf = ts.createSourceFile(
@@ -350,7 +554,10 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
               !skeleton.includes("<!-- 请确认下方待合入修改 -->") &&
               CJK_RE.test(skeleton.replace(/\{\d+\}/gu, ""))
             ) {
-              if (!templates.has(skeleton)) templates.set(skeleton, rel);
+              const optIdx = findOptionalSpanIndices(node);
+              const prev = templates.get(skeleton);
+              if (!prev) templates.set(skeleton, { rel, optIdx });
+              else if (optIdx.length > prev.optIdx.length) prev.optIdx = optIdx;
             }
           }
         }
@@ -360,15 +567,25 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
     }
 
     const leaks: string[] = [];
-    for (const [skeleton, rel] of templates.entries()) {
-      const sample = skeleton.replace(/\{(\d+)\}/gu, (_, n: string) => (n === "0" ? "3" : n === "1" ? "5" : `V${n}`));
-      for (const loc of TARGET_LOCALES) {
-        const out = translateUiText(sample, loc);
-        const stripped = out.replace(ALLOWED_CJK_LITERALS, "");
-        if ((loc === "en" || loc === "fr" || loc === "es") && CJK_RE.test(stripped)) {
-          leaks.push(`[${loc}] ${skeleton} (${rel}) -> ${out}`);
-        } else if ((loc === "ja" || loc === "zh-TW") && SIMP_ONLY_RE.test(stripped)) {
-          leaks.push(`[${loc}] ${skeleton} (${rel}) -> ${out}`);
+    for (const [skeleton, { rel, optIdx }] of templates.entries()) {
+      const variants: Array<{ kind: string; sample: string }> = [
+        { kind: "full", sample: fillTemplateSample(skeleton) },
+      ];
+      if (optIdx.length > 0) {
+        const emptySample = fillTemplateSample(skeleton, optIdx);
+        if (emptySample && CJK_RE.test(emptySample) && emptySample !== variants[0]!.sample) {
+          variants.push({ kind: "empty", sample: emptySample });
+        }
+      }
+      for (const variant of variants) {
+        for (const loc of TARGET_LOCALES) {
+          const out = translateUiText(variant.sample, loc);
+          const stripped = out.replace(ALLOWED_CJK_LITERALS, "");
+          if ((loc === "en" || loc === "fr" || loc === "es") && CJK_RE.test(stripped)) {
+            leaks.push(`[${loc}:${variant.kind}] ${skeleton} (${rel}) -> ${out}`);
+          } else if ((loc === "ja" || loc === "zh-TW") && SIMP_ONLY_RE.test(stripped)) {
+            leaks.push(`[${loc}:${variant.kind}] ${skeleton} (${rel}) -> ${out}`);
+          }
         }
       }
     }
@@ -376,16 +593,88 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
     expect(leaks).toEqual([]);
   });
 
-  it("AST service user-facing messages zero-leak gate: user-facing service static & template messages translate across zh-TW / en / ja / fr / es", () => {
+  it("AST service user-facing messages zero-leak gate: exhaustive service statics, errors & templates (populated & empty optional branches) translate across zh-TW / en / ja / fr / es", () => {
     const SERVICE_ROOT = path.join(DESKTOP_ROOT, "src", "service");
     const USER_FACING_PROPS = new Set([
       "message", "title", "label", "summary", "note", "detail", "reason",
       "warning", "advice", "hint", "description", "statusLabel", "nextStep",
       "actionLabel", "groupLabel", "categoryLabel", "stageLabel", "badge",
+      "progressHint", "error", "errorMessage", "actionHint", "statusMessage",
+      "issueMessage", "partialBlockedReason", "notice", "minRefsWarning",
+      "stateLabel", "expectedResult", "stepLabel", "typeLabel", "kindLabel",
+      "subtitle", "targetLabel",
     ]);
+    const ERROR_HELPER_CALLS = new Set([
+      "writeInvalidInput", "writeError", "fail", "failure", "apiError", "routeError",
+      "onStageUpdate", "enterStage", "degraded", "pauseStaleBatchTasks",
+      "notifyStaleTasksAndRefresh", "createUnavailableSecretCodec",
+    ]);
+    const PASS_THROUGH_WRAPPERS = new Set(["redactSecrets", "sanitizeCreatorText"]);
     const files = walkSourceFiles(SERVICE_ROOT);
     const statics = new Set<string>();
-    const templates = new Map<string, string>();
+    const templates = new Map<string, { rel: string; optIdx: number[] }>();
+
+    const collectExpr = (expr: ts.Expression | undefined, sf: ts.SourceFile, rel: string): void => {
+      if (!expr) return;
+      if (
+        ts.isParenthesizedExpression(expr) ||
+        ts.isAsExpression(expr) ||
+        ts.isTypeAssertionExpression(expr) ||
+        ts.isNonNullExpression(expr)
+      ) {
+        collectExpr(expr.expression, sf, rel);
+        return;
+      }
+      if (ts.isConditionalExpression(expr)) {
+        collectExpr(expr.whenTrue, sf, rel);
+        collectExpr(expr.whenFalse, sf, rel);
+        return;
+      }
+      if (ts.isBinaryExpression(expr)) {
+        const op = expr.operatorToken.kind;
+        if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) {
+          collectExpr(expr.left, sf, rel);
+          collectExpr(expr.right, sf, rel);
+          return;
+        }
+        if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+          collectExpr(expr.right, sf, rel);
+          return;
+        }
+      }
+      if (ts.isCallExpression(expr)) {
+        const fn = ts.isIdentifier(expr.expression)
+          ? expr.expression.text
+          : ts.isPropertyAccessExpression(expr.expression)
+            ? expr.expression.name.text
+            : "";
+        if (PASS_THROUGH_WRAPPERS.has(fn) && expr.arguments[0]) {
+          collectExpr(expr.arguments[0], sf, rel);
+          return;
+        }
+      }
+      if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+        const t = expr.text.trim();
+        if (t && CJK_RE.test(t) && !NON_UI_DATA_RE.test(t)) statics.add(t);
+        return;
+      }
+      if (ts.isTemplateExpression(expr)) {
+        const raw = expr.getText(sf);
+        if (CJK_RE.test(raw)) {
+          let skeleton = expr.head.text;
+          expr.templateSpans.forEach((span, idx) => {
+            skeleton += `{${idx}}${span.literal.text}`;
+          });
+          skeleton = skeleton.trim();
+          if (skeleton && !NON_UI_DATA_RE.test(skeleton) && CJK_RE.test(skeleton.replace(/\{\d+\}/gu, ""))) {
+            const optIdx = findOptionalSpanIndices(expr);
+            const prev = templates.get(skeleton);
+            if (!prev) templates.set(skeleton, { rel, optIdx });
+            else if (optIdx.length > prev.optIdx.length) prev.optIdx = optIdx;
+          }
+        }
+      }
+    };
 
     for (const file of files) {
       const code = fs.readFileSync(file, "utf8");
@@ -393,22 +682,20 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
       const rel = path.relative(DESKTOP_ROOT, file).replace(/\\/gu, "/");
       const visit = (node: ts.Node): void => {
         if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && USER_FACING_PROPS.has(node.name.text)) {
-          const init = node.initializer;
-          if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) {
-            const t = init.text.trim();
-            if (t && CJK_RE.test(t) && !NON_UI_DATA_RE.test(t)) statics.add(t);
-          } else if (ts.isTemplateExpression(init)) {
-            const raw = init.getText(sf);
-            if (CJK_RE.test(raw)) {
-              let skeleton = init.head.text;
-              init.templateSpans.forEach((span, idx) => {
-                skeleton += `{${idx}}${span.literal.text}`;
-              });
-              skeleton = skeleton.trim();
-              if (skeleton && !NON_UI_DATA_RE.test(skeleton) && CJK_RE.test(skeleton.replace(/\{\d+\}/gu, ""))) {
-                if (!templates.has(skeleton)) templates.set(skeleton, rel);
-              }
-            }
+          collectExpr(node.initializer, sf, rel);
+        } else if (ts.isCallExpression(node)) {
+          const fn = ts.isIdentifier(node.expression)
+            ? node.expression.text
+            : ts.isPropertyAccessExpression(node.expression)
+              ? node.expression.name.text
+              : "";
+          if (ERROR_HELPER_CALLS.has(fn)) {
+            for (const arg of node.arguments) collectExpr(arg, sf, rel);
+          }
+        } else if (ts.isNewExpression(node)) {
+          const cls = node.expression.getText(sf);
+          if (cls.endsWith("Error") && node.arguments) {
+            for (const arg of node.arguments) collectExpr(arg, sf, rel);
           }
         }
         ts.forEachChild(node, visit);
@@ -424,21 +711,34 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
         if (loc === "ja" || loc === "zh-TW") {
           const catalog = loc === "ja" ? JA_CATALOG : ZH_TW_CATALOG;
           const inCatalog = Object.prototype.hasOwnProperty.call(catalog, text);
-          if ((!inCatalog && out === text) || SIMP_ONLY_RE.test(stripped)) leaks.push(`[${loc}:svc-static] ${text} -> ${out}`);
+          const matchedPattern = SHARED_PATTERN_RULES.some((rule) => rule.pattern.test(text));
+          if ((!inCatalog && !matchedPattern && out === text) || SIMP_ONLY_RE.test(stripped)) {
+            leaks.push(`[${loc}:svc-static] ${text} -> ${out}`);
+          }
         } else if (out === text || CJK_RE.test(stripped)) {
           leaks.push(`[${loc}:svc-static] ${text} -> ${out}`);
         }
       }
     }
-    for (const [skeleton, rel] of templates.entries()) {
-      const sample = skeleton.replace(/\{(\d+)\}/gu, (_, n: string) => (n === "0" ? "3" : n === "1" ? "5" : `V${n}`));
-      for (const loc of TARGET_LOCALES) {
-        const out = translateUiText(sample, loc);
-        const stripped = out.replace(ALLOWED_CJK_LITERALS, "");
-        if ((loc === "en" || loc === "fr" || loc === "es") && CJK_RE.test(stripped)) {
-          leaks.push(`[${loc}:svc-tmpl] ${skeleton} (${rel}) -> ${out}`);
-        } else if ((loc === "ja" || loc === "zh-TW") && SIMP_ONLY_RE.test(stripped)) {
-          leaks.push(`[${loc}:svc-tmpl] ${skeleton} (${rel}) -> ${out}`);
+    for (const [skeleton, { rel, optIdx }] of templates.entries()) {
+      const variants: Array<{ kind: string; sample: string }> = [
+        { kind: "full", sample: fillTemplateSample(skeleton) },
+      ];
+      if (optIdx.length > 0) {
+        const emptySample = fillTemplateSample(skeleton, optIdx);
+        if (emptySample && CJK_RE.test(emptySample) && emptySample !== variants[0]!.sample) {
+          variants.push({ kind: "empty", sample: emptySample });
+        }
+      }
+      for (const variant of variants) {
+        for (const loc of TARGET_LOCALES) {
+          const out = translateUiText(variant.sample, loc);
+          const stripped = out.replace(ALLOWED_CJK_LITERALS, "");
+          if ((loc === "en" || loc === "fr" || loc === "es") && CJK_RE.test(stripped)) {
+            leaks.push(`[${loc}:svc-tmpl:${variant.kind}] ${skeleton} (${rel}) -> ${out}`);
+          } else if ((loc === "ja" || loc === "zh-TW") && SIMP_ONLY_RE.test(stripped)) {
+            leaks.push(`[${loc}:svc-tmpl:${variant.kind}] ${skeleton} (${rel}) -> ${out}`);
+          }
         }
       }
     }

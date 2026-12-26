@@ -8,6 +8,7 @@ import { useMemo } from "react";
 import { MessageSquarePlus } from "lucide-react";
 
 import { flattenDiffEntries } from "../../lib/diff-hunks.js";
+import { USER_TEXT_ATTR, UserText } from "../../components/user-text.js";
 import {
   sanitizeForCreatorMultiline,
   sanitizeForCreatorView,
@@ -443,7 +444,7 @@ function FieldValue({ change }: { change: FieldChange }) {
     return (
       <div className="kv-row" data-field={change.label}>
         <span className="kv-key">{change.label}</span>
-        <span className="kv-val kv-val--new">{after}</span>
+        <UserText as="span" className="kv-val kv-val--new">{after}</UserText>
       </div>
     );
   }
@@ -451,7 +452,7 @@ function FieldValue({ change }: { change: FieldChange }) {
     return (
       <div className="kv-row" data-field={change.label}>
         <span className="kv-key">{change.label}</span>
-        <span className="kv-val kv-val--old">{before}</span>
+        <UserText as="span" className="kv-val kv-val--old">{before}</UserText>
       </div>
     );
   }
@@ -459,7 +460,7 @@ function FieldValue({ change }: { change: FieldChange }) {
     return (
       <div className="kv-row" data-field={change.label}>
         <span className="kv-key">{change.label}</span>
-        <div className="prose-inline" data-field={change.label}>
+        <div className="prose-inline" data-field={change.label} {...USER_TEXT_ATTR}>
           <InlineTokens before={before} after={after} />
         </div>
       </div>
@@ -469,11 +470,11 @@ function FieldValue({ change }: { change: FieldChange }) {
     <div className="kv-row" data-field={change.label}>
       <span className="kv-key">{change.label}</span>
       <div className="kv-pair" data-field={change.label}>
-        <span className="kv-val kv-val--old">{before}</span>
+        <UserText as="span" className="kv-val kv-val--old">{before}</UserText>
         <span className="kv-arrow" aria-hidden="true">
           →
         </span>
-        <span className="kv-val kv-val--new">{after}</span>
+        <UserText as="span" className="kv-val kv-val--new">{after}</UserText>
       </div>
     </div>
   );
@@ -671,7 +672,7 @@ export function FieldDiffView({
       {fullMode && contextLines.length > 0 && (
         <div className="diff-context" data-testid="field-diff-context">
           <span className="ctx-tag">上下文</span>
-          <span>{contextLines.map((line) => line.text.trim()).join(" / ")}</span>
+          <UserText>{contextLines.map((line) => line.text.trim()).join(" / ")}</UserText>
         </div>
       )}
     </div>

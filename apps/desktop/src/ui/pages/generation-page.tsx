@@ -35,6 +35,7 @@ import {
 
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { GenerationExtensionSlot } from "../components/extensions/generation-extension-slot.js";
+import { UserText } from "../components/user-text.js";
 import {
   eventMatchesWorkspacePaths,
   isFocusInEditableControl,
@@ -1900,7 +1901,7 @@ export function GenerationPage() {
                             if (isRailDrawerMode) setRailDrawerOpen(false);
                           }}
                         >
-                          <span className="rail-obj-title">{item.objectLabel}</span>
+                          <UserText as="span" className="rail-obj-title">{item.objectLabel}</UserText>
                           <span className={`status-dot ${tone ? `status-dot--${tone.replace("is-", "")}` : ""}`} title={stateLabel} />
                         </button>
                       );
@@ -1994,7 +1995,7 @@ export function GenerationPage() {
                                     ) : null}
                                   </span>
                                   <span className="rail-obj-no">{item.shotId ? item.shotId.replace(/^shot-/, "") : ""}</span>
-                                  <span className="rail-obj-title">{item.objectLabel}</span>
+                                  <UserText as="span" className="rail-obj-title">{item.objectLabel}</UserText>
                                   <span
                                     className={`status-dot ${tone ? `status-dot--${tone.replace("is-", "")}` : ""}`}
                                     title={stateLabel}
@@ -2019,7 +2020,6 @@ export function GenerationPage() {
                     const selected = selectedTask?.id === task.id;
                     const badge = taskStatusBadge(task);
                     const itemObj = task.generation?.item;
-                    const title = itemObj ? `${generationCategoryLabel(itemObj.category)} · ${batchItemObjectLabel(itemObj, objectLabelLookup)}` : "任务记录";
                     return (
                       <button
                         key={task.id}
@@ -2031,7 +2031,17 @@ export function GenerationPage() {
                           if (isRailDrawerMode) setRailDrawerOpen(false);
                         }}
                       >
-                        <span className="rail-obj-title">{title}</span>
+                        <span className="rail-obj-title">
+                          {itemObj ? (
+                            <>
+                              <span>{generationCategoryLabel(itemObj.category)}</span>
+                              {" · "}
+                              <UserText>{batchItemObjectLabel(itemObj, objectLabelLookup)}</UserText>
+                            </>
+                          ) : (
+                            "任务记录"
+                          )}
+                        </span>
                         <span className={`rail-badge is-${badge.tone}`}>{badge.text}</span>
                       </button>
                     );
@@ -2067,7 +2077,7 @@ export function GenerationPage() {
                       </span>
                     )}
                     <div className="stage-title-col">
-                      <div className="stage-title" data-testid="gen-stage-title">{selectedEntry.objectLabel}</div>
+                      <UserText as="div" className="stage-title" data-testid="gen-stage-title">{selectedEntry.objectLabel}</UserText>
                       <div className="stage-sub">
                         <span className="stage-sub-item">{selectedEntry.categoryLabel}</span>
                         {activeCandidate && (
@@ -2086,9 +2096,9 @@ export function GenerationPage() {
                           </span>
                         )}
                         {activeCandidate?.note && (
-                          <span className="stage-sub-item" data-testid="gen-stage-note" title={activeCandidate.note}>
+                          <UserText as="span" className="stage-sub-item" data-testid="gen-stage-note" title={activeCandidate.note}>
                             {activeCandidate.note}
-                          </span>
+                          </UserText>
                         )}
                         <span className="stage-sub-item">{visibleCandidates.length} 版可选</span>
                       </div>
@@ -2803,9 +2813,9 @@ export function GenerationPage() {
                         {activeCandidate?.note && (
                           <>
                             <span className="insp-k">备注</span>
-                            <span className="insp-v" data-testid="gen-detail-note">
+                            <UserText as="span" className="insp-v" data-testid="gen-detail-note">
                               {activeCandidate.note}
-                            </span>
+                            </UserText>
                           </>
                         )}
                         <span className="insp-k">规格</span>
@@ -2826,7 +2836,11 @@ export function GenerationPage() {
                         <div className="insp-ref-list">
                           {selectedEntry.references.map((ref, idx) => (
                             <div key={idx} className="insp-ref-row">
-                              <span>图 {idx + 1} · {ref.label}</span>
+                              <span>
+                                <span>{`图 ${idx + 1}`}</span>
+                                {" · "}
+                                <UserText>{ref.label}</UserText>
+                              </span>
                               {ref.version && <span className="rail-item-sub">{ref.version}</span>}
                             </div>
                           ))}
@@ -2837,7 +2851,11 @@ export function GenerationPage() {
                     <div className="insp-sec">
                       <div className="insp-sec-title">提示词</div>
                       <div className="insp-prompt-box">
-                        {activeCandidate?.prompt || selectedEntry.prompt || "无"}
+                        {activeCandidate?.prompt || selectedEntry.prompt ? (
+                          <UserText>{activeCandidate?.prompt || selectedEntry.prompt}</UserText>
+                        ) : (
+                          "无"
+                        )}
                       </div>
                     </div>
 
@@ -2851,7 +2869,7 @@ export function GenerationPage() {
                             ) : (
                               (activeCandidate.knownDefects ?? []).map((defect, idx) => (
                                 <span key={`${defect}-${idx}`} className="darkroom-defect-chip">
-                                  <span>{defect}</span>
+                                  <UserText>{defect}</UserText>
                                   <button
                                     type="button"
                                     aria-label={`移除瑕疵 ${defect}`}
@@ -2996,7 +3014,9 @@ export function GenerationPage() {
 
                     <div className="insp-sec">
                       <div className="insp-sec-title">提示词</div>
-                      <div className="insp-prompt-box">{selectedTask.generation?.item.prompt ?? "无"}</div>
+                      <div className="insp-prompt-box">
+                        {selectedTask.generation?.item.prompt ? <UserText>{selectedTask.generation.item.prompt}</UserText> : "无"}
+                      </div>
                     </div>
                   </>
                 ) : (

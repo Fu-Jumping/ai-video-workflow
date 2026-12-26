@@ -63,6 +63,7 @@ import { projectConfigClient } from "../lib/project-config-client.js";
 import "./project-config-roughcut.css";
 import { errorGuidance } from "../lib/error-guidance.js";
 import { useLocale, useT } from "../lib/i18n.js";
+import { UserText } from "../components/user-text.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../lib/hot-exit-stash.js";
 import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { navigate, registerNavigationGuard, type RouteParams } from "../lib/router.js";
@@ -187,8 +188,26 @@ function isAudioTrackValid(track: AudioTrackExtensionItemStored): boolean {
   return true;
 }
 
-function isSnapshotInvalid(snap: EditorSnapshot, fps: number): boolean {
-  return snap.usages.some((u) => toPutUsage(u, fps) === null) || snap.audioTracks.some((a) => !isAudioTrackValid(a));
+function resolveVideoSourceDuration(
+  draft: DraftUsage,
+  activeView: SequenceTableView | null,
+): number | null {
+  if (draft.clipType !== "video") return null;
+  const segments = activeView?.usages ?? activeView?.segments ?? [];
+  const seg = segments.find((item) => item.usageId === draft.usageId) ?? segments.find((item) => item.shotId === draft.shotId);
+  const dur = seg?.selection.durationSeconds ?? draft.availableDurationSnapshot ?? null;
+  return dur !== null && Number.isFinite(dur) && dur > 0 ? dur : null;
+}
+
+function isSnapshotInvalid(
+  snap: EditorSnapshot,
+  fps: number,
+  activeView: SequenceTableView | null = null,
+): boolean {
+  return (
+    snap.usages.some((u) => toPutUsage(u, fps, resolveVideoSourceDuration(u, activeView)) === null) ||
+    snap.audioTracks.some((a) => !isAudioTrackValid(a))
+  );
 }
 
 async function readFileAsBase64(file: File): Promise<string> {
@@ -274,14 +293,39 @@ function subtitlePutOf(sub: SequenceTableView["subtitles"][number]): SequenceSub
   };
 }
 
-function toPutUsage(draft: DraftUsage, fps: number): SequenceUsagePutPayload | null {
+function toPutUsage(
+  draft: DraftUsage,
+  fps: number,
+  sourceDurationSeconds?: number | null,
+): SequenceUsagePutPayload | null {
   const startRaw = draft.trimStart.trim().length === 0 ? 0 : Number(draft.trimStart);
   const endRaw = draft.trimEnd.trim().length === 0 ? null : Number(draft.trimEnd);
   if (!Number.isFinite(startRaw) || startRaw < 0 || (endRaw !== null && (!Number.isFinite(endRaw) || endRaw < 0))) {
     return null;
   }
-  const start = quantizeFrame(startRaw, fps);
-  const end = endRaw === null ? null : quantizeFrame(endRaw, fps);
+  const safeFps = fps > 0 ? fps : 24;
+  const start = quantizeFrame(startRaw, safeFps);
+  let end = endRaw === null ? null : quantizeFrame(endRaw, safeFps);
+  if (
+    draft.clipType === "video" &&
+    sourceDurationSeconds !== undefined &&
+    sourceDurationSeconds !== null &&
+    Number.isFinite(sourceDurationSeconds) &&
+    sourceDurationSeconds > 0
+  ) {
+    if (start + MIN_CLIP_SECONDS - 1e-6 > sourceDurationSeconds) {
+      return null;
+    }
+    if (endRaw !== null && endRaw > sourceDurationSeconds + 1e-4) {
+      return null;
+    }
+    if (end !== null && end > sourceDurationSeconds) {
+      end = Number((Math.floor(sourceDurationSeconds * safeFps) / safeFps).toFixed(4));
+    }
+    if (end === null && sourceDurationSeconds - start + 1e-6 < MIN_CLIP_SECONDS) {
+      return null;
+    }
+  }
   if (end !== null && (start >= end || end - start + 1e-6 < MIN_CLIP_SECONDS)) {
     return null;
   }
@@ -340,7 +384,7 @@ function isValidSubtitleAnchor(seg: SequenceSegmentView): boolean {
   return validDuration > 0;
 }
 
-function SubtitleClipInspector({
+export function SubtitleClipInspector({
   sub,
   fps,
   maxClipSeconds,
@@ -432,19 +476,35 @@ function SubtitleClipInspector({
       if (forceClamp) setEndDraft(String(sub.offsetEnd));
       return;
     }
+    const maxAllowedEnd = Math.max(MIN_CLIP_SECONDS, quantizeFrame(maxClipSeconds, fps));
     const minAllowed = quantizeFrame(sub.offsetStart + MIN_CLIP_SECONDS, fps);
-    if (parsed + 1e-6 >= minAllowed) {
-      const clampedEnd = Math.min(maxClipSeconds, quantizeFrame(parsed, fps));
-      const finalEnd = Math.max(minAllowed, clampedEnd);
-      if (Math.abs(finalEnd - sub.offsetEnd) > 1e-4) {
-        onPatch({ offsetEnd: finalEnd });
+    if (minAllowed <= maxAllowedEnd + 1e-6) {
+      if (parsed + 1e-6 >= minAllowed) {
+        const clampedEnd = Math.min(maxAllowedEnd, quantizeFrame(parsed, fps));
+        const finalEnd = Math.max(minAllowed, clampedEnd);
+        if (Math.abs(finalEnd - sub.offsetEnd) > 1e-4) {
+          onPatch({ offsetEnd: finalEnd });
+        }
+        if (forceClamp) setEndDraft(String(finalEnd));
+      } else if (forceClamp) {
+        if (Math.abs(minAllowed - sub.offsetEnd) > 1e-4) {
+          onPatch({ offsetEnd: minAllowed });
+        }
+        setEndDraft(String(minAllowed));
       }
-      if (forceClamp) setEndDraft(String(finalEnd));
-    } else if (forceClamp) {
-      if (Math.abs(minAllowed - sub.offsetEnd) > 1e-4) {
-        onPatch({ offsetEnd: minAllowed });
+      return;
+    }
+    // 宿主片段被缩短导致原起点 + 0.2s 已超出 maxClipSeconds：联动把起止点一起夹紧在 [0, maxAllowedEnd]
+    const finalEnd = Math.min(maxAllowedEnd, Math.max(MIN_CLIP_SECONDS, quantizeFrame(parsed, fps)));
+    const finalStart = Math.max(0, quantizeFrame(finalEnd - MIN_CLIP_SECONDS, fps));
+    if (forceClamp || parsed + 1e-6 >= MIN_CLIP_SECONDS) {
+      if (Math.abs(finalStart - sub.offsetStart) > 1e-4 || Math.abs(finalEnd - sub.offsetEnd) > 1e-4) {
+        onPatch({ offsetStart: finalStart, offsetEnd: finalEnd });
       }
-      setEndDraft(String(minAllowed));
+      if (forceClamp) {
+        setStartDraft(String(finalStart));
+        setEndDraft(String(finalEnd));
+      }
     }
   };
 
@@ -659,7 +719,7 @@ export function SequencePage({
   const [saveState, setSaveState] = useState<"idle" | "saving">("idle");
   const [saveError, setSaveError] = useState<ErrorView | null>(null);
   const [draftInvalid, setDraftInvalid] = useState(false);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{ count: number; updatedAt: string } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [stashRestored, setStashRestored] = useState(false);
   const [leaveConfirm, setLeaveConfirm] = useState<{ proceed: () => void } | null>(null);
@@ -745,6 +805,11 @@ export function SequencePage({
   loadingRef.current = loading;
   const hasViewRef = useRef(view !== null);
   hasViewRef.current = view !== null;
+  const latestViewRef = useRef<SequenceTableView | null>(view);
+  latestViewRef.current = view;
+  const localEditRevRef = useRef(0);
+  const pendingFollowUpSaveRef = useRef(false);
+  const commitSaveRef = useRef<(target: EditorSnapshot) => Promise<boolean>>(async () => false);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const playheadSecondsRef = useRef(playheadSeconds);
@@ -918,11 +983,16 @@ export function SequencePage({
         }
       }
 
+      latestViewRef.current = data;
+      snapshotRef.current = initial;
+      localEditRevRef.current = 0;
+      pendingFollowUpSaveRef.current = false;
       setView(data);
       setAudioAssets(audioAssetItems);
       setAudioAssetsLoaded(hasAudioTracks);
       setConfirmedJson(confirmedStr);
       setSnapshot(initial);
+      setDraftInvalid(isSnapshotInvalid(initial, data.fps ?? 24, data));
       setHydratedRoot(summary?.projectRoot ?? null);
       setFreeDraftVideos(draftItems);
       setStashRestored(stashedRaw !== null && JSON.stringify(initial) !== confirmedStr);
@@ -956,6 +1026,9 @@ export function SequencePage({
     exportTracked.clear();
     exportStartingRef.current = false;
     savingRef.current = false;
+    localEditRevRef.current = 0;
+    pendingFollowUpSaveRef.current = false;
+    latestViewRef.current = null;
     roughCutToggleBusyRef.current = false;
     edlToggleBusyRef.current = false;
     setSaveState("idle");
@@ -1053,7 +1126,8 @@ export function SequencePage({
   const currentSnapshotJson = useMemo(() => JSON.stringify(snapshot), [snapshot]);
   const failedSnapshotJsonRef = useRef<string | null>(null);
   const dirty = !loading && confirmedJson !== "" && currentSnapshotJson !== confirmedJson;
-  const canEdit = !isReadOnly && !loading && view !== null && saveState === "idle";
+  const canEdit = !isReadOnly && !loading && view !== null;
+  const canSaveNow = canEdit && dirty && !draftInvalid && saveState === "idle";
   const shouldBlockLeave = dirty || saveState === "saving" || draftInvalid;
   const roughCutEnabledRef = useRef(roughCutEnabled);
   roughCutEnabledRef.current = roughCutEnabled;
@@ -1119,9 +1193,10 @@ export function SequencePage({
       subtitles: SequenceSubtitlePutPayload[];
       audioTracksExtension: AudioTracksExtensionStored;
     } | null => {
+      const activeView = latestViewRef.current;
       const usages: SequenceUsagePutPayload[] = [];
       for (const item of target.usages) {
-        const parsed = toPutUsage(item, fps);
+        const parsed = toPutUsage(item, fps, resolveVideoSourceDuration(item, activeView));
         if (parsed === null) return null;
         usages.push(parsed);
       }
@@ -1139,7 +1214,13 @@ export function SequencePage({
 
   const commitSave = useCallback(
     async (target: EditorSnapshot): Promise<boolean> => {
-      if (isReadOnly || view === null || savingRef.current || saveState === "saving") return false;
+      const activeView = latestViewRef.current;
+      if (isReadOnlyRef.current || activeView === null || savingRef.current) {
+        if (savingRef.current && !isReadOnlyRef.current && activeView !== null) {
+          pendingFollowUpSaveRef.current = true;
+        }
+        return false;
+      }
       const payload = buildPayload(target);
       if (payload === null) {
         setDraftInvalid(true);
@@ -1148,33 +1229,45 @@ export function SequencePage({
       setDraftInvalid(false);
       const root = projectRootRef.current;
       const targetSnapshotJson = JSON.stringify(target);
+      const sentRev = localEditRevRef.current;
       savingRef.current = true;
+      pendingFollowUpSaveRef.current = false;
       setSaveState("saving");
       setSaveError(null);
+      let shouldFollowUp = false;
       try {
         const data = await deliveryClient.putSequenceV2({
           usages: payload.usages,
           subtitles: payload.subtitles,
           audioTracksExtension: payload.audioTracksExtension,
-          expectedSequenceFingerprint: view.sequenceFingerprint ?? null,
+          expectedSequenceFingerprint: activeView.sequenceFingerprint ?? null,
         });
         if (!mountedRef.current || root !== projectRootRef.current) return false;
         failedSnapshotJsonRef.current = null;
-        clearHotExitStash(`sequence:${root}`);
-        setStashRestored(false);
         const savedSnap: EditorSnapshot = {
           usages: (data.usages ?? data.segments).map(draftUsageOf),
           subtitles: [...(data.subtitles ?? []), ...(data.obsoleteSubtitles ?? [])].map(subtitlePutOf),
           audioTracks: (data.audioTracksExtension?.tracks ?? []).map(normalizeAudioTrackItem),
         };
+        const savedSnapJson = JSON.stringify(savedSnap);
+        latestViewRef.current = data;
         setView(data);
-        setConfirmedJson(JSON.stringify(savedSnap));
-        setSnapshot(savedSnap);
-        setSavedNotice(`已保存 · ${savedSnap.usages.length} 段 · ${formatTimestamp(data.updatedAt ?? new Date().toISOString())}`);
+        setConfirmedJson(savedSnapJson);
+        if (localEditRevRef.current === sentRev) {
+          clearHotExitStash(`sequence:${root}`);
+          setStashRestored(false);
+          snapshotRef.current = savedSnap;
+          setSnapshot(savedSnap);
+          setSavedNotice({ count: savedSnap.usages.length, updatedAt: data.updatedAt ?? new Date().toISOString() });
+        } else {
+          // 保存请求在途期间收到新的本地编辑：保留较新草稿，并用最新 sequenceFingerprint 自动排队续存。
+          shouldFollowUp = true;
+        }
         return true;
       } catch (error: unknown) {
         if (!mountedRef.current || root !== projectRootRef.current) return false;
         failedSnapshotJsonRef.current = targetSnapshotJson;
+        pendingFollowUpSaveRef.current = false;
         setSaveError(
           error instanceof ApiError
             ? toErrorView(error)
@@ -1189,12 +1282,38 @@ export function SequencePage({
       } finally {
         if (root === projectRootRef.current) {
           savingRef.current = false;
-          if (mountedRef.current) setSaveState("idle");
+          if (mountedRef.current) {
+            setSaveState("idle");
+            if (
+              (shouldFollowUp || pendingFollowUpSaveRef.current) &&
+              !externalConflictActiveRef.current &&
+              !isReadOnlyRef.current &&
+              latestViewRef.current !== null
+            ) {
+              pendingFollowUpSaveRef.current = false;
+              const latestSnap = snapshotRef.current;
+              const latestSnapJson = JSON.stringify(latestSnap);
+              if (failedSnapshotJsonRef.current !== latestSnapJson && buildPayload(latestSnap) !== null) {
+                void Promise.resolve().then(() => {
+                  if (
+                    !mountedRef.current ||
+                    root !== projectRootRef.current ||
+                    savingRef.current ||
+                    externalConflictActiveRef.current
+                  ) {
+                    return;
+                  }
+                  void commitSaveRef.current(snapshotRef.current);
+                });
+              }
+            }
+          }
         }
       }
     },
-    [buildPayload, isReadOnly, saveState, view],
+    [buildPayload],
   );
+  commitSaveRef.current = commitSave;
 
   const externalSync = useExternalWorkspaceSync({
     projectRoot: summary?.projectRoot ?? "",
@@ -1241,12 +1360,14 @@ export function SequencePage({
       if (!canEdit) return;
       failedSnapshotJsonRef.current = null;
       setSaveError(null);
+      localEditRevRef.current += 1;
       setSnapshot((prev) => {
         const next = updater(prev);
+        snapshotRef.current = next;
         undoStackRef.current = [...undoStackRef.current.slice(-(MAX_UNDO_HISTORY - 1)), prev];
         redoStackRef.current = [];
         syncHistoryFlags();
-        setDraftInvalid(isSnapshotInvalid(next, fps));
+        setDraftInvalid(isSnapshotInvalid(next, fps, latestViewRef.current));
         setSavedNotice(null);
         return next;
       });
@@ -1258,12 +1379,14 @@ export function SequencePage({
     if (!canEdit || undoStackRef.current.length === 0) return;
     failedSnapshotJsonRef.current = null;
     setSaveError(null);
+    localEditRevRef.current += 1;
     const previous = undoStackRef.current[undoStackRef.current.length - 1]!;
     undoStackRef.current = undoStackRef.current.slice(0, -1);
     setSnapshot((curr) => {
+      snapshotRef.current = previous;
       redoStackRef.current = [...redoStackRef.current.slice(-(MAX_UNDO_HISTORY - 1)), curr];
       syncHistoryFlags();
-      setDraftInvalid(isSnapshotInvalid(previous, fps));
+      setDraftInvalid(isSnapshotInvalid(previous, fps, latestViewRef.current));
       return previous;
     });
   }, [canEdit, fps, syncHistoryFlags]);
@@ -1272,12 +1395,14 @@ export function SequencePage({
     if (!canEdit || redoStackRef.current.length === 0) return;
     failedSnapshotJsonRef.current = null;
     setSaveError(null);
+    localEditRevRef.current += 1;
     const next = redoStackRef.current[redoStackRef.current.length - 1]!;
     redoStackRef.current = redoStackRef.current.slice(0, -1);
     setSnapshot((curr) => {
+      snapshotRef.current = next;
       undoStackRef.current = [...undoStackRef.current.slice(-(MAX_UNDO_HISTORY - 1)), curr];
       syncHistoryFlags();
-      setDraftInvalid(isSnapshotInvalid(next, fps));
+      setDraftInvalid(isSnapshotInvalid(next, fps, latestViewRef.current));
       return next;
     });
   }, [canEdit, fps, syncHistoryFlags]);
@@ -1507,6 +1632,8 @@ export function SequencePage({
     try {
       const report = await deliveryClient.preflightExport({
         routes: routeSelection.routes,
+        missingStrategy: routeSelection.missingStrategy,
+        burnSubtitles: routeSelection.burnSubtitles,
         ffmpegPath: routeSelection.ffmpegPath.trim() ? routeSelection.ffmpegPath.trim() : null,
       });
       if (seq !== preflightSeqRef.current || root !== projectRootRef.current) return;
@@ -1526,7 +1653,7 @@ export function SequencePage({
         setPreflightLoading(false);
       }
     }
-  }, [routeSelection.ffmpegPath, routeSelection.routes]);
+  }, [routeSelection.burnSubtitles, routeSelection.ffmpegPath, routeSelection.missingStrategy, routeSelection.routes]);
 
   useEffect(() => {
     if (loading || view === null || !view.sequenceFingerprint || dirty) return;
@@ -1559,7 +1686,7 @@ export function SequencePage({
   const applyAudioAssetEditLive = useCallback(
     (items: Array<{ asset: ProjectAudioAssetItem; kind: AudioTrackKind; replaceTrackId?: string }>) => {
       if (items.length === 0) return;
-      if (isReadOnlyRef.current || loadingRef.current || !hasViewRef.current || savingRef.current) return;
+      if (isReadOnlyRef.current || loadingRef.current || !hasViewRef.current) return;
       const activeFps = fpsRef.current;
       const activePlayhead = playheadSecondsRef.current;
       const activeTotalDur = totalDurationSecondsRef.current;
@@ -1587,6 +1714,9 @@ export function SequencePage({
       });
       failedSnapshotJsonRef.current = null;
       setSaveError(null);
+      if (lastSelectId !== null) {
+        localEditRevRef.current += 1;
+      }
       setSnapshot((prev) => {
         let nextAudioTracks = [...prev.audioTracks];
         let mutated = false;
@@ -1651,10 +1781,11 @@ export function SequencePage({
         }
         if (!mutated) return prev;
         const nextSnap: EditorSnapshot = { ...prev, audioTracks: nextAudioTracks };
+        snapshotRef.current = nextSnap;
         undoStackRef.current = [...undoStackRef.current.slice(-(MAX_UNDO_HISTORY - 1)), prev];
         redoStackRef.current = [];
         syncHistoryFlags();
-        setDraftInvalid(isSnapshotInvalid(nextSnap, activeFps));
+        setDraftInvalid(isSnapshotInvalid(nextSnap, activeFps, latestViewRef.current));
         setSavedNotice(null);
         return nextSnap;
       });
@@ -1667,11 +1798,11 @@ export function SequencePage({
   );
 
   useEffect(() => {
-    if (isReadOnly || loading || view === null || saveState !== "idle") return;
+    if (isReadOnly || loading || view === null) return;
     if (pendingAsyncAudioRef.current.length === 0) return;
     const queued = pendingAsyncAudioRef.current.splice(0);
     applyAudioAssetEditLive(queued);
-  }, [applyAudioAssetEditLive, isReadOnly, loading, pendingAudioTick, saveState, view]);
+  }, [applyAudioAssetEditLive, isReadOnly, loading, pendingAudioTick, view]);
 
   if (summary === null) return <SequenceUnavailable />;
 
@@ -1763,24 +1894,32 @@ export function SequencePage({
     }
   };
 
-  /** 中点拆分片段并同步重算锚定字幕，绝不产生 < 0.2s 碎片或留空出点白增静图时长。 */
+  /** 中点拆分片段并同步重算锚定字幕，绝不产生 < 0.2s 碎片、越界区间或留空出点白增静图时长。 */
   const splitUsage = (usageId: string): void => {
     const targetUsage = snapshot.usages.find((u) => u.usageId === usageId);
-    if (!targetUsage || toPutUsage(targetUsage, fps) === null) return;
+    const targetMaxEnd = targetUsage ? resolveVideoSourceDuration(targetUsage, latestViewRef.current) : null;
+    if (!targetUsage || toPutUsage(targetUsage, fps, targetMaxEnd) === null) return;
     const segView = liveSegmentsForPlayer.find((s) => s.usageId === usageId);
     const totalDur = segView?.selection.effectiveSeconds ?? (segView?.clipType === "missing_placeholder" ? 2 : 3);
-    if (!Number.isFinite(totalDur) || totalDur < MIN_CLIP_SECONDS * 2) return;
+    if (!Number.isFinite(totalDur) || totalDur + 1e-6 < MIN_CLIP_SECONDS * 2) return;
 
     applyEdit((prev) => {
       const idx = prev.usages.findIndex((u) => u.usageId === usageId);
       if (idx < 0) return prev;
       const orig = prev.usages[idx]!;
+      const origMaxEnd = resolveVideoSourceDuration(orig, latestViewRef.current);
+      if (toPutUsage(orig, fps, origMaxEnd) === null) return prev;
       const startSec = orig.trimStart.trim() ? Number(orig.trimStart) : 0;
-      const endSec = orig.trimEnd.trim() ? Number(orig.trimEnd) : quantizeFrame(startSec + totalDur, fps);
+      const endSec = orig.trimEnd.trim()
+        ? Number(orig.trimEnd)
+        : origMaxEnd !== null
+          ? origMaxEnd
+          : quantizeFrame(startSec + totalDur, fps);
       if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec) return prev;
-      if (toPutUsage(orig, fps) === null) return prev;
+      if (origMaxEnd !== null && endSec > origMaxEnd + 1e-4) return prev;
+      if (endSec - startSec + 1e-6 < MIN_CLIP_SECONDS * 2) return prev;
       const splitOffset = quantizeFrame((endSec - startSec) / 2, fps);
-      if (splitOffset < MIN_CLIP_SECONDS || endSec - startSec - splitOffset < MIN_CLIP_SECONDS) return prev;
+      if (splitOffset + 1e-6 < MIN_CLIP_SECONDS || endSec - startSec - splitOffset + 1e-6 < MIN_CLIP_SECONDS) return prev;
 
       const splitPointAbs = quantizeFrame(startSec + splitOffset, fps);
       const rightUsageId = nextUsageId("split");
@@ -1956,9 +2095,21 @@ export function SequencePage({
 
   const exportTask = exportTrackedTask;
   const exportInFlight = exportStarting || (exportTask !== null && exportTask.state !== "finished");
+  const preflightBlocked = preflightLoading || preflightError !== null || (preflight !== null && !preflight.canProceed);
 
   const startExport = (): void => {
-    if (isReadOnly || dirty || !view?.sequenceFingerprint || saveState !== "idle" || loading || exportStartingRef.current || (exportTask !== null && exportTask.state !== "finished")) return;
+    if (
+      isReadOnly ||
+      dirty ||
+      !view?.sequenceFingerprint ||
+      saveState !== "idle" ||
+      loading ||
+      preflightBlocked ||
+      exportStartingRef.current ||
+      (exportTask !== null && exportTask.state !== "finished")
+    ) {
+      return;
+    }
     const root = projectRootRef.current;
     exportStartingRef.current = true;
     setExportStarting(true);
@@ -2029,6 +2180,8 @@ export function SequencePage({
       subtitles: [...(view.subtitles ?? []), ...(view.obsoleteSubtitles ?? [])].map(subtitlePutOf),
       audioTracks: (view.audioTracksExtension?.tracks ?? []).map(normalizeAudioTrackItem),
     };
+    localEditRevRef.current += 1;
+    snapshotRef.current = reset;
     setSnapshot(reset);
     setSelectedAudioId(null);
     setSelectedSubtitleId(null);
@@ -2037,7 +2190,15 @@ export function SequencePage({
   };
 
   const confirmedReady = !loading && saveState === "idle" && !dirty && view?.sequenceFingerprint != null;
-  const exportBlocked = isReadOnly || loading || snapshot.usages.length === 0 || dirty || !view?.sequenceFingerprint || saveState !== "idle" || exportInFlight;
+  const exportBlocked =
+    isReadOnly ||
+    loading ||
+    snapshot.usages.length === 0 ||
+    dirty ||
+    !view?.sequenceFingerprint ||
+    saveState !== "idle" ||
+    exportInFlight ||
+    preflightBlocked;
   const receipt = (exportTask !== null && exportTask.state === "finished" ? readExportSummary(exportTask) : null) as ExportSummaryWithV2 | null;
   const exportFailure = exportTask !== null && exportTask.state === "finished" && exportTask.result !== undefined && !exportTask.result.ok ? exportTask.result.error : null;
 
@@ -2186,9 +2347,14 @@ export function SequencePage({
       : selectedSubtitleItem?.anchorUsageId
         ? viewByUsageId.get(selectedSubtitleItem.anchorUsageId)
         : undefined;
+  const selectedSubtitleHostWindow = selectedSubtitleHostSeg
+    ? (timelineWindows.find((w) => w.segment.usageId === selectedSubtitleHostSeg.usageId) ?? null)
+    : null;
   const selectedSubtitleMaxClipSeconds = Math.max(
     MIN_CLIP_SECONDS,
-    selectedSubtitleHostSeg?.selection.effectiveSeconds ?? 30,
+    selectedSubtitleHostWindow?.durationSeconds ??
+      selectedSubtitleHostSeg?.selection.effectiveSeconds ??
+      (selectedSubtitleHostSeg?.clipType === "missing_placeholder" ? 2 : 3),
   );
   const selectedSubtitleAnchorBadge =
     selectedSubtitleHostSeg !== undefined
@@ -2280,7 +2446,7 @@ export function SequencePage({
       setAudioImportError(t("导入音频失败"));
       return;
     }
-    if (savingRef.current || loadingRef.current || !hasViewRef.current) {
+    if (loadingRef.current || !hasViewRef.current) {
       setAudioAssets((prev) => [asset, ...prev.filter((item) => item.relativePath !== asset.relativePath)]);
       pendingAsyncAudioRef.current.push({
         asset,
@@ -2508,11 +2674,55 @@ export function SequencePage({
         subtitles: [...(savedView.subtitles ?? []), ...(savedView.obsoleteSubtitles ?? [])].map(subtitlePutOf),
         audioTracks: (savedView.audioTracksExtension?.tracks ?? []).map(normalizeAudioTrackItem),
       };
+      latestViewRef.current = savedView;
+      snapshotRef.current = savedSnap;
       setView(savedView);
       setConfirmedJson(JSON.stringify(savedSnap));
       setSnapshot(savedSnap);
       if (!savedView.sequenceFingerprint) {
         setExportConflict("顺序表尚未保存，请先保存后再导出");
+        return;
+      }
+      const treePreflightSeq = ++preflightSeqRef.current;
+      setPreflightLoading(true);
+      setPreflightError(null);
+      let preflightReport: ExportPreflightReport;
+      try {
+        preflightReport = await deliveryClient.preflightExport({
+          routes: routeSelection.routes,
+          missingStrategy: routeSelection.missingStrategy,
+          burnSubtitles: routeSelection.burnSubtitles,
+          ffmpegPath: routeSelection.ffmpegPath.trim() ? routeSelection.ffmpegPath.trim() : null,
+        });
+      } catch (error: unknown) {
+        if (root !== projectRootRef.current) return;
+        const message = error instanceof Error ? error.message : "导出预检失败";
+        if (treePreflightSeq === preflightSeqRef.current) {
+          setPreflight(null);
+          setPreflightError(message);
+          setPreflightLoading(false);
+        }
+        setExportConflict(message);
+        return;
+      }
+      if (root !== projectRootRef.current) return;
+      if (treePreflightSeq === preflightSeqRef.current) {
+        setPreflightLoading(false);
+      }
+      if (!preflightReport || typeof preflightReport !== "object" || !("summary" in preflightReport) || !preflightReport.summary) {
+        if (treePreflightSeq === preflightSeqRef.current) {
+          setPreflight(null);
+          setPreflightError("预检返回结构不完整");
+        }
+        setExportConflict("预检返回结构不完整");
+        return;
+      }
+      if (treePreflightSeq === preflightSeqRef.current) {
+        setPreflight(preflightReport);
+        setPreflightError(null);
+      }
+      if (!preflightReport.canProceed) {
+        setExportConflict(preflightReport.blockers[0]?.message ?? "导出检查失败");
         return;
       }
       try {
@@ -2873,9 +3083,9 @@ export function SequencePage({
               </button>
               <button
                 aria-label={t("保存")}
-                className={cn("prod-icon-btn", dirty && canEdit && !draftInvalid && "is-dirty")}
+                className={cn("prod-icon-btn", canSaveNow && "is-dirty")}
                 data-testid="sequence-save"
-                disabled={!dirty || !canEdit || draftInvalid}
+                disabled={!canSaveNow}
                 onClick={() => void commitSave(snapshot)}
                 title={t("保存")}
                 type="button"
@@ -3174,7 +3384,7 @@ export function SequencePage({
                               className="prod-shot-card w-full text-left disabled:opacity-40"
                             >
                               <div className="prod-shot-card-top">
-                                <span className="prod-shot-title">{shot.displayName ?? shot.shotId}</span>
+                                <UserText as="span" className="prod-shot-title">{shot.displayName ?? shot.shotId}</UserText>
                                 <span className={`text-[11px] shrink-0 ${used > 0 ? "text-[var(--wb-accent)] font-medium" : "text-[var(--wb-ink-3)]"}`}>
                                   {used > 0 ? `×${used}` : "未用"}
                                 </span>
@@ -3215,7 +3425,7 @@ export function SequencePage({
                           <div className="prod-shot-card-top">
                             <span className="prod-shot-title flex items-center gap-1">
                               <Plus size={11} className="shrink-0" />
-                              {item.creatorView?.title || item.fileName}
+                              <UserText>{item.creatorView?.title || item.fileName}</UserText>
                             </span>
                             <span className="wb-status-pill">自由</span>
                           </div>
@@ -3288,7 +3498,7 @@ export function SequencePage({
                           <div className="prod-shot-card-top">
                             <span className="prod-shot-title flex items-center gap-1">
                               <Plus size={11} className="shrink-0" />
-                              {asset.fileName}
+                              <UserText>{asset.fileName}</UserText>
                             </span>
                             <span className="wb-status-pill tabular-nums">
                               {asset.durationSeconds !== null ? `${asset.durationSeconds.toFixed(1)}s` : asset.format}
@@ -3450,51 +3660,68 @@ export function SequencePage({
                   )}
 
                   {/* 入点 / 出点（双列对齐基线 + 等宽时间码） */}
-                  <div className="prod-video-timing-grid text-[11px]">
-                    <div className="prod-audio-timing-field">
-                      <div className="prod-audio-timing-head">
-                        <label className="prod-audio-timing-label" htmlFor="video-inspector-trim-start">
-                          {t("入点(s)")}
-                        </label>
-                        <code className="prod-audio-timing-tc" data-testid="video-inspector-trim-start-tc">
-                          {formatTimecode(selectedTrimStartSafe, fps)}
-                        </code>
-                      </div>
-                      <Input
-                        className="wb-input h-7 px-2 text-[12px] tabular-nums"
-                        data-testid="segment-trim-start"
-                        disabled={!canEdit}
-                        id="video-inspector-trim-start"
-                        min={0}
-                        onChange={(e) => patchUsage(selectedUsage.usageId, { trimStart: e.target.value })}
-                        placeholder="0"
-                        step={0.1}
-                        type="number"
-                        value={selectedUsage.trimStart}
-                      />
-                    </div>
-                    <div className="prod-audio-timing-field">
-                      <div className="prod-audio-timing-head">
-                        <label className="prod-audio-timing-label" htmlFor="video-inspector-trim-end">
-                          {t("出点(s)")}
-                        </label>
-                        <code className="prod-audio-timing-tc" data-testid="video-inspector-trim-end-tc">
-                          {selectedTrimEndSafe !== null ? formatTimecode(selectedTrimEndSafe, fps) : "--:--:--"}
-                        </code>
-                      </div>
-                      <Input
-                        className="wb-input h-7 px-2 text-[12px] tabular-nums"
-                        data-testid="segment-trim-end"
-                        disabled={!canEdit}
-                        id="video-inspector-trim-end"
-                        min={0}
-                        onChange={(e) => patchUsage(selectedUsage.usageId, { trimEnd: e.target.value })}
-                        step={0.1}
-                        type="number"
-                        value={selectedUsage.trimEnd}
-                      />
-                    </div>
-                  </div>
+                  {(() => {
+                    const selectedVideoMaxSeconds = resolveVideoSourceDuration(selectedUsage, view);
+                    const selectedUsageInvalid = toPutUsage(selectedUsage, fps, selectedVideoMaxSeconds) === null;
+                    return (
+                      <>
+                        <div className="prod-video-timing-grid text-[11px]">
+                          <div className="prod-audio-timing-field">
+                            <div className="prod-audio-timing-head">
+                              <label className="prod-audio-timing-label" htmlFor="video-inspector-trim-start">
+                                {t("入点(s)")}
+                              </label>
+                              <code className="prod-audio-timing-tc" data-testid="video-inspector-trim-start-tc">
+                                {formatTimecode(selectedTrimStartSafe, fps)}
+                              </code>
+                            </div>
+                            <Input
+                              className="wb-input h-7 px-2 text-[12px] tabular-nums"
+                              data-testid="segment-trim-start"
+                              disabled={!canEdit}
+                              id="video-inspector-trim-start"
+                              max={selectedVideoMaxSeconds ?? undefined}
+                              min={0}
+                              onChange={(e) => patchUsage(selectedUsage.usageId, { trimStart: e.target.value })}
+                              placeholder="0"
+                              step={0.1}
+                              type="number"
+                              value={selectedUsage.trimStart}
+                            />
+                          </div>
+                          <div className="prod-audio-timing-field">
+                            <div className="prod-audio-timing-head">
+                              <label className="prod-audio-timing-label" htmlFor="video-inspector-trim-end">
+                                {t("出点(s)")}
+                              </label>
+                              <code className="prod-audio-timing-tc" data-testid="video-inspector-trim-end-tc">
+                                {selectedTrimEndSafe !== null ? formatTimecode(selectedTrimEndSafe, fps) : "--:--:--"}
+                              </code>
+                            </div>
+                            <Input
+                              className="wb-input h-7 px-2 text-[12px] tabular-nums"
+                              data-testid="segment-trim-end"
+                              disabled={!canEdit}
+                              id="video-inspector-trim-end"
+                              max={selectedVideoMaxSeconds ?? undefined}
+                              min={0}
+                              onChange={(e) => patchUsage(selectedUsage.usageId, { trimEnd: e.target.value })}
+                              step={0.1}
+                              type="number"
+                              value={selectedUsage.trimEnd}
+                            />
+                          </div>
+                        </div>
+                        {selectedUsageInvalid && (
+                          <p className="text-[11px] text-[var(--wb-danger)]" data-testid="segment-trim-error" role="alert">
+                            {selectedVideoMaxSeconds !== null
+                              ? t("入出点无效（须在 0–{max} 秒内且有效时长 ≥ 0.2 秒）", { max: selectedVideoMaxSeconds })
+                              : t("片段入出点无效（时长需 ≥ 0.2 秒）")}
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {/* 片段类型 / 画幅适配 */}
                   <div className="prod-field-grid text-[11px]">
@@ -3587,7 +3814,21 @@ export function SequencePage({
                       aria-label={t("拆分")}
                       className="prod-icon-btn prod-icon-btn--md"
                       data-testid="segment-split"
-                      disabled={!canEdit || toPutUsage(selectedUsage, fps) === null}
+                      disabled={(() => {
+                        if (!canEdit) return true;
+                        const maxEnd = resolveVideoSourceDuration(selectedUsage, view);
+                        if (toPutUsage(selectedUsage, fps, maxEnd) === null) return true;
+                        const startNum = selectedUsage.trimStart.trim() ? Number(selectedUsage.trimStart) : 0;
+                        const endNum = selectedUsage.trimEnd.trim() ? Number(selectedUsage.trimEnd) : null;
+                        const effectiveDur =
+                          endNum !== null
+                            ? endNum - startNum
+                            : maxEnd !== null
+                              ? maxEnd - startNum
+                              : (selectedLive.selection.effectiveSeconds ??
+                                (selectedUsage.clipType === "missing_placeholder" ? 2 : 3));
+                        return !Number.isFinite(effectiveDur) || effectiveDur + 1e-6 < MIN_CLIP_SECONDS * 2;
+                      })()}
                       onClick={() => splitUsage(selectedUsage.usageId)}
                       title={t("拆分")}
                       type="button"
@@ -3656,7 +3897,11 @@ export function SequencePage({
                 <p className="text-[11.5px] text-[var(--wb-ink-2)]" data-testid="sequence-confirmed-state">
                   {confirmedReady ? "已保存，可导出" : dirty ? "未保存，保存后可导出" : "暂无已保存顺序"}
                 </p>
-                {savedNotice !== null && <p className="text-[11.5px] text-[var(--wb-ok)]" data-testid="sequence-saved-notice">{savedNotice}</p>}
+                {savedNotice !== null && (
+                  <p className="text-[11.5px] text-[var(--wb-ok)]" data-testid="sequence-saved-notice">
+                    {`已保存 · ${savedNotice.count} 段 · ${formatTimestamp(savedNotice.updatedAt, effectiveLocale)}`}
+                  </p>
+                )}
                 <details className="border-t border-dashed border-[var(--wb-hairline)] pt-1" data-testid="sequence-tech-details">
                   <summary className="text-[11px] text-[var(--wb-ink-3)] cursor-pointer">技术明细</summary>
                   <p className="text-[11px] font-mono text-[var(--wb-ink-3)] break-all mt-1" data-testid="sequence-confirmed-version">
@@ -3952,9 +4197,9 @@ export function SequencePage({
                               : `${primaryLabel} · ${absStart.toFixed(1)}s–${absEnd.toFixed(1)}s`
                           }
                         >
-                          <span className="prod-tl-sub-clip-primary">{primaryLabel}</span>
+                          <UserText as="span" className="prod-tl-sub-clip-primary">{primaryLabel}</UserText>
                           {secondaryLabel && (
-                            <span className="prod-tl-sub-clip-secondary">{secondaryLabel}</span>
+                            <UserText as="span" className="prod-tl-sub-clip-secondary">{secondaryLabel}</UserText>
                           )}
                         </li>
                       );
@@ -3970,7 +4215,7 @@ export function SequencePage({
               <p className="text-[11px] font-medium text-[var(--wb-warn)]">待处理字幕</p>
               {liveResolvedSubtitles.obsolete.map((sub) => (
                 <div className="flex flex-wrap items-center gap-2 text-[11px]" key={sub.id}>
-                  <span className="truncate">{sub.primaryText || "（空字幕）"}</span>
+                  <span className="truncate">{sub.primaryText ? <UserText>{sub.primaryText}</UserText> : "（空字幕）"}</span>
                   <div className="ml-auto flex gap-1">
                     {firstValidSubtitleAnchor !== null && (
                       <button
@@ -4127,9 +4372,9 @@ export function SequencePage({
                         >
                           <div className="prod-tl-clip-head">
                             <span className="prod-tl-clip-idx font-mono tabular-nums">{index + 1}.</span>
-                            <span className="prod-tl-clip-title">
+                            <UserText as="span" className="prod-tl-clip-title">
                               {displayNameOf(usage.shotId, usage.draftRelativePath)}
-                            </span>
+                            </UserText>
                             <SelectionBadge clipType={usage.clipType} status={live.selection.status} />
                             {isNewClip && (
                               <Badge className="prod-tl-clip-pill" data-testid="segment-new" variant="outline">
@@ -4144,7 +4389,7 @@ export function SequencePage({
                           </div>
 
                           <div className="prod-tl-clip-meta" data-testid="segment-selection-info">
-                            <span className="prod-tl-clip-file">{clipMetaText}</span>
+                            <UserText as="span" className="prod-tl-clip-file">{clipMetaText}</UserText>
                             <span className="prod-tl-clip-indicators">
                               {!usage.audioEnabled && (
                                 <span

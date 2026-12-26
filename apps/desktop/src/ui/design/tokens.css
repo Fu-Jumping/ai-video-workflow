@@ -5,6 +5,7 @@
    使全应用页面、弹窗与控件自动统一到新版暗房青蓝双主题质感。
    ============================================================ */
 
+@layer base {
 :root {
   color-scheme: dark;
   interpolate-size: allow-keywords;
@@ -457,6 +458,7 @@ html[data-theme="light"],
   --reading-max-width: 40ic;
   --supporting-font-size: 13px;
 }
+}
 
 /* ---- Tailwind v4 主题映射 ---- */
 
@@ -585,6 +587,7 @@ html[data-theme="light"],
 }
 
 /* 全应用禁用衬线体；按语种优化字体栈（繁体正体、日语原生字形、西文 Geist Sans），时间码与数值使用等宽数字 */
+@layer base {
 :root[data-locale="zh-TW"] {
   --font-sans: "Geist Sans", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
@@ -605,6 +608,7 @@ body, button, input, select, textarea, option, dialog, summary {
 }
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
 }
 
 @utility text-body-sm {

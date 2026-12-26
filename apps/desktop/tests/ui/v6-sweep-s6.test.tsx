@@ -247,6 +247,7 @@ describe("SW-P0-09 / SW-P0-15 / SW-P2-07 · AbVideoPlayer 灯箱焦点闭环、�
 describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报错、只读、按钮规范与状态修复", () => {
   it("默认 EDL 模式展示导出报错与清单读取报错（支持重试），不显示假 0/0 空态；预检报错展示 preflight-error", async () => {
     let edlAttempt = 0;
+    let preflightAttempt = 0;
     const api = routingApiRequest([
       { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval", source: "settings", envVar: "AVW_DESKTOP_WRITE_MODE" }) },
       { method: "GET", path: "/api/project/config", respond: () => okBody({ roughCutEnabled: false, aspectRatio: "16:9", fps: 24 }) },
@@ -282,7 +283,30 @@ describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报
       { method: "GET", path: "/api/sequence", respond: () => okBody(makeSeqView({ usages: [makeUsage("u1", "shot-001")] })) },
       { method: "GET", path: "/api/project/recheck", respond: () => okBody({ derivedAt: "2026-12-18T00:00:00.000Z", shots: [] }) },
       { method: "GET", path: /^\/api\/project\/references/, respond: () => okBody({ items: [] }) },
-      { method: "POST", path: "/api/export/preflight", respond: () => errorBody("preflight-failed", "预检服务异常") },
+      {
+        method: "POST",
+        path: "/api/export/preflight",
+        respond: () => {
+          preflightAttempt += 1;
+          if (preflightAttempt === 1) {
+            return errorBody("preflight-failed", "预检服务异常");
+          }
+          return okBody({
+            canProceed: true,
+            sequenceFingerprint: "a".repeat(64),
+            totalUsages: 1,
+            missingCount: 0,
+            unreviewedCount: 0,
+            needsRecheckCount: 0,
+            placeholderStillCount: 0,
+            intentionalStillCount: 0,
+            needsMissingStrategyChoice: false,
+            blockers: [],
+            warnings: [],
+            summary: { readyVideoCount: 1, stillCount: 0, totalDurationSeconds: 4, aspectRatio: "16:9", fps: 24 },
+          });
+        },
+      },
       { method: "POST", path: "/api/export", respond: () => errorBody("export-conflict", "版本冲突，请刷新后导出") },
     ]);
     installDesktopStub({ apiRequest: api });
@@ -297,10 +321,13 @@ describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报
     await waitFor(() => expect(screen.getByTestId("step6-edl-list")).toBeInTheDocument());
     expect(screen.getByTestId("step6-edl-progress")).toHaveTextContent("核对 0 / 1");
 
-    // 等待防抖预检报错显现
+    // 等待防抖预检报错显现且开始导出保持禁用（U-088 fail-closed）
     await waitFor(() => expect(screen.getByTestId("preflight-error")).toHaveTextContent("预检服务异常"));
+    expect(screen.getByTestId("export-trigger")).toBeDisabled();
 
-    // 默认 EDL 模式下点击开始导出失败 -> exportConflict 可见且不污染顶栏保存出错状态
+    // 重试预检通过后再点击开始导出失败 -> exportConflict 可见且不污染顶栏保存出错状态
+    fireEvent.click(screen.getByTestId("export-preflight-btn"));
+    await waitFor(() => expect(screen.getByTestId("export-trigger")).not.toBeDisabled());
     fireEvent.click(screen.getByTestId("export-trigger"));
     await waitFor(() => expect(screen.getByTestId("export-conflict-error")).toHaveTextContent("版本冲突"));
     expect(screen.queryByTestId("sequence-save-error")).not.toBeInTheDocument();

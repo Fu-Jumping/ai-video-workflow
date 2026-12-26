@@ -375,8 +375,8 @@ function makeStoryboardReviewView() {
                     keyframes: [{ id: "keyframe-01", number: 1, prompt: "p", copyablePrompt: "p" }],
                     candidateKeyframe: "keyframe-01",
                     candidates: [
-                      { identityKey: "kf:1", version: 1, candidate: 1, fileName: "c1.png", absolutePath: "E:/c1.png", fileFound: true, selected: true, humanState: "accepted", humanStateLabel: "已选用", reviewStatusLabel: "可用", matchedKeyframe: "keyframe-01" },
-                      { identityKey: "kf:1", version: 1, candidate: 2, fileName: "c2.png", absolutePath: "E:/c2.png", fileFound: true, selected: false, humanState: "waiting", humanStateLabel: "待看", reviewStatusLabel: "待定", matchedKeyframe: "keyframe-01" },
+                      { identityKey: "kf:1", version: 1, candidate: 1, fileName: "c1.png", absolutePath: `${SUMMARY_FIXTURE.projectRoot}/outputs/c1.png`, fileFound: true, selected: true, humanState: "accepted", humanStateLabel: "已选用", reviewStatusLabel: "可用", matchedKeyframe: "keyframe-01" },
+                      { identityKey: "kf:1", version: 1, candidate: 2, fileName: "c2.png", absolutePath: `${SUMMARY_FIXTURE.projectRoot}/outputs/c2.png`, fileFound: true, selected: false, humanState: "waiting", humanStateLabel: "待看", reviewStatusLabel: "待定", matchedKeyframe: "keyframe-01" },
                     ],
                     videoPrompt: null,
                   },

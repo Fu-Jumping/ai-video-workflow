@@ -134,10 +134,13 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
   const [resetBusy, setResetBusy] = useState(false);
   const [collabSyncing, setCollabSyncing] = useState(false);
   const [pendingResetScope, setPendingResetScope] = useState<ProjectConfigResetScope | null>(null);
+  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
+  const configRef = useRef<ProjectConfigView | null>(null);
+  configRef.current = config;
   const loadSeqRef = useRef(0);
   const mutationSeqRef = useRef(0);
   const mutatingRef = useRef(false);
@@ -194,13 +197,23 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
     if (mountedRef.current) setCollabSyncing(nextSyncing);
   }, []);
 
+  const hasUnsavedDraft = useMemo(() => isConfigDraftDirty(config, draft), [config, draft]);
+
   const handleRequestClose = useCallback(() => {
     if (mutatingRef.current || collabSyncingRef.current || mutating) return;
+    if (closeConfirmOpen) {
+      setCloseConfirmOpen(false);
+      return;
+    }
+    if (!isReadOnly && hasUnsavedDraft) {
+      setCloseConfirmOpen(true);
+      return;
+    }
     onClose();
-  }, [mutating, onClose]);
+  }, [closeConfirmOpen, hasUnsavedDraft, isReadOnly, mutating, onClose]);
 
-  const handleSave = useCallback(async () => {
-    if (isReadOnly || !draft || mutatingRef.current || mutating) return;
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (isReadOnly || !draft || mutatingRef.current || mutating) return false;
     const seq = ++mutationSeqRef.current;
     mutatingRef.current = true;
     setSaving(true);
@@ -227,7 +240,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
         overwriteCustomizedShots: draft.overwriteCustomizedShots,
         ...(draft.overwriteCustomizedShots ? { overwriteScope: "models" as const } : {}),
       });
-      if (!mountedRef.current || seq !== mutationSeqRef.current) return;
+      if (!mountedRef.current || seq !== mutationSeqRef.current) return false;
       loadSeqRef.current += 1;
       setConfig(updated);
       setDraft(draftFromConfig(updated));
@@ -235,9 +248,11 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
       setNotice("已保存");
       window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: updated }));
       refreshShellStatus();
+      return true;
     } catch (cause: unknown) {
-      if (!mountedRef.current || seq !== mutationSeqRef.current) return;
+      if (!mountedRef.current || seq !== mutationSeqRef.current) return false;
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     } finally {
       if (seq === mutationSeqRef.current) mutatingRef.current = false;
       if (mountedRef.current) setSaving(false);
@@ -255,7 +270,24 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
       const updated = await projectConfigClient.resetOverrides(scope);
       if (!mountedRef.current || seq !== mutationSeqRef.current) return;
       loadSeqRef.current += 1;
+      const prevBaseline = configRef.current ? draftFromConfig(configRef.current) : null;
+      const nextBaseline = draftFromConfig(updated);
       setConfig(updated);
+      // U-086: 三方合并重置后的磁盘基线，既同步未改动字段消除假脏状态，又保留用户其他页签的本地未保存修改。
+      setDraft((prevDraft) => {
+        if (!prevDraft || !prevBaseline) return nextBaseline;
+        const merged: ConfigDraft = { ...nextBaseline };
+        const keys = Object.keys(nextBaseline) as Array<keyof ConfigDraft>;
+        for (const key of keys) {
+          if (prevDraft[key] !== prevBaseline[key]) {
+            (merged as unknown as Record<string, unknown>)[key] = prevDraft[key];
+          }
+        }
+        if (scope === "models" || scope === "all") {
+          merged.overwriteCustomizedShots = false;
+        }
+        return merged;
+      });
       setPendingResetScope(null);
       setNotice(
         scope === "image-avoid"
@@ -281,8 +313,6 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
   const imageAvoidOverrides = config?.overrides.imageAvoidOverrides ?? 0;
   const videoStyleOverrides = config?.overrides.videoStyleOverrides ?? 0;
   const modelOverrideTotal = imageModelOverrides + videoModelOverrides;
-
-  const hasUnsavedDraft = useMemo(() => isConfigDraftDirty(config, draft), [config, draft]);
 
   const aspectOptions = useMemo(() => {
     if (!draft) return [...ASPECT_RATIO_OPTIONS];
@@ -843,6 +873,65 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
           </>
         )}
       </FocusTrapDialog>
+
+      {closeConfirmOpen && (
+        <div
+          className="wb-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !mutating) setCloseConfirmOpen(false);
+          }}
+        >
+          <FocusTrapDialog
+            label="有未保存的修改"
+            onClose={() => {
+              if (!mutating) setCloseConfirmOpen(false);
+            }}
+            className="wb-dialog"
+            testId="project-config-close-confirm-dialog"
+          >
+            <h3>有未保存的修改</h3>
+            <p>关闭后当前未保存的配置修改将丢失。</p>
+            <div className="wb-dialog__actions">
+              <button
+                type="button"
+                className="settings-btn settings-btn--ghost"
+                disabled={mutating}
+                onClick={() => setCloseConfirmOpen(false)}
+                data-testid="project-config-close-continue"
+              >
+                继续编辑
+              </button>
+              <button
+                type="button"
+                className="settings-btn"
+                disabled={mutating}
+                onClick={() => {
+                  setCloseConfirmOpen(false);
+                  onClose();
+                }}
+                data-testid="project-config-close-discard"
+              >
+                放弃改动
+              </button>
+              <button
+                type="button"
+                className="settings-btn settings-btn--primary"
+                disabled={isReadOnly || mutating}
+                onClick={() => {
+                  void handleSave().then((savedOk) => {
+                    if (!mountedRef.current) return;
+                    setCloseConfirmOpen(false);
+                    if (savedOk) onClose();
+                  });
+                }}
+                data-testid="project-config-close-save"
+              >
+                保存并关闭
+              </button>
+            </div>
+          </FocusTrapDialog>
+        </div>
+      )}
     </div>
   );
 }

@@ -174,15 +174,35 @@
     "El modo 1 «Generar todo» admite hasta 50 elementos por lote ({0} actualmente); usa «Hacer primero 2» para ejecutar por lotes."
   ],
   [
+    "^导出目标文件或播放器正在占用资源（(.+?)）。请先关闭正在播放或打开该目录的程序后再试。$",
+    [
+      0
+    ],
+    "匯出目標檔案或播放器正在佔用資源（{0}）。請先關閉正在播放或開啟該資料夾的程式後再試。",
+    "The export destination file is in use by a player or another app ({0}). Close any program playing the file or holding the folder open and try again.",
+    "書き出し先ファイルまたはプレーヤーがリソースを使用中です（{0}）。ファイルを再生中またはフォルダを開いているアプリを閉じてから再試行してください。",
+    "Le fichier de destination d'export est utilisé par un lecteur ou une autre application ({0}). Fermez les programmes lisant ce fichier ou occupant le dossier, puis réessayez.",
+    "El archivo de destino de exportación está en uso por un reproductor u otra aplicación ({0}). Cierra los programas que reproduzcan el archivo o mantengan abierta la carpeta e inténtalo de nuevo."
+  ],
+  [
     "^导出目标文件或播放器正在占用资源(.+?)。请先关闭正在播放或打开该目录的程序后再试。$",
     [
       0
     ],
-    "匯出目標檔案或播放器正在佔用資源{0}。請先關閉正在播放或開啟該目錄的程式後再試。",
+    "匯出目標檔案或播放器正在佔用資源{0}。請先關閉正在播放或開啟該資料夾的程式後再試。",
     "The export destination file is in use by a player or another app{0}. Close any program playing the file or holding the folder open and try again.",
-    "書き出し先ファイルまたは再生アプリがリソースを占有しています{0}。該当ファイルやフォルダーを開いているアプリを閉じてから再試行してください。",
-    "Le fichier cible d'export ou un lecteur occupe actuellement la ressource{0}. Fermez tout programme lisant le fichier ou ouvrant ce dossier, puis réessayez.",
-    "El archivo de destino o un reproductor está ocupando el recurso{0}. Cierra los programas que estén reproduciendo el archivo o usando esa carpeta e inténtalo de nuevo."
+    "書き出し先ファイルまたはプレーヤーがリソースを使用中です{0}。ファイルを再生中またはフォルダを開いているアプリを閉じてから再試行してください。",
+    "Le fichier de destination d'export est utilisé par un lecteur ou une autre application{0}. Fermez les programmes lisant ce fichier ou occupant le dossier, puis réessayez.",
+    "El archivo de destino de exportación está en uso por un reproductor u otra aplicación{0}. Cierra los programas que reproduzcan el archivo o mantengan abierta la carpeta e inténtalo de nuevo."
+  ],
+  [
+    "^导出目标文件或播放器正在占用资源。请先关闭正在播放或打开该目录的程序后再试。$",
+    [],
+    "匯出目標檔案或播放器正在佔用資源。請先關閉正在播放或開啟該資料夾的程式後再試。",
+    "The export destination file is in use by a player or another app. Close any program playing the file or holding the folder open and try again.",
+    "書き出し先ファイルまたはプレーヤーがリソースを使用中です。ファイルを再生中またはフォルダを開いているアプリを閉じてから再試行してください。",
+    "Le fichier de destination d'export est utilisé par un lecteur ou une autre application. Fermez les programmes lisant ce fichier ou occupant le dossier, puis réessayez.",
+    "El archivo de destino de exportación está en uso por un reproductor u otra aplicación. Cierra los programas que reproduzcan el archivo o mantengan abierta la carpeta e inténtalo de nuevo."
   ],
   [
     "^目标平台（(.+?)）当前未挂载或未就绪，无法核查远端任务状态（严禁回退为本地模拟）。$",
@@ -196,15 +216,35 @@
     "La plataforma de destino ({0}) no está conectada o no está lista; no se puede consultar el estado de la tarea remota (se prohíbe recurrir a simulación local)."
   ],
   [
+    "^没有目标目录写入权限或被安全软件拦住（(.+?)）。请检查文件夹权限或关闭占用后再试。$",
+    [
+      0
+    ],
+    "沒有目標資料夾寫入權限或遭到安全軟體攔截（{0}）。請檢查資料夾權限或關閉佔用程式後再試。",
+    "No write permission for the target folder, or blocked by security software ({0}). Check folder permissions or close locking apps and try again.",
+    "出力先フォルダへの書き込み権限がないか、セキュリティソフトにブロックされました（{0}）。フォルダ権限を確認するか使用中のアプリを閉じて再試行してください。",
+    "Aucune autorisation d'écriture sur le dossier cible, ou blocage par un logiciel de sécurité ({0}). Vérifiez les permissions du dossier ou fermez les applications qui le verrouillent, puis réessayez.",
+    "Sin permiso de escritura en la carpeta de destino o bloqueado por software de seguridad ({0}). Revisa los permisos de la carpeta o cierra las aplicaciones que la bloquean e inténtalo de nuevo."
+  ],
+  [
     "^没有目标目录写入权限或被安全软件拦住(.+?)。请检查文件夹权限或关闭占用后再试。$",
     [
       0
     ],
-    "沒有目標目錄的寫入權限，或遭到安全軟體攔截{0}。請檢查資料夾權限或關閉佔用程式後再試。",
+    "沒有目標資料夾寫入權限或遭到安全軟體攔截{0}。請檢查資料夾權限或關閉佔用程式後再試。",
     "No write permission for the target folder, or blocked by security software{0}. Check folder permissions or close locking apps and try again.",
-    "出力先フォルダーへの書き込み権限がないか、セキュリティソフトにブロックされています{0}。フォルダー権限を確認するか、占有中のアプリを閉じて再試行してください。",
-    "Droits d'écriture absents sur le dossier cible ou blocage par un logiciel de sécurité{0}. Vérifiez les permissions du dossier ou fermez les applications qui l'utilisent, puis réessayez.",
-    "Sin permiso de escritura en la carpeta de destino o bloqueado por software de seguridad{0}. Comprueba los permisos de la carpeta o cierra las aplicaciones que la ocupan e inténtalo de nuevo."
+    "出力先フォルダへの書き込み権限がないか、セキュリティソフトにブロックされました{0}。フォルダ権限を確認するか使用中のアプリを閉じて再試行してください。",
+    "Aucune autorisation d'écriture sur le dossier cible, ou blocage par un logiciel de sécurité{0}. Vérifiez les permissions du dossier ou fermez les applications qui le verrouillent, puis réessayez.",
+    "Sin permiso de escritura en la carpeta de destino o bloqueado por software de seguridad{0}. Revisa los permisos de la carpeta o cierra las aplicaciones que la bloquean e inténtalo de nuevo."
+  ],
+  [
+    "^没有目标目录写入权限或被安全软件拦住。请检查文件夹权限或关闭占用后再试。$",
+    [],
+    "沒有目標資料夾寫入權限或遭到安全軟體攔截。請檢查資料夾權限或關閉佔用程式後再試。",
+    "No write permission for the target folder, or blocked by security software. Check folder permissions or close locking apps and try again.",
+    "出力先フォルダへの書き込み権限がないか、セキュリティソフトにブロックされました。フォルダ権限を確認するか使用中のアプリを閉じて再試行してください。",
+    "Aucune autorisation d'écriture sur le dossier cible, ou blocage par un logiciel de sécurité. Vérifiez les permissions du dossier ou fermez les applications qui le verrouillent, puis réessayez.",
+    "Sin permiso de escritura en la carpeta de destino o bloqueado por software de seguridad. Revisa los permisos de la carpeta o cierra las aplicaciones que la bloquean e inténtalo de nuevo."
   ],
   [
     "^原任务所属生成平台（(.+?)）当前未就绪，无法执行补下载（严禁回退为本地模拟）。$",
@@ -349,15 +389,35 @@
     "Esta tarea fallida ya se volvió a ejecutar (nueva tarea {0}); se impide volver a facturar el mismo registro fallido."
   ],
   [
+    "^找不到源素材或目标目录已移动（(.+?)）。请刷新顺序表核对素材状态后重试。$",
+    [
+      0
+    ],
+    "找不到來源素材或目標資料夾已移動（{0}）。請重新整理順序表核對素材狀態後重試。",
+    "Source media not found or destination folder was moved ({0}). Refresh the Sequence to verify media status and try again.",
+    "ソース素材が見つからないか、出力先フォルダが移動されました（{0}）。シーケンスを更新して素材状態を確認してから再試行してください。",
+    "Média source introuvable ou dossier cible déplacé ({0}). Actualisez la séquence pour vérifier l'état des médias et réessayez.",
+    "No se encontró el medio de origen o se movió la carpeta de destino ({0}). Actualiza la secuencia para comprobar el estado de los medios e inténtalo de nuevo."
+  ],
+  [
     "^找不到源素材或目标目录已移动(.+?)。请刷新顺序表核对素材状态后重试。$",
     [
       0
     ],
-    "找不到原始素材，或目標目錄已移動{0}。請重新整理順序表核對素材狀態後重試。",
+    "找不到來源素材或目標資料夾已移動{0}。請重新整理順序表核對素材狀態後重試。",
     "Source media not found or destination folder was moved{0}. Refresh the Sequence to verify media status and try again.",
-    "ソース素材が見つからないか、出力先フォルダーが移動されました{0}。シーケンスを更新して素材の状態を確認のうえ再試行してください。",
-    "Média source introuvable ou dossier cible déplacé{0}. Actualisez la séquence pour vérifier l'état des médias, puis réessayez.",
-    "No se encuentra el material de origen o la carpeta de destino se movió{0}. Actualiza la secuencia para comprobar el estado de los medios e inténtalo de nuevo."
+    "ソース素材が見つからないか、出力先フォルダが移動されました{0}。シーケンスを更新して素材状態を確認してから再試行してください。",
+    "Média source introuvable ou dossier cible déplacé{0}. Actualisez la séquence pour vérifier l'état des médias et réessayez.",
+    "No se encontró el medio de origen o se movió la carpeta de destino{0}. Actualiza la secuencia para comprobar el estado de los medios e inténtalo de nuevo."
+  ],
+  [
+    "^找不到源素材或目标目录已移动。请刷新顺序表核对素材状态后重试。$",
+    [],
+    "找不到來源素材或目標資料夾已移動。請重新整理順序表核對素材狀態後重試。",
+    "Source media not found or destination folder was moved. Refresh the Sequence to verify media status and try again.",
+    "ソース素材が見つからないか、出力先フォルダが移動されました。シーケンスを更新して素材状態を確認してから再試行してください。",
+    "Média source introuvable ou dossier cible déplacé. Actualisez la séquence pour vérifier l'état des médias et réessayez.",
+    "No se encontró el medio de origen o se movió la carpeta de destino. Actualiza la secuencia para comprobar el estado de los medios e inténtalo de nuevo."
   ],
   [
     "^候选文件读取不到，不能打审核标记：(.+?)（无新媒体不标画面已通过）。$",
@@ -384,15 +444,35 @@
     "El límite requerido por la última cotización de Dreamina ({0} {1}) supera el límite aprobado ({2}). Vuelve a confirmar la cotización."
   ],
   [
+    "^磁盘空间不足，无法写入导出文件（(.+?)）。请清理该磁盘可用空间后重试。$",
+    [
+      0
+    ],
+    "磁碟空間不足，無法寫入匯出檔案（{0}）。請清理該磁碟可用空間後重試。",
+    "Insufficient disk space to write export file ({0}). Free up space on that drive and try again.",
+    "ディスク容量が不足しているため書き出しファイルを保存できません（{0}）。空き容量を確保して再試行してください。",
+    "Espace disque insuffisant pour écrire le fichier d'export ({0}). Libérez de l'espace sur ce disque et réessayez.",
+    "Espacio en disco insuficiente para escribir el archivo de exportación ({0}). Libera espacio en esa unidad e inténtalo de nuevo."
+  ],
+  [
     "^磁盘空间不足，无法写入导出文件(.+?)。请清理该磁盘可用空间后重试。$",
     [
       0
     ],
-    "磁碟空間不足，無法寫入匯出檔案{0}。請清理該磁碟的可用空間後重試。",
+    "磁碟空間不足，無法寫入匯出檔案{0}。請清理該磁碟可用空間後重試。",
     "Insufficient disk space to write export file{0}. Free up space on that drive and try again.",
-    "ディスク空き容量が不足しているため、書き出しファイル{0}を作成できません。ドライブの空き容量を確保してから再試行してください。",
+    "ディスク容量が不足しているため書き出しファイルを保存できません{0}。空き容量を確保して再試行してください。",
     "Espace disque insuffisant pour écrire le fichier d'export{0}. Libérez de l'espace sur ce disque et réessayez.",
     "Espacio en disco insuficiente para escribir el archivo de exportación{0}. Libera espacio en esa unidad e inténtalo de nuevo."
+  ],
+  [
+    "^磁盘空间不足，无法写入导出文件。请清理该磁盘可用空间后重试。$",
+    [],
+    "磁碟空間不足，無法寫入匯出檔案。請清理該磁碟可用空間後重試。",
+    "Insufficient disk space to write export file. Free up space on that drive and try again.",
+    "ディスク容量が不足しているため書き出しファイルを保存できません。空き容量を確保して再試行してください。",
+    "Espace disque insuffisant pour écrire le fichier d'export. Libérez de l'espace sur ce disque et réessayez.",
+    "Espacio en disco insuficiente para escribir el archivo de exportación. Libera espacio en esa unidad e inténtalo de nuevo."
   ],
   [
     "^目标生成平台「(.+?)」当前未就绪或未挂载，已拒绝降级执行模拟任务。$",
@@ -710,16 +790,39 @@
     "La propuesta {0} tiene el estado {1}; solo se pueden añadir comentarios a propuestas pendientes."
   ],
   [
+    "^已重拼 (.+?) 份总单并刷新对比（其中 (.+?) 份与当前基准完全一致），核对后请点击「保留」确认$",
+    [
+      0,
+      1
+    ],
+    "已重組 {0} 份總表並重新整理比對（其中 {1} 份與目前基準完全一致），核對後請點擊「保留」確認",
+    "Rebuilt {0, plural, one {# master sheet} other {# master sheets}} and refreshed diff ({1} matching current baseline). Review and click \"Keep\" to confirm.",
+    "まとめシート {0} 件を再生成し差分を更新しました（うち {1} 件は現行ベースラインと完全一致）。確認後「保持」をクリックしてください。",
+    "{0, plural, one {# feuille récapitulative reconstruite} other {# feuilles récapitulatives reconstruites}} et diff actualisé ({1} conforme à la référence actuelle). Vérifiez puis cliquez sur « Conserver ».",
+    "{0, plural, one {# hoja maestra reconstruida} other {# hojas maestras reconstruidas}} y diferencias actualizadas ({1} coinciden con la línea base actual). Revisa y haz clic en «Conservar» para confirmar."
+  ],
+  [
     "^已重拼 (.+?) 份总单并刷新对比(.+?)，核对后请点击「保留」确认$",
     [
       0,
       1
     ],
-    "已重新彙整 {0} 份總表並重新整理比對{1}，核對後請點擊「保留」確認",
+    "已重組 {0} 份總表並重新整理比對{1}，核對後請點擊「保留」確認",
     "Rebuilt {0, plural, one {# master sheet} other {# master sheets}} and refreshed diff{1}. Review and click \"Keep\" to confirm.",
-    "総覧 {0} 件を再構成して比較を更新しました{1}。確認後「保持」をクリックして確定してください。",
-    "{0, plural, one {# feuille globale reconstruite} other {# feuilles globales reconstruites}} et diff actualisé{1}. Vérifiez puis cliquez sur « Conserver » pour confirmer.",
-    "{0, plural, one {# hoja maestra reconstruida} other {# hojas maestras reconstruidas}} y comparativa actualizada{1}. Revisa y haz clic en «Conservar» para confirmar."
+    "まとめシート {0} 件を再生成し差分を更新しました{1}。確認後「保持」をクリックしてください。",
+    "{0, plural, one {# feuille récapitulative reconstruite} other {# feuilles récapitulatives reconstruites}} et diff actualisé{1}. Vérifiez puis cliquez sur « Conserver ».",
+    "{0, plural, one {# hoja maestra reconstruida} other {# hojas maestras reconstruidas}} y diferencias actualizadas{1}. Revisa y haz clic en «Conservar» para confirmar."
+  ],
+  [
+    "^已重拼 (.+?) 份总单并刷新对比，核对后请点击「保留」确认$",
+    [
+      0
+    ],
+    "已重組 {0} 份總表並重新整理比對，核對後請點擊「保留」確認",
+    "Rebuilt {0, plural, one {# master sheet} other {# master sheets}} and refreshed diff. Review and click \"Keep\" to confirm.",
+    "まとめシート {0} 件を再生成し差分を更新しました。確認後「保持」をクリックしてください。",
+    "{0, plural, one {# feuille récapitulative reconstruite} other {# feuilles récapitulatives reconstruites}} et diff actualisé. Vérifiez puis cliquez sur « Conserver ».",
+    "{0, plural, one {# hoja maestra reconstruida} other {# hojas maestras reconstruidas}} y diferencias actualizadas. Revisa y haz clic en «Conservar» para confirmar."
   ],
   [
     "^(.+?) 为系统自动生成的只读总表，不允许直接提出修改提案。(.+)$",
@@ -728,10 +831,21 @@
       1
     ],
     "{0} 為系統自動產生的唯讀總表，不允許直接提出修改提案。{1}",
-    "{0} is a system-generated read-only summary table; direct proposals are not allowed.{1}",
-    "{0} はシステムが自動生成する読み取り専用の一覧表のため、直接の修正提案はできません。{1}",
-    "{0} est un tableau récapitulatif généré automatiquement en lecture seule ; aucune proposition directe n'est autorisée.{1}",
-    "{0} es una tabla resumen de solo lectura generada por el sistema; no se permiten propuestas directas.{1}"
+    "{0} is a system-generated read-only summary table; direct proposals are not allowed. {1}",
+    "{0} はシステムが自動生成した読み取り専用のまとめ表のため、直接修正提案はできません。{1}",
+    "{0} est un tableau récapitulatif en lecture seule généré par le système ; les propositions directes sont interdites. {1}",
+    "{0} es una tabla resumen de solo lectura generada por el sistema; no se permiten propuestas directas. {1}"
+  ],
+  [
+    "^(.+?) 为系统自动生成的只读总表，不允许直接提出修改提案。$",
+    [
+      0
+    ],
+    "{0} 為系統自動產生的唯讀總表，不允許直接提出修改提案。",
+    "{0} is a system-generated read-only summary table; direct proposals are not allowed.",
+    "{0} はシステムが自動生成した読み取り専用のまとめ表のため、直接修正提案はできません。",
+    "{0} est un tableau récapitulatif en lecture seule généré par le système ; les propositions directes sont interdites.",
+    "{0} es una tabla resumen de solo lectura generada por el sistema; no se permiten propuestas directas."
   ],
   [
     "^检查更新失败（服务端返回 HTTP (.+?)），可稍后再试。$",
@@ -1234,6 +1348,17 @@
     "{0} · Cambió el fotograma clave o el guion gráfico; revisa el prompt de video"
   ],
   [
+    "^已建工单 (.+?)，已写入 待返修批注\\.md，请点击下方复制$",
+    [
+      0
+    ],
+    "已建立工單 {0}，已寫入 待返修批注.md，請點擊下方複製",
+    "Ticket {0} created and written to 待返修批注.md — click below to copy.",
+    "チケット {0} を作成し 待返修批注.md に書き込みました。下からコピーしてください。",
+    "Ticket {0} créé et écrit dans 待返修批注.md — cliquez ci-dessous pour copier.",
+    "Ticket {0} creado y escrito en 待返修批注.md; haz clic abajo para copiar."
+  ],
+  [
     "^(.+?)已写入 待返修批注\\.md，请点击下方复制$",
     [
       0
@@ -1242,7 +1367,16 @@
     "{0}Written to 待返修批注.md — click below to copy.",
     "{0}待返修批注.md に書き込みました。下からコピーしてください。",
     "{0}Écrit dans 待返修批注.md — cliquez ci-dessous pour copier.",
-    "{0}Escrito en 待返修批注.md — haz clic abajo para copiar."
+    "{0}Escrito en 待返修批注.md; haz clic abajo para copiar."
+  ],
+  [
+    "^已写入 待返修批注\\.md，请点击下方复制$",
+    [],
+    "已寫入 待返修批注.md，請點擊下方複製",
+    "Written to 待返修批注.md — click below to copy.",
+    "待返修批注.md に書き込みました。下からコピーしてください。",
+    "Écrit dans 待返修批注.md — cliquez ci-dessous pour copier.",
+    "Escrito en 待返修批注.md; haz clic abajo para copiar."
   ],
   [
     "^(.+?)，三视图设定，统一角色外观与服装特征。$",
@@ -1339,6 +1473,22 @@
     "El punto de entrada de recorte en {0} debe ser anterior al punto de salida ({1} s ≥ {2} s)."
   ],
   [
+    "^(.+?) 笔 · 估算 (.+?) 点（真实 (.+?) · 模拟 (.+?)） · 实扣 (.+?) 点 · 未知 (.+?) 笔$",
+    [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "{0} 筆 · 估算 {1} 點（真實 {2} · 模擬 {3}） · 實扣 {4} 點 · 未知 {5} 筆",
+    "{0, plural, one {# run} other {# runs}} · Est. {1} credits (Real {2} · Sim {3}) · Billed {4} credits · {5} unknown",
+    "{0} 件 · 推定 {1} クレジット（実課金 {2} · 模擬 {3}） · 実消費 {4} クレジット · 不明 {5} 件",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits (Réel {2} · Sim {3}) · Facturé {4} crédits · {5} inconnu(s)",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos (Real {2} · Sim {3}) · Cobrado {4} créditos · {5} sin confirmar"
+  ],
+  [
     "^(.+?) 笔 · 估算 (.+?) 点（真实 (.+?) · 模拟 (.+?)） · 实扣 (.+?) 点(.+)$",
     [
       0,
@@ -1350,9 +1500,24 @@
     ],
     "{0} 筆 · 估算 {1} 點（真實 {2} · 模擬 {3}） · 實扣 {4} 點{5}",
     "{0, plural, one {# run} other {# runs}} · Est. {1} credits (Real {2} · Sim {3}) · Billed {4} credits{5}",
-    "{0} 件 · 推定 {1} クレジット（実実行 {2} · シミュレーション {3}） · 実消費 {4} クレジット{5}",
-    "{0, plural, one {# opération} other {# opérations}} · Estimé {1} crédits (Réel {2} · Sim. {3}) · Facturé {4} crédits{5}",
-    "{0, plural, one {# registro} other {# registros}} · Estimado {1} créditos (Real {2} · Sim. {3}) · Cobrado {4} créditos{5}"
+    "{0} 件 · 推定 {1} クレジット（実課金 {2} · 模擬 {3}） · 実消費 {4} クレジット{5}",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits (Réel {2} · Sim {3}) · Facturé {4} crédits{5}",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos (Real {2} · Sim {3}) · Cobrado {4} créditos{5}"
+  ],
+  [
+    "^(.+?) 笔 · 估算 (.+?) 点（真实 (.+?) · 模拟 (.+?)） · 实扣 (.+?) 点$",
+    [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "{0} 筆 · 估算 {1} 點（真實 {2} · 模擬 {3}） · 實扣 {4} 點",
+    "{0, plural, one {# run} other {# runs}} · Est. {1} credits (Real {2} · Sim {3}) · Billed {4} credits",
+    "{0} 件 · 推定 {1} クレジット（実課金 {2} · 模擬 {3}） · 実消費 {4} クレジット",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits (Réel {2} · Sim {3}) · Facturé {4} crédits",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos (Real {2} · Sim {3}) · Cobrado {4} créditos"
   ],
   [
     "^已超 1000 字（当前 (.+?) 字），建议精简$",
@@ -1469,6 +1634,17 @@
     "- Orden de carga {0} ({{{1} {2}}}): @{3} ({4})"
   ],
   [
+    "^已建工单 (.+?)，已写入 待返修批注\\.md，已复制指令$",
+    [
+      0
+    ],
+    "已建立工單 {0}，已寫入 待返修批注.md，已複製指令",
+    "Ticket {0} created and written to 待返修批注.md — instructions copied.",
+    "チケット {0} を作成し 待返修批注.md に書き込み、指示をコピーしました。",
+    "Ticket {0} créé et écrit dans 待返修批注.md — instructions copiées.",
+    "Ticket {0} creado y escrito en 待返修批注.md; instrucciones copiadas."
+  ],
+  [
     "^(.+?)已写入 待返修批注\\.md，已复制指令$",
     [
       0
@@ -1477,7 +1653,16 @@
     "{0}Written to 待返修批注.md — instructions copied.",
     "{0}待返修批注.md に書き込み、指示をコピーしました。",
     "{0}Écrit dans 待返修批注.md — instructions copiées.",
-    "{0}Escrito en 待返修批注.md — instrucciones copiadas."
+    "{0}Escrito en 待返修批注.md; instrucciones copiadas."
+  ],
+  [
+    "^已写入 待返修批注\\.md，已复制指令$",
+    [],
+    "已寫入 待返修批注.md，已複製指令",
+    "Written to 待返修批注.md — instructions copied.",
+    "待返修批注.md に書き込み、指示をコピーしました。",
+    "Écrit dans 待返修批注.md — instructions copiées.",
+    "Escrito en 待返修批注.md; instrucciones copiadas."
   ],
   [
     "^已局部保留（留 (.+?) / 撤 (.+?)）并已刷新关联$",
@@ -1962,31 +2147,94 @@
     "Error al leer el archivo de destino: {0} ({1})."
   ],
   [
+    "^已改名为「(.+?)」，更新 (.+?) 个文件，跳过同名 (.+?) 处$",
+    [
+      0,
+      1,
+      2
+    ],
+    "已改名為「{0}」，更新 {1} 個檔案，跳過同名 {2} 處",
+    "Renamed to \"{0}\", updated {1, plural, one {# file} other {# files}}, skipped {2, plural, one {# namesake match} other {# namesake matches}}",
+    "「{0}」に名称変更し、{1} 件のファイルを更新しました（同名 {2} 箇所をスキップ）",
+    "Renommé en « {0} », {1, plural, one {# fichier mis à jour} other {# fichiers mis à jour}}, {2, plural, one {# homonyme ignoré} other {# homonymes ignorés}}",
+    "Renombrado a «{0}», {1, plural, one {# archivo actualizado} other {# archivos actualizados}}, {2, plural, one {# homónimo omitido} other {# homónimos omitidos}}"
+  ],
+  [
     "^已改名为「(.+?)」，更新 (.+?) 个文件(.+)$",
     [
       0,
       1,
       2
     ],
-    "已更名為「{0}」，更新 {1} 個檔案{2}",
+    "已改名為「{0}」，更新 {1} 個檔案{2}",
     "Renamed to \"{0}\", updated {1, plural, one {# file} other {# files}}{2}",
-    "「{0}」に改名し、{1} ファイルを更新{2}",
+    "「{0}」に名称変更し、{1} 件のファイルを更新しました{2}",
     "Renommé en « {0} », {1, plural, one {# fichier mis à jour} other {# fichiers mis à jour}}{2}",
     "Renombrado a «{0}», {1, plural, one {# archivo actualizado} other {# archivos actualizados}}{2}"
   ],
   [
-    "^- 执行模型 / 规格：(.+?)（(.+?)） · (.+?)(.+)$",
+    "^已改名为「(.+?)」，更新 (.+?) 个文件$",
+    [
+      0,
+      1
+    ],
+    "已改名為「{0}」，更新 {1} 個檔案",
+    "Renamed to \"{0}\", updated {1, plural, one {# file} other {# files}}",
+    "「{0}」に名称変更し、{1} 件のファイルを更新しました",
+    "Renommé en « {0} », {1, plural, one {# fichier mis à jour} other {# fichiers mis à jour}}",
+    "Renombrado a «{0}», {1, plural, one {# archivo actualizado} other {# archivos actualizados}}"
+  ],
+  [
+    "^- 执行模型 / 规格：(.+?)（(.+?)） · (.+?) · 目标 (.+?) 秒$",
     [
       0,
       1,
       2,
       3
     ],
-    "- 執行模型 / 規格：{0}（{1}） · {2}{3}",
-    "- Model / Spec: {0} ({1}) · {2}{3}",
-    "- 実行モデル / 仕様：{0}（{1}） · {2}{3}",
-    "- Modèle / Spécification : {0} ({1}) · {2}{3}",
-    "- Modelo / Especificación: {0} ({1}) · {2}{3}"
+    "- 執行模型 / 規格：{0}（{1}） · {2} · 目標 {3} 秒",
+    "- Model / Spec: {0} ({1}) · {2} · Target {3}s",
+    "- 実行モデル / 仕様：{0}（{1}） · {2} · 目標 {3}秒",
+    "- Modèle / Spécification : {0} ({1}) · {2} · Cible {3} s",
+    "- Modelo / Especificación: {0} ({1}) · {2} · Objetivo {3} s"
+  ],
+  [
+    "^- 执行模型 / 规格：(.+?)（(.+?)） · (.+)$",
+    [
+      0,
+      1,
+      2
+    ],
+    "- 執行模型 / 規格：{0}（{1}） · {2}",
+    "- Model / Spec: {0} ({1}) · {2}",
+    "- 実行モデル / 仕様：{0}（{1}） · {2}",
+    "- Modèle / Spécification : {0} ({1}) · {2}",
+    "- Modelo / Especificación: {0} ({1}) · {2}"
+  ],
+  [
+    "^- 执行模型 / 规格：(.+?) · (.+?) · 目标 (.+?) 秒$",
+    [
+      0,
+      1,
+      2
+    ],
+    "- 執行模型 / 規格：{0} · {1} · 目標 {2} 秒",
+    "- Model / Spec: {0} · {1} · Target {2}s",
+    "- 実行モデル / 仕様：{0} · {1} · 目標 {2}秒",
+    "- Modèle / Spécification : {0} · {1} · Cible {2} s",
+    "- Modelo / Especificación: {0} · {1} · Objetivo {2} s"
+  ],
+  [
+    "^- 执行模型 / 规格：(.+?) · (.+)$",
+    [
+      0,
+      1
+    ],
+    "- 執行模型 / 規格：{0} · {1}",
+    "- Model / Spec: {0} · {1}",
+    "- 実行モデル / 仕様：{0} · {1}",
+    "- Modèle / Spécification : {0} · {1}",
+    "- Modelo / Especificación: {0} · {1}"
   ],
   [
     "^第 1 步策划文档 (.+?) 已保存变更$",
@@ -2321,6 +2569,18 @@
     "Cambiar ajuste de encuadre (actual: {0})"
   ],
   [
+    "^已撤销 (.+?) 份并已刷新关联，已自动重开工单 (.+)$",
+    [
+      0,
+      1
+    ],
+    "已撤銷 {0} 份並已重新整理關聯，已自動重開工單 {1}",
+    "Reverted {0, plural, one {# file} other {# files}} and refreshed references; reopened tickets {1}",
+    "{0} 件を取り消し関連を更新しました（チケット {1} を自動再オープン）",
+    "{0, plural, one {# fichier annulé} other {# fichiers annulés}} et références actualisées ; tickets rouverts : {1}",
+    "{0, plural, one {# archivo revertido} other {# archivos revertidos}} y referencias actualizadas; tickets reabiertos: {1}"
+  ],
+  [
     "^已撤销 (.+?) 份并已刷新关联(.+)$",
     [
       0,
@@ -2328,21 +2588,67 @@
     ],
     "已撤銷 {0} 份並已重新整理關聯{1}",
     "Reverted {0, plural, one {# file} other {# files}} and refreshed references{1}",
-    "{0} 件を元に戻し、関連を更新しました{1}",
+    "{0} 件を取り消し関連を更新しました{1}",
     "{0, plural, one {# fichier annulé} other {# fichiers annulés}} et références actualisées{1}",
     "{0, plural, one {# archivo revertido} other {# archivos revertidos}} y referencias actualizadas{1}"
   ],
   [
-    "^已识别 FFmpeg (.+?)(.+?)。$",
+    "^已撤销 (.+?) 份并已刷新关联$",
+    [
+      0
+    ],
+    "已撤銷 {0} 份並已重新整理關聯",
+    "Reverted {0, plural, one {# file} other {# files}} and refreshed references",
+    "{0} 件を取り消し関連を更新しました",
+    "{0, plural, one {# fichier annulé} other {# fichiers annulés}} et références actualisées",
+    "{0, plural, one {# archivo revertido} other {# archivos revertidos}} y referencias actualizadas"
+  ],
+  [
+    "^已识别 FFmpeg (.+?)（纯 LGPL 配置）。$",
+    [
+      0
+    ],
+    "已辨識 FFmpeg {0}（純 LGPL 設定）。",
+    "Detected FFmpeg {0} (pure LGPL build).",
+    "FFmpeg {0}（純粋 LGPL ビルド）を検出しました。",
+    "FFmpeg {0} détecté (build LGPL pur).",
+    "FFmpeg {0} detectado (compilación LGPL pura)."
+  ],
+  [
+    "^已识别 FFmpeg (.+?)（(.+?)）。$",
     [
       0,
       1
     ],
-    "已辨識 FFmpeg {0}{1}。",
-    "Detected FFmpeg {0}{1}.",
-    "FFmpeg {0}{1} を検出しました。",
-    "FFmpeg {0}{1} détecté.",
-    "Se detectó FFmpeg {0}{1}."
+    "已辨識 FFmpeg {0}（{1}）。",
+    "Detected FFmpeg {0} ({1}).",
+    "FFmpeg {0}（{1}）を検出しました。",
+    "FFmpeg {0} détecté ({1}).",
+    "FFmpeg {0} detectado ({1})."
+  ],
+  [
+    "^已识别 FFmpeg (.+?)。$",
+    [
+      0
+    ],
+    "已辨識 FFmpeg {0}。",
+    "Detected FFmpeg {0}.",
+    "FFmpeg {0} を検出しました。",
+    "FFmpeg {0} détecté.",
+    "FFmpeg {0} detectado."
+  ],
+  [
+    "^(.+?) 笔 · 模拟 (.+?) 点（不扣费） · 未知 (.+?) 笔$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0} 筆 · 模擬 {1} 點（不扣費） · 未知 {2} 筆",
+    "{0, plural, one {# run} other {# runs}} · Simulated {1} credits (no charge) · {2} unknown",
+    "{0} 件 · 模擬 {1} クレジット（課金なし） · 不明 {2} 件",
+    "{0, plural, one {# tâche} other {# tâches}} · Simulation {1} crédits (gratuit) · {2} inconnu(s)",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Simulación {1} créditos (sin cargo) · {2} sin confirmar"
   ],
   [
     "^(.+?) 笔 · 模拟 (.+?) 点（不扣费）(.+)$",
@@ -2351,11 +2657,23 @@
       1,
       2
     ],
-    "{0} 筆 · 模擬 {1} 點（不計費）{2}",
+    "{0} 筆 · 模擬 {1} 點（不扣費）{2}",
     "{0, plural, one {# run} other {# runs}} · Simulated {1} credits (no charge){2}",
-    "{0} 件 · シミュレーション {1} クレジット（課金なし）{2}",
-    "{0, plural, one {# opération} other {# opérations}} · Simulation {1} crédits (sans frais){2}",
-    "{0, plural, one {# registro} other {# registros}} · Simulación {1} créditos (sin costo){2}"
+    "{0} 件 · 模擬 {1} クレジット（課金なし）{2}",
+    "{0, plural, one {# tâche} other {# tâches}} · Simulation {1} crédits (gratuit){2}",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Simulación {1} créditos (sin cargo){2}"
+  ],
+  [
+    "^(.+?) 笔 · 模拟 (.+?) 点（不扣费）$",
+    [
+      0,
+      1
+    ],
+    "{0} 筆 · 模擬 {1} 點（不扣費）",
+    "{0, plural, one {# run} other {# runs}} · Simulated {1} credits (no charge)",
+    "{0} 件 · 模擬 {1} クレジット（課金なし）",
+    "{0, plural, one {# tâche} other {# tâches}} · Simulation {1} crédits (gratuit)",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Simulación {1} créditos (sin cargo)"
   ],
   [
     "^图片发片提示词总单 · (.+)$",
@@ -2415,18 +2733,6 @@
     "{0, plural, one {# cambio aplicado} other {# cambios aplicados}}, {1} sin aplicar"
   ],
   [
-    "^已导入 (.+?) 个素材至「(.+?)」$",
-    [
-      0,
-      1
-    ],
-    "已匯入 {0} 個素材至「{1}」",
-    "Imported {0, plural, one {# asset} other {# assets}} to \"{1}\"",
-    "「{1}」にアセット {0} 件をインポートしました",
-    "{0, plural, one {# actif importé} other {# actifs importés}} dans « {1} »",
-    "{0, plural, one {# activo importado} other {# activos importados}} en «{1}»"
-  ],
-  [
     "^已导入 (.+?) 张参考图（(.+?)）$",
     [
       0,
@@ -2439,6 +2745,20 @@
     "{0, plural, one {# imagen de referencia importada} other {# imágenes de referencia importadas}} ({1})"
   ],
   [
+    "^(.+?) 笔 · 预估 (.+?) 点 · 实扣 (.+?) 点 · 未知 (.+?) 笔$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "{0} 筆 · 預估 {1} 點 · 實扣 {2} 點 · 未知 {3} 筆",
+    "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits · {3} unknown",
+    "{0} 件 · 見積 {1} クレジット · 実消費 {2} クレジット · 不明 {3} 件",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits · Facturé {2} crédits · {3} inconnu(s)",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos · Cobrado {2} créditos · {3} sin confirmar"
+  ],
+  [
     "^(.+?) 笔 · 预估 (.+?) 点 · 实扣 (.+?) 点(.+)$",
     [
       0,
@@ -2448,9 +2768,65 @@
     ],
     "{0} 筆 · 預估 {1} 點 · 實扣 {2} 點{3}",
     "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits{3}",
-    "{0} 件 · 予測 {1} クレジット · 実消費 {2} クレジット{3}",
-    "{0, plural, one {# opération} other {# opérations}} · Prévu {1} crédits · Facturé {2} crédits{3}",
-    "{0, plural, one {# registro} other {# registros}} · Previsto {1} créditos · Cobrado {2} créditos{3}"
+    "{0} 件 · 見積 {1} クレジット · 実消費 {2} クレジット{3}",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits · Facturé {2} crédits{3}",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos · Cobrado {2} créditos{3}"
+  ],
+  [
+    "^(.+?) 笔 · 预估 (.+?) 点 · 实扣 (.+?) 点$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0} 筆 · 預估 {1} 點 · 實扣 {2} 點",
+    "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits",
+    "{0} 件 · 見積 {1} クレジット · 実消費 {2} クレジット",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits · Facturé {2} crédits",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos · Cobrado {2} créditos"
+  ],
+  [
+    "^(.+?) 笔 · 估算 (.+?) 点 · 实扣 (.+?) 点（历史模拟 (.+?) 点） · 未知 (.+?) 笔$",
+    [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "{0} 筆 · 估算 {1} 點 · 實扣 {2} 點（歷史模擬 {3} 點） · 未知 {4} 筆",
+    "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits (Historical sim {3} credits) · {4} unknown",
+    "{0} 件 · 推定 {1} クレジット · 実消費 {2} クレジット（過去模擬 {3} クレジット） · 不明 {4} 件",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits · Facturé {2} crédits (Sim. historique {3} crédits) · {4} inconnu(s)",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos · Cobrado {2} créditos (Sim. histórica {3} créditos) · {4} sin confirmar"
+  ],
+  [
+    "^(.+?) 笔 · 估算 (.+?) 点 · 实扣 (.+?) 点（历史模拟 (.+?) 点）$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "{0} 筆 · 估算 {1} 點 · 實扣 {2} 點（歷史模擬 {3} 點）",
+    "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits (Historical sim {3} credits)",
+    "{0} 件 · 推定 {1} クレジット · 実消費 {2} クレジット（過去模擬 {3} クレジット）",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits · Facturé {2} crédits (Sim. historique {3} crédits)",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos · Cobrado {2} créditos (Sim. histórica {3} créditos)"
+  ],
+  [
+    "^(.+?) 笔 · 估算 (.+?) 点 · 实扣 (.+?) 点 · 未知 (.+?) 笔$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "{0} 筆 · 估算 {1} 點 · 實扣 {2} 點 · 未知 {3} 筆",
+    "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits · {3} unknown",
+    "{0} 件 · 推定 {1} クレジット · 実消費 {2} クレジット · 不明 {3} 件",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits · Facturé {2} crédits · {3} inconnu(s)",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos · Cobrado {2} créditos · {3} sin confirmar"
   ],
   [
     "^(.+?) 笔 · 估算 (.+?) 点 · 实扣 (.+?) 点(.+)$",
@@ -2463,8 +2839,21 @@
     "{0} 筆 · 估算 {1} 點 · 實扣 {2} 點{3}",
     "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits{3}",
     "{0} 件 · 推定 {1} クレジット · 実消費 {2} クレジット{3}",
-    "{0, plural, one {# opération} other {# opérations}} · Estimé {1} crédits · Facturé {2} crédits{3}",
-    "{0, plural, one {# registro} other {# registros}} · Estimado {1} créditos · Cobrado {2} créditos{3}"
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits · Facturé {2} crédits{3}",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos · Cobrado {2} créditos{3}"
+  ],
+  [
+    "^(.+?) 笔 · 估算 (.+?) 点 · 实扣 (.+?) 点$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0} 筆 · 估算 {1} 點 · 實扣 {2} 點",
+    "{0, plural, one {# run} other {# runs}} · Est. {1} credits · Billed {2} credits",
+    "{0} 件 · 推定 {1} クレジット · 実消費 {2} クレジット",
+    "{0, plural, one {# tâche} other {# tâches}} · Est. {1} crédits · Facturé {2} crédits",
+    "{0, plural, one {# ejecución} other {# ejecuciones}} · Est. {1} créditos · Cobrado {2} créditos"
   ],
   [
     "^已移入回收站 (.+?) 个文件$",
@@ -2536,17 +2925,64 @@
     "Error en la nueva comprobación del ancla ({0}): {1}"
   ],
   [
-    "^已导入 (.+?) 个素材至暗房(.+?)(.+)$",
+    "^已导入 (.+?) 个素材至暗房，重复 (.+?) 个，去重跳过 (.+?) 个$",
     [
       0,
       1,
       2
     ],
-    "已匯入 {0} 個素材至暗房{1}{2}",
-    "Imported {0, plural, one {# asset} other {# assets}} to Darkroom{1}{2}",
-    "暗室セレクトにアセット {0} 件をインポート{1}{2}",
-    "{0, plural, one {# actif importé} other {# actifs importés}} dans la Chambre noire{1}{2}",
-    "{0, plural, one {# activo importado} other {# activos importados}} al Cuarto oscuro{1}{2}"
+    "已匯入 {0} 個素材至暗房，重複 {1} 個，去重跳過 {2} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Darkroom, {1} duplicate, {2} skipped as duplicate",
+    "暗室へ素材を {0} 件読み込みました（重複 {1} 件、重複スキップ {2} 件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans la chambre noire, {1} doublon(s), {2} ignoré(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} al cuarto oscuro, {1} duplicado(s), {2} omitido(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至暗房，重复 (.+?) 个$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至暗房，重複 {1} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Darkroom, {1} duplicate",
+    "暗室へ素材を {0} 件読み込みました（重複 {1} 件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans la chambre noire, {1} doublon(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} al cuarto oscuro, {1} duplicado(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至暗房，去重跳过 (.+?) 个$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至暗房，去重跳過 {1} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Darkroom, {1} skipped as duplicate",
+    "暗室へ素材を {0} 件読み込みました（重複スキップ {1} 件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans la chambre noire, {1} doublon(s) ignoré(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} al cuarto oscuro, {1} duplicado(s) omitido(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至暗房(.+)$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至暗房{1}",
+    "Imported {0, plural, one {# asset} other {# assets}} to Darkroom{1}",
+    "暗室へ素材を {0} 件読み込みました{1}",
+    "{0, plural, one {# média importé} other {# médias importés}} dans la chambre noire{1}",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} al cuarto oscuro{1}"
+  ],
+  [
+    "^已导入 (.+?) 个素材至暗房$",
+    [
+      0
+    ],
+    "已匯入 {0} 個素材至暗房",
+    "Imported {0, plural, one {# asset} other {# assets}} to Darkroom",
+    "暗室へ素材を {0} 件読み込みました",
+    "{0, plural, one {# média importé} other {# médias importés}} dans la chambre noire",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} al cuarto oscuro"
   ],
   [
     "^已标记 v(.+?)c(.+?) 为「(.+?)」$",
@@ -2842,6 +3278,19 @@
     "Plano-{0} {1} · Fotograma clave {2}"
   ],
   [
+    "^计划 (.+?)s · 生成 (.+?)s · 差 (.+?)s$",
+    [
+      0,
+      1,
+      2
+    ],
+    "計畫 {0}s · 生成 {1}s · 差 {2}s",
+    "Planned {0}s · Gen {1}s · Diff {2}s",
+    "予定 {0}s · 生成 {1}s · 差 {2}s",
+    "Prévu {0} s · Généré {1} s · Écart {2} s",
+    "Planificado {0} s · Generado {1} s · Dif. {2} s"
+  ],
+  [
     "^计划 (.+?)s · 生成 (.+?)s(.+)$",
     [
       0,
@@ -2850,9 +3299,21 @@
     ],
     "計畫 {0}s · 生成 {1}s{2}",
     "Planned {0}s · Gen {1}s{2}",
-    "計画 {0}秒 · 生成 {1}秒{2}",
+    "予定 {0}s · 生成 {1}s{2}",
     "Prévu {0} s · Généré {1} s{2}",
-    "Planeado {0} s · Generado {1} s{2}"
+    "Planificado {0} s · Generado {1} s{2}"
+  ],
+  [
+    "^计划 (.+?)s · 生成 (.+?)s$",
+    [
+      0,
+      1
+    ],
+    "計畫 {0}s · 生成 {1}s",
+    "Planned {0}s · Gen {1}s",
+    "予定 {0}s · 生成 {1}s",
+    "Prévu {0} s · Généré {1} s",
+    "Planificado {0} s · Generado {1} s"
   ],
   [
     "^总 #话题 (.+?) / 60$",
@@ -3247,30 +3708,136 @@
     "Comparar candidata v{0}c{1}"
   ],
   [
-    "^已导入 (.+?) 个素材(.+?)(.+)$",
+    "^已导入 (.+?) 个素材，重复 (.+?) 个，去重跳过 (.+?) 个$",
     [
       0,
       1,
       2
     ],
-    "已匯入 {0} 個素材{1}{2}",
-    "Imported {0, plural, one {# asset} other {# assets}}{1}{2}",
-    "アセット {0} 件をインポート{1}{2}",
-    "{0, plural, one {# actif importé} other {# actifs importés}}{1}{2}",
-    "{0, plural, one {# activo importado} other {# activos importados}}{1}{2}"
+    "已匯入 {0} 個素材，重複 {1} 個，去重跳過 {2} 個",
+    "Imported {0, plural, one {# asset} other {# assets}}, {1} duplicate, {2} skipped as duplicate",
+    "素材を {0} 件読み込みました（重複 {1} 件、重複スキップ {2} 件）",
+    "{0, plural, one {# média importé} other {# médias importés}}, {1} doublon(s), {2} ignoré(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}}, {1} duplicado(s), {2} omitido(s)"
   ],
   [
-    "^已收编 (.+?) 份文档(.+?)(.+)$",
+    "^已导入 (.+?) 个素材，重复 (.+?) 个$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材，重複 {1} 個",
+    "Imported {0, plural, one {# asset} other {# assets}}, {1} duplicate",
+    "素材を {0} 件読み込みました（重複 {1} 件）",
+    "{0, plural, one {# média importé} other {# médias importés}}, {1} doublon(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}}, {1} duplicado(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材，去重跳过 (.+?) 个$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材，去重跳過 {1} 個",
+    "Imported {0, plural, one {# asset} other {# assets}}, {1} skipped as duplicate",
+    "素材を {0} 件読み込みました（重複スキップ {1} 件）",
+    "{0, plural, one {# média importé} other {# médias importés}}, {1} doublon(s) ignoré(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}}, {1} duplicado(s) omitido(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至「(.+?)」$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至「{1}」",
+    "Imported {0, plural, one {# asset} other {# assets}} to \"{1}\"",
+    "素材 {0} 件を「{1}」に読み込みました",
+    "{0, plural, one {# média importé} other {# médias importés}} vers « {1} »",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en «{1}»"
+  ],
+  [
+    "^已导入 (.+?) 个素材(.+)$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材{1}",
+    "Imported {0, plural, one {# asset} other {# assets}}{1}",
+    "素材を {0} 件読み込みました{1}",
+    "{0, plural, one {# média importé} other {# médias importés}}{1}",
+    "{0, plural, one {# recurso importado} other {# recursos importados}}{1}"
+  ],
+  [
+    "^已导入 (.+?) 个素材$",
+    [
+      0
+    ],
+    "已匯入 {0} 個素材",
+    "Imported {0, plural, one {# asset} other {# assets}}",
+    "素材を {0} 件読み込みました",
+    "{0, plural, one {# média importé} other {# médias importés}}",
+    "{0, plural, one {# recurso importado} other {# recursos importados}}"
+  ],
+  [
+    "^已收编 (.+?) 份文档，重复复用 (.+?) 份（(.+?)）$",
     [
       0,
       1,
       2
     ],
-    "已收錄 {0} 份文件{1}{2}",
-    "Cataloged {0, plural, one {# document} other {# documents}}{1}{2}",
-    "ドキュメント {0} 件を取り込み{1}{2}",
-    "{0, plural, one {# document intégré} other {# documents intégrés}}{1}{2}",
-    "{0, plural, one {# documento incorporado} other {# documentos incorporados}}{1}{2}"
+    "已收編 {0} 份文件，重複沿用 {1} 份（{2}）",
+    "Cataloged {0, plural, one {# document} other {# documents}}, {1} reused as duplicate ({2})",
+    "ドキュメントを {0} 件登録しました（重複再利用 {1} 件、{2}）",
+    "{0, plural, one {# document catalogué} other {# documents catalogués}}, {1} réutilisé(s) ({2})",
+    "{0, plural, one {# documento catalogado} other {# documentos catalogados}}, {1} reutilizado(s) ({2})"
+  ],
+  [
+    "^已收编 (.+?) 份文档，重复复用 (.+?) 份$",
+    [
+      0,
+      1
+    ],
+    "已收編 {0} 份文件，重複沿用 {1} 份",
+    "Cataloged {0, plural, one {# document} other {# documents}}, {1} reused as duplicate",
+    "ドキュメントを {0} 件登録しました（重複再利用 {1} 件）",
+    "{0, plural, one {# document catalogué} other {# documents catalogués}}, {1} réutilisé(s)",
+    "{0, plural, one {# documento catalogado} other {# documentos catalogados}}, {1} reutilizado(s)"
+  ],
+  [
+    "^已收编 (.+?) 份文档（(.+?)）$",
+    [
+      0,
+      1
+    ],
+    "已收編 {0} 份文件（{1}）",
+    "Cataloged {0, plural, one {# document} other {# documents}} ({1})",
+    "ドキュメントを {0} 件登録しました（{1}）",
+    "{0, plural, one {# document catalogué} other {# documents catalogués}} ({1})",
+    "{0, plural, one {# documento catalogado} other {# documentos catalogados}} ({1})"
+  ],
+  [
+    "^已收编 (.+?) 份文档(.+)$",
+    [
+      0,
+      1
+    ],
+    "已收編 {0} 份文件{1}",
+    "Cataloged {0, plural, one {# document} other {# documents}}{1}",
+    "ドキュメントを {0} 件登録しました{1}",
+    "{0, plural, one {# document catalogué} other {# documents catalogués}}{1}",
+    "{0, plural, one {# documento catalogado} other {# documentos catalogados}}{1}"
+  ],
+  [
+    "^已收编 (.+?) 份文档$",
+    [
+      0
+    ],
+    "已收編 {0} 份文件",
+    "Cataloged {0, plural, one {# document} other {# documents}}",
+    "ドキュメントを {0} 件登録しました",
+    "{0, plural, one {# document catalogué} other {# documents catalogués}}",
+    "{0, plural, one {# documento catalogado} other {# documentos catalogados}}"
   ],
   [
     "^(.+?) / 100 字符$",
@@ -3482,28 +4049,62 @@
     "{0} (Referenciado explícitamente)"
   ],
   [
-    "^来自环境变量 (.+?)(.+)$",
+    "^来自环境变量 (.+?)：(.+)$",
     [
       0,
       1
     ],
-    "來自環境變數 {0}{1}",
-    "From environment variable {0}{1}",
-    "環境変数 {0}{1} より設定",
-    "Depuis la variable d'environnement {0}{1}",
-    "Desde la variable de entorno {0}{1}"
+    "來自環境變數 {0}：{1}",
+    "From environment variable {0}: {1}",
+    "環境変数 {0} より：{1}",
+    "Depuis la variable d'environnement {0} : {1}",
+    "Desde la variable de entorno {0}: {1}"
   ],
   [
-    "^- 目标位置：(.+?)(.+)$",
+    "^来自环境变量 (.+)$",
+    [
+      0
+    ],
+    "來自環境變數 {0}",
+    "From environment variable {0}",
+    "環境変数 {0} より",
+    "Depuis la variable d'environnement {0}",
+    "Desde la variable de entorno {0}"
+  ],
+  [
+    "^- 目标位置：(.+?)（(.+?)，只读汇总总单）$",
     [
       0,
       1
     ],
-    "- 目標位置：{0}{1}",
-    "- Target location: {0}{1}",
-    "- 対象箇所：{0}{1}",
-    "- Emplacement cible : {0}{1}",
-    "- Ubicación objetivo: {0}{1}"
+    "- 目標位置：{0}（{1}，唯讀彙總總表）",
+    "- Target location: {0} ({1}, read-only master sheet)",
+    "- 対象箇所：{0}（{1}、読み取り専用まとめシート）",
+    "- Emplacement cible : {0} ({1}, feuille récapitulative en lecture seule)",
+    "- Ubicación de destino: {0} ({1}, hoja maestra de solo lectura)"
+  ],
+  [
+    "^- 目标位置：(.+?)（(.+?)）$",
+    [
+      0,
+      1
+    ],
+    "- 目標位置：{0}（{1}）",
+    "- Target location: {0} ({1})",
+    "- 対象箇所：{0}（{1}）",
+    "- Emplacement cible : {0} ({1})",
+    "- Ubicación de destino: {0} ({1})"
+  ],
+  [
+    "^- 目标位置：(.+)$",
+    [
+      0
+    ],
+    "- 目標位置：{0}",
+    "- Target location: {0}",
+    "- 対象箇所：{0}",
+    "- Emplacement cible : {0}",
+    "- Ubicación de destino: {0}"
   ],
   [
     "^已新增(.+?)「(.+?)」$",
@@ -4372,6 +4973,18 @@
     "{0} s · Máx. {1} s"
   ],
   [
+    "^已重连 (.+?) 张，未匹配 (.+?) 张$",
+    [
+      0,
+      1
+    ],
+    "已重新連結 {0} 張，未相符 {1} 張",
+    "Relinked {0, plural, one {# image} other {# images}}, {1} unmatched",
+    "{0} 枚を再リンクしました（未一致 {1} 枚）",
+    "{0, plural, one {# image reliée} other {# images reliées}}, {1} non associée(s)",
+    "{0, plural, one {# imagen revinculada} other {# imágenes revinculadas}}, {1} sin coincidencia"
+  ],
+  [
     "^已重连 (.+?) 张(.+)$",
     [
       0,
@@ -4379,9 +4992,32 @@
     ],
     "已重新連結 {0} 張{1}",
     "Relinked {0, plural, one {# image} other {# images}}{1}",
-    "画像 {0} 枚を再リンク{1}",
+    "{0} 枚を再リンクしました{1}",
     "{0, plural, one {# image reliée} other {# images reliées}}{1}",
     "{0, plural, one {# imagen revinculada} other {# imágenes revinculadas}}{1}"
+  ],
+  [
+    "^已重连 (.+?) 张$",
+    [
+      0
+    ],
+    "已重新連結 {0} 張",
+    "Relinked {0, plural, one {# image} other {# images}}",
+    "{0} 枚を再リンクしました",
+    "{0, plural, one {# image reliée} other {# images reliées}}",
+    "{0, plural, one {# imagen revinculada} other {# imágenes revinculadas}}"
+  ],
+  [
+    "^已撤销 (.+?) 份，已自动重开工单 (.+)$",
+    [
+      0,
+      1
+    ],
+    "已撤銷 {0} 份，已自動重開工單 {1}",
+    "Reverted {0, plural, one {# file} other {# files}}; reopened tickets {1}",
+    "{0} 件を取り消しました（チケット {1} を自動再オープン）",
+    "{0, plural, one {# fichier annulé} other {# fichiers annulés}} ; tickets rouverts : {1}",
+    "{0, plural, one {# archivo revertido} other {# archivos revertidos}}; tickets reabiertos: {1}"
   ],
   [
     "^已撤销 (.+?) 份(.+)$",
@@ -4391,9 +5027,32 @@
     ],
     "已撤銷 {0} 份{1}",
     "Reverted {0, plural, one {# file} other {# files}}{1}",
-    "{0} 件を元に戻しました{1}",
+    "{0} 件を取り消しました{1}",
     "{0, plural, one {# fichier annulé} other {# fichiers annulés}}{1}",
     "{0, plural, one {# archivo revertido} other {# archivos revertidos}}{1}"
+  ],
+  [
+    "^已撤销 (.+?) 份$",
+    [
+      0
+    ],
+    "已撤銷 {0} 份",
+    "Reverted {0, plural, one {# file} other {# files}}",
+    "{0} 件を取り消しました",
+    "{0, plural, one {# fichier annulé} other {# fichiers annulés}}",
+    "{0, plural, one {# archivo revertido} other {# archivos revertidos}}"
+  ],
+  [
+    "^已保存 (.+?) 项，未写 (.+)$",
+    [
+      0,
+      1
+    ],
+    "已儲存 {0} 項，未寫入 {1}",
+    "Saved {0, plural, one {# item} other {# items}}, unwritten: {1}",
+    "{0} 件を保存しました（未書き込み：{1}）",
+    "{0, plural, one {# élément enregistré} other {# éléments enregistrés}}, non écrit : {1}",
+    "{0, plural, one {# elemento guardado} other {# elementos guardados}}, sin escribir: {1}"
   ],
   [
     "^已保存 (.+?) 项(.+)$",
@@ -4403,9 +5062,20 @@
     ],
     "已儲存 {0} 項{1}",
     "Saved {0, plural, one {# item} other {# items}}{1}",
-    "{0} 件を保存{1}",
+    "{0} 件を保存しました{1}",
     "{0, plural, one {# élément enregistré} other {# éléments enregistrés}}{1}",
     "{0, plural, one {# elemento guardado} other {# elementos guardados}}{1}"
+  ],
+  [
+    "^已保存 (.+?) 项$",
+    [
+      0
+    ],
+    "已儲存 {0} 項",
+    "Saved {0, plural, one {# item} other {# items}}",
+    "{0} 件を保存しました",
+    "{0, plural, one {# élément enregistré} other {# éléments enregistrés}}",
+    "{0, plural, one {# elemento guardado} other {# elementos guardados}}"
   ],
   [
     "^(.+?) 名称：(.+?) → (.+)$",
@@ -4421,17 +5091,64 @@
     "Nombre de {0}: {1} → {2}"
   ],
   [
-    "^已导入 (.+?) 张(.+?)(.+)$",
+    "^已导入 (.+?) 张，重复跳过 (.+?) 张（(.+?)）$",
     [
       0,
       1,
       2
     ],
-    "已匯入 {0} 張{1}{2}",
-    "Imported {0, plural, one {# image} other {# images}}{1}{2}",
-    "画像 {0} 枚をインポート{1}{2}",
-    "{0, plural, one {# image importée} other {# images importées}}{1}{2}",
-    "{0, plural, one {# imagen importada} other {# imágenes importadas}}{1}{2}"
+    "已匯入 {0} 張，重複跳過 {1} 張（{2}）",
+    "Imported {0, plural, one {# image} other {# images}}, {1} skipped as duplicate ({2})",
+    "画像を {0} 枚読み込みました（重複スキップ {1} 枚、{2}）",
+    "{0, plural, one {# image importée} other {# images importées}}, {1} doublon(s) ignoré(s) ({2})",
+    "{0, plural, one {# imagen importada} other {# imágenes importadas}}, {1} duplicado(s) omitido(s) ({2})"
+  ],
+  [
+    "^已导入 (.+?) 张，重复跳过 (.+?) 张$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 張，重複跳過 {1} 張",
+    "Imported {0, plural, one {# image} other {# images}}, {1} skipped as duplicate",
+    "画像を {0} 枚読み込みました（重複スキップ {1} 枚）",
+    "{0, plural, one {# image importée} other {# images importées}}, {1} doublon(s) ignoré(s)",
+    "{0, plural, one {# imagen importada} other {# imágenes importadas}}, {1} duplicado(s) omitido(s)"
+  ],
+  [
+    "^已导入 (.+?) 张（(.+?)）$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 張（{1}）",
+    "Imported {0, plural, one {# image} other {# images}} ({1})",
+    "画像を {0} 枚読み込みました（{1}）",
+    "{0, plural, one {# image importée} other {# images importées}} ({1})",
+    "{0, plural, one {# imagen importada} other {# imágenes importadas}} ({1})"
+  ],
+  [
+    "^已导入 (.+?) 张(.+)$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 張{1}",
+    "Imported {0, plural, one {# image} other {# images}}{1}",
+    "画像を {0} 枚読み込みました{1}",
+    "{0, plural, one {# image importée} other {# images importées}}{1}",
+    "{0, plural, one {# imagen importada} other {# imágenes importadas}}{1}"
+  ],
+  [
+    "^已导入 (.+?) 张$",
+    [
+      0
+    ],
+    "已匯入 {0} 張",
+    "Imported {0, plural, one {# image} other {# images}}",
+    "画像を {0} 枚読み込みました",
+    "{0, plural, one {# image importée} other {# images importées}}",
+    "{0, plural, one {# imagen importada} other {# imágenes importadas}}"
   ],
   [
     "^(.+?) / 80 字$",
@@ -5012,15 +5729,35 @@
     "Área de lectura de {0}"
   ],
   [
+    "^已安装 · (.+)$",
+    [
+      0
+    ],
+    "已安裝 · {0}",
+    "Installed · {0}",
+    "インストール済み · {0}",
+    "Installé · {0}",
+    "Instalado · {0}"
+  ],
+  [
     "^已安装(.+)$",
     [
       0
     ],
     "已安裝{0}",
     "Installed{0}",
-    "インストール済{0}",
+    "インストール済み{0}",
     "Installé{0}",
     "Instalado{0}"
+  ],
+  [
+    "^已安装$",
+    [],
+    "已安裝",
+    "Installed",
+    "インストール済み",
+    "Installé",
+    "Instalado"
   ],
   [
     "^已复制(.+)$",
@@ -5180,6 +5917,69 @@
     "{0} 画像生成",
     "{0} Génération d'images",
     "{0} Generación de imágenes"
+  ],
+  [
+    "^提案 (.+?) 不允许从 (.+?) 流转到 (.+?)（合法：(.+?) → (.+?)）。$",
+    [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "提案 {0} 不允許從 {1} 狀態轉換至 {2}（合法：{3} → {4}）。",
+    "Proposal {0} cannot transition from {1} to {2} (allowed: {3} → {4}).",
+    "提案 {0} は {1} から {2} へ遷移できません（許可：{3} → {4}）。",
+    "La proposition {0} ne peut pas passer de {1} à {2} (autorisé : {3} → {4}).",
+    "La propuesta {0} no puede pasar de {1} a {2} (permitido: {3} → {4})."
+  ],
+  [
+    "^提案 (.+?) 不允许从 (.+?) 流转到 (.+?)。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "提案 {0} 不允許從 {1} 狀態轉換至 {2}。",
+    "Proposal {0} cannot transition from {1} to {2}.",
+    "提案 {0} は {1} から {2} へ遷移できません。",
+    "La proposition {0} ne peut pas passer de {1} à {2}.",
+    "La propuesta {0} no puede pasar de {1} a {2}."
+  ],
+  [
+    "^提案 (.+?) 当前状态为 (.+?)，跳过过期标记。$",
+    [
+      0,
+      1
+    ],
+    "提案 {0} 目前狀態為 {1}，跳過過期標記。",
+    "Proposal {0} is currently {1}; skipped marking as stale.",
+    "提案 {0} の現在状態は {1} のため、期限切れマークをスキップしました。",
+    "La proposition {0} est actuellement {1} ; marquage obsolète ignoré.",
+    "La propuesta {0} está actualmente en {1}; se omitió el marcado como desactualizada."
+  ],
+  [
+    "^提案 (.+?) 已写入但归档失败$",
+    [
+      0
+    ],
+    "提案 {0} 已寫入但歸檔失敗",
+    "Proposal {0} was written, but archiving failed",
+    "提案 {0} は書き込みましたがアーカイブに失敗しました",
+    "La proposition {0} a été écrite, mais l'archivage a échoué",
+    "La propuesta {0} se escribió, pero falló el archivado"
+  ],
+  [
+    "^提案 (.+?) 正文已写入，但归档备份目录失败（(.+?)）；已保留写入回执与可撤回备份，请稍后重试或撤回。$",
+    [
+      0,
+      1
+    ],
+    "提案 {0} 正文已寫入，但歸檔備份資料夾失敗（{1}）；已保留寫入回執與可撤銷備份，請稍後重試或撤銷。",
+    "Proposal {0} content was written, but archiving the backup folder failed ({1}). Receipt and rollback backup were kept; retry or revert later.",
+    "提案 {0} の本文は書き込みましたが、バックアップフォルダのアーカイブに失敗しました（{1}）。履歴と取り消し用バックアップを保持しています。",
+    "Le contenu de la proposition {0} a été écrit, mais l'archivage du dossier de sauvegarde a échoué ({1}). Le reçu et la sauvegarde restent conservés ; réessayez ou annulez plus tard.",
+    "Se escribió el contenido de la propuesta {0}, pero falló al archivar la carpeta de respaldo ({1}). Se conservan el recibo y el respaldo para reintentar o revertir más tarde."
   ],
   [
     "^提案 (.+)$",
@@ -5653,17 +6453,6 @@
     "Activar {0}"
   ],
   [
-    "^新建((?:(?!：| · ).)+)$",
-    [
-      0
-    ],
-    "新增{0}",
-    "New {0}",
-    "{0}を新規作成",
-    "Créer : {0}",
-    "Crear {0}"
-  ],
-  [
     "^(.+?)列表$",
     [
       0
@@ -5684,28 +6473,6 @@
     "{0}のサブ項目",
     "Sous-éléments de {0}",
     "Subelementos de {0}"
-  ],
-  [
-    "^删除((?:(?!：| · ).)+)$",
-    [
-      0
-    ],
-    "刪除{0}",
-    "Delete {0}",
-    "{0}を削除",
-    "Supprimer {0}",
-    "Eliminar {0}"
-  ],
-  [
-    "^关闭((?:(?!：| · ).)+)$",
-    [
-      0
-    ],
-    "關閉{0}",
-    "Close {0}",
-    "{0}を閉じる",
-    "Fermer {0}",
-    "Cerrar {0}"
   ],
   [
     "^新增(.+)$",
@@ -5827,6 +6594,65 @@
     "{0} 件",
     "{0, plural, one {# élément} other {# éléments}}",
     "{0, plural, one {# elemento} other {# elementos}}"
+  ],
+  [
+    "^单镜改写文件 \\.cranefilm/(.+?) JSON 已损坏，拒绝静默忽略或覆盖：(.+)$",
+    [
+      0,
+      1
+    ],
+    "單鏡改寫檔 .cranefilm/{0} JSON 已損壞，拒絕靜默忽略或覆蓋：{1}",
+    "Per-shot override file .cranefilm/{0} has corrupted JSON; refusing to silently ignore or overwrite: {1}",
+    "カット別上書きファイル .cranefilm/{0} の JSON が破損しているため、無断無視・上書きを拒否しました：{1}",
+    "Le JSON du fichier de surcharge .cranefilm/{0} est corrompu ; refus d'ignorer ou d'écraser silencieusement : {1}",
+    "El JSON del archivo de anulación .cranefilm/{0} está dañado; se rechaza ignorarlo o sobrescribirlo en silencio: {1}"
+  ],
+  [
+    "^快照 (.+?) 已恢复 (.+?) 个文件，但自动区块整理失败（(.+?)）。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "快照 {0} 已還原 {1} 個檔案，但自動區塊整理失敗（{2}）。",
+    "Snapshot {0} restored {1, plural, one {# file} other {# files}}, but auto-block sync failed ({2}).",
+    "スナップショット {0} で {1} ファイルを復元しましたが、自動ブロック整理に失敗しました（{2}）。",
+    "L'instantané {0} a restauré {1, plural, one {# fichier} other {# fichiers}}, mais la réorganisation automatique a échoué ({2}).",
+    "La instantánea {0} restauró {1, plural, one {# archivo} other {# archivos}}, pero falló la reorganización automática ({2})."
+  ],
+  [
+    "^(.+?) 已被外部修改，请重新读取后再保存；当前草稿未写入。$",
+    [
+      0
+    ],
+    "{0} 已被外部修改，請重新讀取後再儲存；目前草稿未寫入。",
+    "{0} was modified externally; reload before saving. Current draft was not written.",
+    "{0} は外部で変更されました。再読み込みしてから保存してください（現在の下書きは未保存）。",
+    "{0} a été modifié en externe ; rechargez avant d'enregistrer. Le brouillon actuel n'a pas été écrit.",
+    "{0} fue modificado externamente; vuelve a cargarlo antes de guardar. El borrador actual no se escribió."
+  ],
+  [
+    "^镜头 (.+?) 已有 (.+?) 个分镜；每镜最多 6 段，请先调整结构。$",
+    [
+      0,
+      1
+    ],
+    "鏡頭 {0} 已有 {1} 個分鏡；每鏡最多 6 段，請先調整結構。",
+    "Shot {0} already has {1, plural, one {# beat} other {# beats}}; each shot supports at most 6 beats. Adjust structure first.",
+    "カット {0} には既に {1} 件の絵コンテがあります（最大 6 パート）。先に構造を調整してください。",
+    "Le plan {0} compte déjà {1, plural, one {# segment} other {# segments}} (maximum 6 par plan) ; ajustez la structure d'abord.",
+    "El plano {0} ya tiene {1, plural, one {# segmento} other {# segmentos}} (máximo 6 por plano); ajusta primero la estructura."
+  ],
+  [
+    "^镜头 (.+?) 已恢复全片默认配置，待发单任务已暂停等待重新确认$",
+    [
+      0
+    ],
+    "鏡頭 {0} 已還原全片預設設定，待發單任務已暫停等待重新確認",
+    "Shot {0} reset to project defaults; queued generation tasks paused for reconfirmation",
+    "カット {0} をプロジェクトのデフォルト設定に戻しました。待機中の生成タスクは再確認のため一時停止しています",
+    "Plan {0} rétabli aux valeurs par défaut du projet ; tâches en attente mises en pause pour reconfirmation",
+    "El plano {0} se restableció a los valores predeterminados del proyecto; tareas pendientes en pausa para reconfirmación"
   ],
   [
     "^(.+?) 已(.+)$",
@@ -6159,5 +6985,2729 @@
     "プロジェクト内部ディレクトリパス「{0}」が検出されました。削除してから公開してください。",
     "Chemin de répertoire interne du projet « {0} » détecté ; supprimez-le avant de publier.",
     "Se detectó una ruta de directorio interna del proyecto «{0}»; elimínala antes de publicar."
+  ],
+  [
+    "^其中 (.+?) 份与当前基准完全一致$",
+    [
+      0
+    ],
+    "其中 {0} 份與目前基準完全一致",
+    "{0} matching current baseline",
+    "うち {0} 件は現行ベースラインと完全一致",
+    "{0} conforme(s) à la référence actuelle",
+    "{0} coinciden con la línea base actual"
+  ],
+  [
+    "^历史模拟 (.+?) 点$",
+    [
+      0
+    ],
+    "歷史模擬 {0} 點",
+    "Historical sim {0} credits",
+    "過去模擬 {0} クレジット",
+    "Sim. historique {0} crédits",
+    "Sim. histórica {0} créditos"
+  ],
+  [
+    "^目标位置：(.+)$",
+    [
+      0
+    ],
+    "目標位置：{0}",
+    "Target location: {0}",
+    "対象箇所：{0}",
+    "Emplacement cible : {0}",
+    "Ubicación de destino: {0}"
+  ],
+  [
+    "^- 上传顺序 (.+?)（(.+?)）：(.+?)（(.+?)）$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "- 上傳順序 {0}（{1}）：{2}（{3}）",
+    "- Upload order {0} ({1}): {2} ({3})",
+    "- アップロード順 {0}（{1}）：{2}（{3}）",
+    "- Ordre d'envoi {0} ({1}) : {2} ({3})",
+    "- Orden de carga {0} ({1}): {2} ({3})"
+  ],
+  [
+    "^- 上传顺序 (.+?)（(.+?)）：(.+)$",
+    [
+      0,
+      1,
+      2
+    ],
+    "- 上傳順序 {0}（{1}）：{2}",
+    "- Upload order {0} ({1}): {2}",
+    "- アップロード順 {0}（{1}）：{2}",
+    "- Ordre d'envoi {0} ({1}) : {2}",
+    "- Orden de carga {0} ({1}): {2}"
+  ],
+  [
+    "^关键帧覆盖 (.+?) 项(.+)$",
+    [
+      0,
+      1
+    ],
+    "關鍵影格覆蓋 {0} 項{1}",
+    "{0, plural, one {# keyframe override} other {# keyframe overrides}}{1}",
+    "キーフレーム上書き {0} 件{1}",
+    "{0, plural, one {# remplacement d'image clé} other {# remplacements d'images clés}}{1}",
+    "{0, plural, one {# anulación de fotograma clave} other {# anulaciones de fotogramas clave}}{1}"
+  ],
+  [
+    "^关键帧覆盖 (.+?) 项$",
+    [
+      0
+    ],
+    "關鍵影格覆蓋 {0} 項",
+    "{0, plural, one {# keyframe override} other {# keyframe overrides}}",
+    "キーフレーム上書き {0} 件",
+    "{0, plural, one {# remplacement d'image clé} other {# remplacements d'images clés}}",
+    "{0, plural, one {# anulación de fotograma clave} other {# anulaciones de fotogramas clave}}"
+  ],
+  [
+    "^第 (.+?) 段（(.+?)）：(.+)$",
+    [
+      0,
+      1,
+      2
+    ],
+    "第 {0} 段（{1}）：{2}",
+    "Beat {0} ({1}): {2}",
+    "第 {0} パート（{1}）：{2}",
+    "Segment {0} ({1}) : {2}",
+    "Segmento {0} ({1}): {2}"
+  ],
+  [
+    "^第 (.+?) 段：(.+)$",
+    [
+      0,
+      1
+    ],
+    "第 {0} 段：{1}",
+    "Beat {0}: {1}",
+    "第 {0} パート：{1}",
+    "Segment {0} : {1}",
+    "Segmento {0}: {1}"
+  ],
+  [
+    "^检测到 `\\.cranefilm/review-baseline/manifest\\.json` 读取或校验失败（已损坏，并非未初始化(.+?)）。\\*\\*动手改稿前\\*\\*请勿静默覆盖，先与导演确认并备份现有 `\\.cranefilm/review-baseline/`；确认需要重建基准后，再执行 `review rebase` 重新建立基线。$",
+    [
+      0
+    ],
+    "偵測到 `.cranefilm/review-baseline/manifest.json` 讀取或驗證失敗（已損壞，並非未初始化{0}）。**動手改稿前**請勿靜默覆蓋，先與導演確認並備份現有 `.cranefilm/review-baseline/`；確認需要重建基準後，再執行 `review rebase` 重新建立基線。",
+    "Detected read or validation failure for `.cranefilm/review-baseline/manifest.json` (corrupted, not uninitialized{0}). Do not silently overwrite **before editing**; confirm with the director and back up `.cranefilm/review-baseline/`, then run `review rebase` to rebuild the baseline.",
+    "`.cranefilm/review-baseline/manifest.json` の読み込みまたは検証に失敗しました（未初期化ではなく破損しています{0}）。**編集前に**無断上書きせず、監督に確認して `.cranefilm/review-baseline/` をバックアップしてから `review rebase` で基準を再構築してください。",
+    "Échec de lecture ou de validation de `.cranefilm/review-baseline/manifest.json` (corrompu, non non-initialisé{0}). N'écrasez pas silencieusement **avant d'éditer** ; confirmez avec le réalisateur et sauvegardez `.cranefilm/review-baseline/`, puis exécutez `review rebase` pour reconstruire la référence.",
+    "Se detectó un fallo de lectura o validación en `.cranefilm/review-baseline/manifest.json` (dañado, no sin inicializar{0}). No sobrescribas en silencio **antes de editar**; confirma con el director, respalda `.cranefilm/review-baseline/` y ejecuta `review rebase` para reconstruir la línea base."
+  ],
+  [
+    "^检测到 `\\.cranefilm/review-baseline/manifest\\.json` 读取或校验失败（已损坏，并非未初始化）。\\*\\*动手改稿前\\*\\*请勿静默覆盖，先与导演确认并备份现有 `\\.cranefilm/review-baseline/`；确认需要重建基准后，再执行 `review rebase` 重新建立基线。$",
+    [],
+    "偵測到 `.cranefilm/review-baseline/manifest.json` 讀取或驗證失敗（已損壞，並非未初始化）。**動手改稿前**請勿靜默覆蓋，先與導演確認並備份現有 `.cranefilm/review-baseline/`；確認需要重建基準後，再執行 `review rebase` 重新建立基線。",
+    "Detected read or validation failure for `.cranefilm/review-baseline/manifest.json` (corrupted, not uninitialized). Do not silently overwrite **before editing**; confirm with the director and back up `.cranefilm/review-baseline/`, then run `review rebase` to rebuild the baseline.",
+    "`.cranefilm/review-baseline/manifest.json` の読み込みまたは検証に失敗しました（未初期化ではなく破損しています）。**編集前に**無断上書きせず、監督に確認して `.cranefilm/review-baseline/` をバックアップしてから `review rebase` で基準を再構築してください。",
+    "Échec de lecture ou de validation de `.cranefilm/review-baseline/manifest.json` (corrompu, non non-initialisé). N'écrasez pas silencieusement **avant d'éditer** ; confirmez avec le réalisateur et sauvegardez `.cranefilm/review-baseline/`, puis exécutez `review rebase` pour reconstruire la référence.",
+    "Se detectó un fallo de lectura o validación en `.cranefilm/review-baseline/manifest.json` (dañado, no sin inicializar). No sobrescribas en silencio **antes de editar**; confirma con el director, respalda `.cranefilm/review-baseline/` y ejecuta `review rebase` para reconstruir la línea base."
+  ],
+  [
+    "^(.+?)；临时目录现在不像是本次创建的那个文件夹（可能被换成了链接），为免误删已停止自动清理，请手动确认后处理：(.+)$",
+    [
+      0,
+      1
+    ],
+    "{0}；暫存資料夾現在不像是本次建立的那個資料夾（可能被換成了連結），為免誤刪已停止自動清理，請手動確認後處理：{1}",
+    "{0}; the staging folder no longer matches the one created in this run (it may have been replaced with a link). Auto-cleanup stopped to prevent accidental deletion; please inspect manually: {1}",
+    "{0}。一時フォルダが今回作成したものと一致しないため（リンクに置き換わった可能性）、誤削除防止のため自動削除を停止しました。手動で確認してください：{1}",
+    "{0} ; le dossier temporaire ne correspond plus à celui créé lors de cette exécution (il a peut-être été remplacé par un lien). Nettoyage automatique arrêté par sécurité ; vérifiez manuellement : {1}",
+    "{0}; la carpeta temporal ya no coincide con la creada en esta ejecución (puede haberse sustituido por un enlace). Se detuvo la limpieza automática por seguridad; revisa manualmente: {1}"
+  ],
+  [
+    "^(.+?)；临时目录没有清理干净：(.+?)（可手动删除，不影响再次新建）$",
+    [
+      0,
+      1
+    ],
+    "{0}；暫存資料夾未清理乾淨：{1}（可手動刪除，不影響再次新建）",
+    "{0}; staging folder was not fully cleaned up: {1} (safe to delete manually; does not block creating a new project)",
+    "{0}。一時フォルダの削除が完了しませんでした：{1}（手動削除しても新規作成には影響しません）",
+    "{0} ; le dossier temporaire n'a pas été entièrement nettoyé : {1} (vous pouvez le supprimer manuellement sans bloquer une nouvelle création)",
+    "{0}; la carpeta temporal no se limpió por completo: {1} (puedes eliminarla manualmente sin afectar a una nueva creación)"
+  ],
+  [
+    "^(.+?)不能为空。$",
+    [
+      0
+    ],
+    "{0}不能為空。",
+    "{0} cannot be empty.",
+    "{0}は空にできません。",
+    "{0} ne peut pas être vide.",
+    "{0} no puede estar vacío."
+  ],
+  [
+    "^(.+?)包含非法控制字符，已拒绝传给 FFmpeg。$",
+    [
+      0
+    ],
+    "{0}包含非法控制字元，已拒絕傳給 FFmpeg。",
+    "{0} contains invalid control characters and was rejected before passing to FFmpeg.",
+    "{0}に不正な制御文字が含まれているため、FFmpeg への受け渡しを拒否しました。",
+    "{0} contient des caractères de contrôle non valides et a été refusé avant l'envoi à FFmpeg.",
+    "{0} contiene caracteres de control no válidos y se rechazó antes de enviarlo a FFmpeg."
+  ],
+  [
+    "^(.+?)不能以 '-' 开头，已拦截非法参数注入。$",
+    [
+      0
+    ],
+    "{0}不能以 '-' 開頭，已攔截非法參數注入。",
+    "{0} cannot start with '-'; blocked invalid argument injection.",
+    "{0}は '-' で始めることはできません（不正な引数インジェクションをブロックしました）。",
+    "{0} ne peut pas commencer par '-' ; injection d'argument non valide bloquée.",
+    "{0} no puede comenzar por '-'; se bloqueó una inyección de argumentos no válida."
+  ],
+  [
+    "^(.+?)不允许携带 FFmpeg 协议前缀，请传入本地文件路径。$",
+    [
+      0
+    ],
+    "{0}不允許攜帶 FFmpeg 協定前綴，請傳入本機檔案路徑。",
+    "{0} cannot include an FFmpeg protocol prefix; please pass a local file path.",
+    "{0}に FFmpeg プロトコル接頭辞は指定できません。ローカルファイルパスを指定してください。",
+    "{0} ne peut pas contenir de préfixe de protocole FFmpeg ; indiquez un chemin de fichier local.",
+    "{0} no puede incluir un prefijo de protocolo de FFmpeg; indica una ruta de archivo local."
+  ],
+  [
+    "^片段 (.+?) 的实例编号（usageId）包含非法字符，已拒绝导出。$",
+    [
+      0
+    ],
+    "片段 {0} 的執行個體編號（usageId）包含非法字元，已拒絕匯出。",
+    "Clip {0} has invalid characters in its instance ID (usageId); export rejected.",
+    "クリップ {0} のインスタンスID（usageId）に不正な文字が含まれているため、書き出しを拒否しました。",
+    "L'identifiant d'instance (usageId) du clip {0} contient des caractères non valides ; export refusé.",
+    "El ID de instancia (usageId) del clip {0} contiene caracteres no válidos; exportación rechazada."
+  ],
+  [
+    "^片段 (.+?) 规格统一失败：(.+)$",
+    [
+      0,
+      1
+    ],
+    "片段 {0} 規格統一失敗：{1}",
+    "Failed to normalize spec for clip {0}: {1}",
+    "クリップ {0} の仕様統一に失敗しました：{1}",
+    "Échec de la normalisation des spécifications du clip {0} : {1}",
+    "Error al unificar las especificaciones del clip {0}: {1}"
+  ],
+  [
+    "^第 (.+?) 段换片后长度不足，原裁切窗口失效。$",
+    [
+      0
+    ],
+    "第 {0} 段換片後長度不足，原裁切視窗失效。",
+    "Segment {0} is too short after swapping clips; the original trim window is no longer valid.",
+    "第 {0} パートはクリップ差し替え後の長さが不足しているため、元のトリム範囲が無効になりました。",
+    "Le segment {0} est trop court après le remplacement du clip ; la fenêtre de découpe d'origine n'est plus valide.",
+    "El segmento {0} es demasiado corto tras sustituir el clip; la ventana de recorte original ya no es válida."
+  ],
+  [
+    "^环境变量 (.+?) 指定的即梦 CLI 路径不存在。$",
+    [
+      0
+    ],
+    "環境變數 {0} 指定的即夢 CLI 路徑不存在。",
+    "The Dreamina CLI path specified by environment variable {0} does not exist.",
+    "環境変数 {0} で指定された Dreamina CLI のパスが存在しません。",
+    "Le chemin Dreamina CLI défini par la variable d'environnement {0} n'existe pas.",
+    "La ruta de Dreamina CLI especificada por la variable de entorno {0} no existe."
+  ],
+  [
+    "^(.+?)包含非法控制字符$",
+    [
+      0
+    ],
+    "{0}包含非法控制字元",
+    "{0} contains invalid control characters",
+    "{0}に不正な制御文字が含まれています",
+    "{0} contient des caractères de contrôle non valides",
+    "{0} contiene caracteres de control no válidos"
+  ],
+  [
+    "^(.+?)不能以 '-' 开头，已拦截非法参数注入$",
+    [
+      0
+    ],
+    "{0}不能以 '-' 開頭，已攔截非法參數注入",
+    "{0} cannot start with '-'; blocked invalid argument injection",
+    "{0}は '-' で始めることはできません（不正な引数インジェクションをブロックしました）",
+    "{0} ne peut pas commencer par '-' ; injection d'argument non valide bloquée",
+    "{0} no puede comenzar por '-'; se bloqueó una inyección de argumentos no válida"
+  ],
+  [
+    "^即梦 CLI 执行超时（超过 (.+?) 秒），请先查询原操作状态，切勿盲目重发。$",
+    [
+      0
+    ],
+    "即夢 CLI 執行逾時（超過 {0} 秒），請先查詢原操作狀態，切勿盲目重發。",
+    "Dreamina CLI timed out (exceeded {0}s). Check the original operation status first and do not blindly resubmit.",
+    "Dreamina CLI がタイムアウトしました（{0} 秒超過）。先に元の操作状態を確認し、むやみに再送信しないでください。",
+    "Expiration du délai d'exécution de Dreamina CLI (plus de {0} s). Vérifiez d'abord l'état de l'opération initiale sans renvoyer à l'aveugle.",
+    "Tiempo de espera agotado en Dreamina CLI (más de {0} s). Comprueba primero el estado de la operación original y no reenvíes sin verificar."
+  ],
+  [
+    "^即梦暂存上传索引已损坏，已备份至 (.+?)：(.+)$",
+    [
+      0,
+      1
+    ],
+    "即夢暫存上傳索引已損壞，已備份至 {0}：{1}",
+    "Dreamina staged upload index is corrupted and was backed up to {0}: {1}",
+    "Dreamina の一時アップロード索引が破損していたため {0} にバックアップしました：{1}",
+    "L'index d'envoi temporaire Dreamina est corrompu et a été sauvegardé vers {0} : {1}",
+    "El índice de carga temporal de Dreamina está dañado y se respaldó en {0}: {1}"
+  ],
+  [
+    "^即梦暂存上传索引结构不合法，已备份至 (.+?)。$",
+    [
+      0
+    ],
+    "即夢暫存上傳索引結構不合法，已備份至 {0}。",
+    "Dreamina staged upload index has an invalid structure and was backed up to {0}.",
+    "Dreamina の一時アップロード索引の構造が不正なため {0} にバックアップしました。",
+    "La structure de l'index d'envoi temporaire Dreamina est invalide ; sauvegarde créée dans {0}.",
+    "La estructura del índice de carga temporal de Dreamina no es válida; se respaldó en {0}."
+  ],
+  [
+    "^即梦暂存上传索引缺失 entries 对象，已备份至 (.+?)。$",
+    [
+      0
+    ],
+    "即夢暫存上傳索引缺少 entries 物件，已備份至 {0}。",
+    "Dreamina staged upload index is missing the entries object and was backed up to {0}.",
+    "Dreamina の一時アップロード索引に entries オブジェクトがないため {0} にバックアップしました。",
+    "L'objet entries est manquant dans l'index d'envoi temporaire Dreamina ; sauvegarde créée dans {0}.",
+    "Falta el objeto entries en el índice de carga temporal de Dreamina; se respaldó en {0}."
+  ],
+  [
+    "^即梦下载的产物超出最大体积限制（(.+?) MiB）。$",
+    [
+      0
+    ],
+    "即夢下載的產物超出最大檔案大小上限（{0} MiB）。",
+    "Downloaded Dreamina artifact exceeds the maximum size limit ({0} MiB).",
+    "Dreamina からダウンロードした成果物が最大サイズ上限（{0} MiB）を超えています。",
+    "Le fichier téléchargé depuis Dreamina dépasse la limite maximale ({0} MiB).",
+    "El archivo descargado de Dreamina supera el límite máximo de tamaño ({0} MiB)."
+  ],
+  [
+    "^非法的 target 值「(.+?)」（可选值：(.+?)）。$",
+    [
+      0,
+      1
+    ],
+    "非法的 target 值「{0}」（可選值：{1}）。",
+    "Invalid target value \"{0}\" (allowed values: {1}).",
+    "不正な target 値「{0}」（選択肢：{1}）。",
+    "Valeur target non valide « {0} » (valeurs autorisées : {1}).",
+    "Valor de target no válido «{0}» (valores permitidos: {1})."
+  ],
+  [
+    "^非法的 (.+?)：(.+)$",
+    [
+      0,
+      1
+    ],
+    "非法的 {0}：{1}",
+    "Invalid {0}: {1}",
+    "不正な {0}：{1}",
+    "{0} non valide : {1}",
+    "{0} no válido: {1}"
+  ],
+  [
+    "^路径超出 (.+?) 运行目录边界$",
+    [
+      0
+    ],
+    "路徑超出 {0} 執行目錄邊界",
+    "Path escapes the {0} runtime directory boundary",
+    "パスが {0} 実行ディレクトリの境界外です",
+    "Le chemin sort des limites du répertoire d'exécution {0}",
+    "La ruta supera los límites del directorio de ejecución {0}"
+  ],
+  [
+    "^update 不得变更提案状态（(.+?) → (.+?)）；状态变更请走 transition。$",
+    [
+      0,
+      1
+    ],
+    "update 不得變更提案狀態（{0} → {1}）；狀態變更請使用 transition。",
+    "update cannot change proposal status ({0} → {1}); use transition for status changes.",
+    "update では提案状態を変更できません（{0} → {1}）。状態変更には transition を使用してください。",
+    "update ne peut pas modifier l'état d'une proposition ({0} → {1}) ; utilisez transition.",
+    "update no puede cambiar el estado de una propuesta ({0} → {1}); usa transition para cambios de estado."
+  ],
+  [
+    "^(.+?)为符号链接，已拒绝写入以防越界覆盖。$",
+    [
+      0
+    ],
+    "{0}為符號連結，已拒絕寫入以防越界覆蓋。",
+    "{0} is a symbolic link; write rejected to prevent out-of-bounds overwrite.",
+    "{0}はシンボリックリンクのため、境界外上書き防止として書き込みを拒否しました。",
+    "{0} est un lien symbolique ; écriture refusée pour éviter un écrasement hors limites.",
+    "{0} es un enlace simbólico; escritura rechazada para evitar sobrescrituras fuera de los límites."
+  ],
+  [
+    "^媒体文件头与声明格式（(.+?)）不匹配，已拒绝落盘。$",
+    [
+      0
+    ],
+    "媒體檔案標頭與宣告格式（{0}）不相符，已拒絕寫入磁碟。",
+    "Media file header does not match declared format ({0}); write rejected.",
+    "メディアファイルヘッダが宣言形式（{0}）と一致しないため保存を拒否しました。",
+    "L'en-tête du fichier média ne correspond pas au format déclaré ({0}) ; écriture refusée.",
+    "La cabecera del archivo multimedia no coincide con el formato declarado ({0}); escritura rechazada."
+  ],
+  [
+    "^目标模型生成时长必须为正整数秒，当前为 (.+?)。$",
+    [
+      0
+    ],
+    "目標模型生成時長必須為正整數秒，目前為 {0}。",
+    "Target model duration must be a positive integer in seconds; got {0}.",
+    "対象モデルの生成尺は正の整数秒である必要があります（現在：{0}）。",
+    "La durée du modèle cible doit être un entier positif en secondes (actuel : {0}).",
+    "La duración del modelo de destino debe ser un número entero positivo en segundos (actual: {0})."
+  ],
+  [
+    "^第 (.+?) 段分镜创意时长必须为正数秒，当前为 (.+?)。$",
+    [
+      0,
+      1
+    ],
+    "第 {0} 段分鏡創意時長必須為正數秒，目前為 {1}。",
+    "Storyboard beat {0} creative duration must be a positive number of seconds; got {1}.",
+    "第 {0} パートの絵コンテ尺は正の秒数である必要があります（現在：{1}）。",
+    "La durée créative du segment {0} doit être positive en secondes (actuel : {1}).",
+    "La duración creativa del segmento {0} debe ser un número positivo en segundos (actual: {1})."
+  ],
+  [
+    "^目标模型生成时长（(.+?) 秒）小于分镜段数（(.+?) 段，每段至少 1 秒），请调高模型时长或精简合并分镜段。$",
+    [
+      0,
+      1
+    ],
+    "目標模型生成時長（{0} 秒）小於分鏡段數（{1} 段，每段至少 1 秒），請調高模型時長或精簡合併分鏡段。",
+    "Target model duration ({0}s) is shorter than the beat count ({1} beats, at least 1s each). Increase model duration or merge beats.",
+    "対象モデルの生成尺（{0} 秒）が絵コンテパート数（{1} パート、各最低 1 秒）を下回っています。モデル尺を延ばすかパートを統合してください。",
+    "La durée du modèle cible ({0} s) est inférieure au nombre de segments ({1}, minimum 1 s chacun). Augmentez la durée ou fusionnez des segments.",
+    "La duración del modelo de destino ({0} s) es menor que el número de segmentos ({1}, mínimo 1 s cada uno). Aumenta la duración o combina segmentos."
+  ],
+  [
+    "^找不到镜头 (.+)$",
+    [
+      0
+    ],
+    "找不到鏡頭 {0}",
+    "Shot {0} not found",
+    "カット {0} が見つかりません",
+    "Plan {0} introuvable",
+    "Plano {0} no encontrado"
+  ],
+  [
+    "^文件夹名不能用作项目名：(.+?)（(.+?)）$",
+    [
+      0,
+      1
+    ],
+    "資料夾名稱不能用作專案名稱：{0}（{1}）",
+    "Folder name cannot be used as project name: {0} ({1})",
+    "フォルダ名をプロジェクト名として使用できません：{0}（{1}）",
+    "Le nom du dossier ne peut pas servir de nom de projet : {0} ({1})",
+    "El nombre de la carpeta no puede usarse como nombre de proyecto: {0} ({1})"
+  ],
+  [
+    "^(.+?)，已停止写入以免覆盖：(.+)$",
+    [
+      0,
+      1
+    ],
+    "{0}，已停止寫入以免覆蓋：{1}",
+    "{0}; write stopped to prevent overwriting: {1}",
+    "{0}。上書き防止のため書き込みを中止しました：{1}",
+    "{0} ; écriture interrompue pour éviter tout écrasement : {1}",
+    "{0}; se detuvo la escritura para evitar sobrescrituras: {1}"
+  ],
+  [
+    "^项目已生成，但放入所选文件夹时失败：(.+?)；(.+)$",
+    [
+      0,
+      1
+    ],
+    "專案已產生，但放入所選資料夾時失敗：{0}；{1}",
+    "Project was generated, but moving it into the selected folder failed: {0}; {1}",
+    "プロジェクトは生成されましたが、選択したフォルダへの配置に失敗しました：{0}；{1}",
+    "Le projet a été généré, mais son placement dans le dossier choisi a échoué : {0} ; {1}",
+    "El proyecto se generó, pero falló al moverlo a la carpeta seleccionada: {0}; {1}"
+  ],
+  [
+    "^请先手动处理 (.+?) 再重试：它现在不是本次创建的那个空目录，本次生成的内容没有写进去。$",
+    [
+      0
+    ],
+    "請先手動處理 {0} 再重試：它現在不是本次建立的那個空資料夾，本次產生的內容並未寫入。",
+    "Please inspect {0} manually before retrying: it is no longer the empty folder created for this run, so the generated files were not written.",
+    "再試行前に {0} を手動で確認してください。今回作成した空フォルダではなくなっているため、生成内容は書き込まれていません。",
+    "Veuillez traiter manuellement {0} avant de réessayer : ce n'est plus le dossier vide créé lors de cette exécution, rien n'a été écrit.",
+    "Revisa manualmente {0} antes de reintentar: ya no es la carpeta vacía creada en esta ejecución, por lo que no se escribió el contenido generado."
+  ],
+  [
+    "^项目名称不合法：(.+?)（(.+?)）$",
+    [
+      0,
+      1
+    ],
+    "專案名稱不合法：{0}（{1}）",
+    "Invalid project name: {0} ({1})",
+    "プロジェクト名が不正です：{0}（{1}）",
+    "Nom de projet non valide : {0} ({1})",
+    "Nombre de proyecto no válido: {0} ({1})"
+  ],
+  [
+    "^buildProposedContent 前置条件不满足：锚点出现 (.+?) 次（要求恰好 1 次）。$",
+    [
+      0
+    ],
+    "buildProposedContent 前置條件不滿足：錨點出現 {0} 次（要求恰好 1 次）。",
+    "buildProposedContent precondition failed: anchor appeared {0} times (expected exactly 1).",
+    "buildProposedContent の前提条件を満たしていません：アンカーが {0} 回出現しました（1 回のみ必要）。",
+    "Précondition buildProposedContent non satisfaite : l'ancre apparaît {0} fois (exactement 1 attendue).",
+    "No se cumple la precondición de buildProposedContent: el ancla apareció {0} veces (se esperaba exactamente 1)."
+  ],
+  [
+    "^文件「(.+?)」已不存在，无法直接恢复旧内容。$",
+    [
+      0
+    ],
+    "檔案「{0}」已不存在，無法直接還原舊內容。",
+    "File \"{0}\" no longer exists; cannot restore previous content directly.",
+    "ファイル「{0}」が存在しないため、以前の内容を直接復元できません。",
+    "Le fichier « {0} » n'existe plus ; impossible de restaurer directement l'ancien contenu.",
+    "El archivo «{0}» ya no existe; no se puede restaurar directamente el contenido anterior."
+  ],
+  [
+    "^文件「(.+?)」在直写后又被修改过，撤回可能会覆盖较新的内容。$",
+    [
+      0
+    ],
+    "檔案「{0}」在直寫後又被修改過，撤銷可能會覆蓋較新的內容。",
+    "File \"{0}\" was modified after the direct edit; reverting may overwrite newer changes.",
+    "ファイル「{0}」は直接編集後に再変更されているため、取り消すと新しい変更が上書きされる可能性があります。",
+    "Le fichier « {0} » a été modifié après l'édition directe ; l'annulation risque d'écraser les changements récents.",
+    "El archivo «{0}» se modificó después de la edición directa; revertir podría sobrescribir cambios más recientes."
+  ],
+  [
+    "^单文件镜头中找不到分镜 (.+?) 段落，无法写入关键帧 (.+?)。$",
+    [
+      0,
+      1
+    ],
+    "單檔鏡頭中找不到分鏡 {0} 段落，無法寫入關鍵影格 {1}。",
+    "Storyboard beat {0} section not found in single-file shot; cannot write keyframe {1}.",
+    "単一ファイルカット内に絵コンテ {0} のセクションが見つからないため、キーフレーム {1} を書き込めません。",
+    "Section du segment {0} introuvable dans le fichier de plan unique ; impossible d'écrire l'image clé {1}.",
+    "No se encontró la sección del segmento {0} en el archivo único del plano; no se puede escribir el fotograma clave {1}."
+  ],
+  [
+    "^所选模型支持 (.+?) 秒。$",
+    [
+      0
+    ],
+    "所選模型支援 {0} 秒。",
+    "Selected model supports {0}s.",
+    "選択中のモデルは {0} 秒に対応しています。",
+    "Le modèle sélectionné prend en charge {0} s.",
+    "El modelo seleccionado admite {0} s."
+  ],
+  [
+    "^所选模型「(.+?)」不支持 (.+?) 秒（可用：(.+?)）。第 3 步分镜时长不会被改动；请在下单参数中选择相近时长或更换模型。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "所選模型「{0}」不支援 {1} 秒（可用：{2}）。第 3 步分鏡時長不會被更動；請在下單參數中選擇相近時長或更換模型。",
+    "Selected model \"{0}\" does not support {1}s (supported: {2}). Step 3 storyboard duration will not be changed; pick a nearby duration or switch models.",
+    "選択中のモデル「{0}」は {1} 秒に非対応です（対応：{2}）。ステップ 3 の絵コンテ尺は変更されません。近い尺を選ぶかモデルを変更してください。",
+    "Le modèle « {0} » ne prend pas en charge {1} s (disponibles : {2}). La durée du storyboard à l'étape 3 reste inchangée ; choisissez une durée proche ou un autre modèle.",
+    "El modelo «{0}» no admite {1} s (disponibles: {2}). La duración del guion gráfico en el paso 3 no cambiará; elige una duración cercana o cambia de modelo."
+  ],
+  [
+    "^策划保存仅允许修改研究、策划或补充材料，不能直接改写「(.+?)」。$",
+    [
+      0
+    ],
+    "企劃儲存僅允許修改研究、企劃或補充材料，不能直接改寫「{0}」。",
+    "Planning save only allows editing research, planning, or supplementary materials; cannot overwrite \"{0}\" directly.",
+    "企画の保存では調査・企画・補足資料のみ編集可能です。「{0}」を直接上書きできません。",
+    "L'enregistrement de planification n'autorise que les documents de recherche, de planification ou annexes ; impossible d'écraser « {0} » directement.",
+    "El guardado de planificación solo permite editar materiales de investigación, planificación o anexos; no se puede sobrescribir «{0}» directamente."
+  ],
+  [
+    "^材料名称不能使用系统保留名称：(.+?)。$",
+    [
+      0
+    ],
+    "材料名稱不能使用系統保留名稱：{0}。",
+    "Material name cannot use a system-reserved name: {0}.",
+    "資料名にシステム予約名は使用できません：{0}。",
+    "Le nom du document ne peut pas utiliser un nom réservé par le système : {0}.",
+    "El nombre del material no puede usar un nombre reservado del sistema: {0}."
+  ],
+  [
+    "^第 (.+?) 行找不到对应的剧本场次标题。$",
+    [
+      0
+    ],
+    "第 {0} 行找不到對應的劇本場次標題。",
+    "No matching script scene heading found at line {0}.",
+    "{0} 行目に対応する脚本のシーン見出しが見つかりません。",
+    "Aucun titre de scène de scénario correspondant trouvé à la ligne {0}.",
+    "No se encontró un encabezado de escena del guion correspondiente en la línea {0}."
+  ],
+  [
+    "^找不到策划文档 (.+?)，请先新建或刷新列表。$",
+    [
+      0
+    ],
+    "找不到企劃文件 {0}，請先新建或重新整理清單。",
+    "Planning document {0} not found; create it first or refresh the list.",
+    "企画ドキュメント {0} が見つかりません。新規作成するか一覧を更新してください。",
+    "Document de planification {0} introuvable ; créez-le d'abord ou actualisez la liste.",
+    "No se encontró el documento de planificación {0}; créalo primero o actualiza la lista."
+  ],
+  [
+    "^找不到策划文档 (.+?)。$",
+    [
+      0
+    ],
+    "找不到企劃文件 {0}。",
+    "Planning document {0} not found.",
+    "企画ドキュメント {0} が見つかりません。",
+    "Document de planification {0} introuvable.",
+    "No se encontró el documento de planificación {0}."
+  ],
+  [
+    "^文件「(.+?)」已存在，请换一个名称或直接打开编辑。$",
+    [
+      0
+    ],
+    "檔案「{0}」已存在，請換一個名稱或直接開啟編輯。",
+    "File \"{0}\" already exists; choose another name or open it for editing.",
+    "ファイル「{0}」は既に存在します。別の名前を選ぶかそのまま開いて編集してください。",
+    "Le fichier « {0} » existe déjà ; choisissez un autre nom ou ouvrez-le pour l'éditer.",
+    "El archivo «{0}» ya existe; elige otro nombre o ábrelo para editarlo."
+  ],
+  [
+    "^关联同剧本场次提及人物/设定「(.+?)」$",
+    [
+      0
+    ],
+    "關聯同劇本場次提及人物/設定「{0}」",
+    "Linked via shared script scene mentioning character/setting \"{0}\"",
+    "同じ脚本シーンで言及された人物/設定「{0}」に関連",
+    "Lié via la même scène du scénario mentionnant le personnage/décor « {0} »",
+    "Vinculado mediante la misma escena del guion que menciona el personaje/ajuste «{0}»"
+  ],
+  [
+    "^场内提及与当前材料相关的要素「(.+?)」$",
+    [
+      0
+    ],
+    "場內提及與目前材料相關的要素「{0}」",
+    "Scene mentions element \"{0}\" related to this material",
+    "シーン内で現在の資料に関連する要素「{0}」に言及",
+    "La scène mentionne l'élément « {0} » lié à ce document",
+    "La escena menciona el elemento «{0}» relacionado con este material"
+  ],
+  [
+    "^关联场次提及线索「(.+?)」$",
+    [
+      0
+    ],
+    "關聯場次提及線索「{0}」",
+    "Related scene mentions clue \"{0}\"",
+    "関連シーンで手がかり「{0}」に言及",
+    "La scène associée mentionne l'indice « {0} »",
+    "La escena relacionada menciona la pista «{0}»"
+  ],
+  [
+    "^读取单镜改写文件 \\.cranefilm/(.+?) 失败：(.+)$",
+    [
+      0,
+      1
+    ],
+    "讀取單鏡改寫檔 .cranefilm/{0} 失敗：{1}",
+    "Failed to read per-shot override file .cranefilm/{0}: {1}",
+    "カット別上書きファイル .cranefilm/{0} の読み込みに失敗しました：{1}",
+    "Échec de lecture du fichier de surcharge par plan .cranefilm/{0} : {1}",
+    "Error al leer el archivo de anulación por plano .cranefilm/{0}: {1}"
+  ],
+  [
+    "^单镜改写文件 \\.cranefilm/(.+?) 结构异常（缺少有效的 shots 对象），拒绝静默忽略或覆盖。$",
+    [
+      0
+    ],
+    "單鏡改寫檔 .cranefilm/{0} 結構異常（缺少有效的 shots 物件），拒絕靜默忽略或覆蓋。",
+    "Per-shot override file .cranefilm/{0} has an invalid structure (missing a valid shots object); refusing to silently ignore or overwrite.",
+    "カット別上書きファイル .cranefilm/{0} の構造が不正（有効な shots オブジェクトが欠落）のため、無断無視・上書きを拒否しました。",
+    "Structure invalide dans .cranefilm/{0} (objet shots manquant) ; refus d'ignorer ou d'écraser silencieusement.",
+    "Estructura no válida en .cranefilm/{0} (falta un objeto shots válido); se rechaza ignorarlo o sobrescribirlo en silencio."
+  ],
+  [
+    "^未收录的生图模型：(.+?)（请从 26 款图片模型中选择）。$",
+    [
+      0
+    ],
+    "未收錄的生圖模型：{0}（請從 26 款圖片模型中選擇）。",
+    "Unlisted image model: {0} (choose from the 26 cataloged image models).",
+    "未登録の画像モデル：{0}（26 種の画像モデルから選択してください）。",
+    "Modèle d'image non répertorié : {0} (choisissez parmi les 26 modèles d'image).",
+    "Modelo de imagen no catalogado: {0} (elige entre los 26 modelos de imagen disponibles)."
+  ],
+  [
+    "^模型「(.+?)」为视频模型，不能作为默认生图模型。$",
+    [
+      0
+    ],
+    "模型「{0}」為影片模型，不能作為預設生圖模型。",
+    "Model \"{0}\" is a video model and cannot be set as the default image model.",
+    "モデル「{0}」は動画モデルのため、デフォルト画像モデルには設定できません。",
+    "Le modèle « {0} » est un modèle vidéo et ne peut pas être le modèle d'image par défaut.",
+    "El modelo «{0}» es un modelo de video y no puede establecerse como modelo de imagen predeterminado."
+  ],
+  [
+    "^未收录的视频模型：(.+?)（请从 39 款视频模型中选择）。$",
+    [
+      0
+    ],
+    "未收錄的影片模型：{0}（請從 39 款影片模型中選擇）。",
+    "Unlisted video model: {0} (choose from the 39 cataloged video models).",
+    "未登録の動画モデル：{0}（39 種の動画モデルから選択してください）。",
+    "Modèle vidéo non répertorié : {0} (choisissez parmi les 39 modèles vidéo).",
+    "Modelo de video no catalogado: {0} (elige entre los 39 modelos de video disponibles)."
+  ],
+  [
+    "^模型「(.+?)」为图片模型，不能作为默认视频模型。$",
+    [
+      0
+    ],
+    "模型「{0}」為圖片模型，不能作為預設影片模型。",
+    "Model \"{0}\" is an image model and cannot be set as the default video model.",
+    "モデル「{0}」は画像モデルのため、デフォルト動画モデルには設定できません。",
+    "Le modèle « {0} » est un modèle d'image et ne peut pas être le modèle vidéo par défaut.",
+    "El modelo «{0}» es un modelo de imagen y no puede establecerse como modelo de video predeterminado."
+  ],
+  [
+    "^未收录的(.+?)模型：(.+?)（请从 65 模型目录中选择）。$",
+    [
+      0,
+      1
+    ],
+    "未收錄的{0}模型：{1}（請從 65 模型目錄中選擇）。",
+    "Unlisted {0} model: {1} (choose from the 65-model catalog).",
+    "未登録の{0}モデル：{1}（65 種のモデル一覧から選択してください）。",
+    "Modèle {0} non répertorié : {1} (choisissez dans le catalogue des 65 modèles).",
+    "Modelo de {0} no catalogado: {1} (elige del catálogo de 65 modelos)."
+  ],
+  [
+    "^镜头 (.+?) 不存在关键帧 (.+)$",
+    [
+      0,
+      1
+    ],
+    "鏡頭 {0} 不存在關鍵影格 {1}",
+    "Keyframe {1} does not exist for shot {0}",
+    "カット {0} にキーフレーム {1} が存在しません",
+    "L'image clé {1} n'existe pas pour le plan {0}",
+    "No existe el fotograma clave {1} en el plano {0}"
+  ],
+  [
+    "^镜头 (.+?) 还没有分镜，无法补写关键帧。$",
+    [
+      0
+    ],
+    "鏡頭 {0} 還沒有分鏡，無法補寫關鍵影格。",
+    "Shot {0} has no storyboard yet; cannot add keyframes.",
+    "カット {0} にまだ絵コンテがないため、キーフレームを追加できません。",
+    "Le plan {0} n'a pas encore de storyboard ; impossible d'ajouter des images clés.",
+    "El plano {0} aún no tiene guion gráfico; no se pueden añadir fotogramas clave."
+  ],
+  [
+    "^单镜最多支持 (.+?) 张关键帧。$",
+    [
+      0
+    ],
+    "單鏡最多支援 {0} 張關鍵影格。",
+    "Each shot supports at most {0, plural, one {# keyframe} other {# keyframes}}.",
+    "1 カットあたりのキーフレームは最大 {0} 枚です。",
+    "Chaque plan prend en charge au maximum {0, plural, one {# image clé} other {# images clés}}.",
+    "Cada plano admite como máximo {0, plural, one {# fotograma clave} other {# fotogramas clave}}."
+  ],
+  [
+    "^第 4 步共 (.+?) 张关键帧已全部审定通过。$",
+    [
+      0
+    ],
+    "第 4 步共 {0} 張關鍵影格已全部審定通過。",
+    "All {0, plural, one {# keyframe} other {# keyframes}} in Step 4 are approved.",
+    "ステップ 4 の全 {0} 枚のキーフレームが承認済みです。",
+    "Toutes les {0, plural, one {# image clé} other {# images clés}} de l'étape 4 sont approuvées.",
+    "Se aprobaron los {0, plural, one {# fotograma clave} other {# fotogramas clave}} del paso 4."
+  ],
+  [
+    "^第 4 步尚有 (.+?) 张关键帧未审完（(.+?)），建议确认后再提交生成；勾选确认后仍可继续。$",
+    [
+      0,
+      1
+    ],
+    "第 4 步尚有 {0} 張關鍵影格未審完（{1}），建議確認後再提交生成；勾選確認後仍可繼續。",
+    "{0, plural, one {# keyframe} other {# keyframes}} in Step 4 still pending review ({1}). Confirm before generating, or check the override to continue.",
+    "ステップ 4 に未承認のキーフレームが {0} 枚残っています（{1}）。確認後の生成を推奨しますが、確認チェックを入れて続行できます。",
+    "{0, plural, one {# image clé reste} other {# images clés restent}} à examiner à l'étape 4 ({1}). Il est conseillé de confirmer avant de générer ; cochez pour continuer.",
+    "{0, plural, one {Queda # fotograma clave} other {Quedan # fotogramas clave}} por revisar en el paso 4 ({1}). Se recomienda confirmar antes de generar; marca la casilla para continuar."
+  ],
+  [
+    "^找不到关键帧 (.+)$",
+    [
+      0
+    ],
+    "找不到關鍵影格 {0}",
+    "Keyframe {0} not found",
+    "キーフレーム {0} が見つかりません",
+    "Image clé {0} introuvable",
+    "Fotograma clave {0} no encontrado"
+  ],
+  [
+    "^候选素材 (.+?) 不属于镜头 (.+?)（实际属于 (.+?)）。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "候選素材 {0} 不屬於鏡頭 {1}（實際屬於 {2}）。",
+    "Candidate asset {0} does not belong to shot {1} (belongs to {2}).",
+    "候補素材 {0} はカット {1} に属していません（実際は {2}）。",
+    "Le média candidat {0} n'appartient pas au plan {1} (il appartient à {2}).",
+    "El recurso candidato {0} no pertenece al plano {1} (pertenece a {2})."
+  ],
+  [
+    "^候选版本不存在：v(.+?)c(.+)$",
+    [
+      0,
+      1
+    ],
+    "候選版本不存在：v{0}c{1}",
+    "Candidate version does not exist: v{0}c{1}",
+    "候補バージョンが存在しません：v{0}c{1}",
+    "La version candidate n'existe pas : v{0}c{1}",
+    "La versión candidata no existe: v{0}c{1}"
+  ],
+  [
+    "^共记录 (.+?) 个镜头的覆盖摘要（已隐藏内部路径与编号）。$",
+    [
+      0
+    ],
+    "共記錄 {0} 個鏡頭的覆蓋摘要（已隱藏內部路徑與編號）。",
+    "Recorded override summaries for {0, plural, one {# shot} other {# shots}} (internal paths and IDs hidden).",
+    "{0} カットのオーバーライド概要を記録しました（内部パスと ID は非表示）。",
+    "Résumé des surcharges enregistré pour {0, plural, one {# plan} other {# plans}} (chemins internes et ID masqués).",
+    "Se registraron resúmenes de anulación para {0, plural, one {# plano} other {# planos}} (rutas internas e ID ocultos)."
+  ],
+  [
+    "^当前已保存的(.+?)设定档案（共 (.+?) 项）。$",
+    [
+      0,
+      1
+    ],
+    "目前儲存的{0}設定檔案（共 {1} 項）。",
+    "Saved {0} setting profiles ({1, plural, one {# item} other {# items}} total).",
+    "保存済みの{0}設定プロフィール（計 {1} 件）。",
+    "Fiches de paramètres {0} enregistrées ({1, plural, one {# élément} other {# éléments}} au total).",
+    "Perfiles de ajuste de {0} guardados ({1, plural, one {# elemento} other {# elementos}} en total)."
+  ],
+  [
+    "^暂未建立(.+?)设定档案。$",
+    [
+      0
+    ],
+    "暫未建立{0}設定檔案。",
+    "No {0} setting profiles created yet.",
+    "{0}設定プロフィールはまだ作成されていません。",
+    "Aucune fiche de paramètres {0} créée pour l'instant.",
+    "Aún no se han creado perfiles de ajuste de {0}."
+  ],
+  [
+    "^「(.+?)」的最新磁盘原文已包含本条改动，已同步新基线。$",
+    [
+      0
+    ],
+    "「{0}」的最新磁碟原文已包含本則改動，已同步新基線。",
+    "The latest file on disk for \"{0}\" already includes this change; baseline synced.",
+    "「{0}」の最新ディスク本文にはこの変更が含まれているため、新しい基準を同期しました。",
+    "Le fichier sur disque pour « {0} » inclut déjà cette modification ; référence synchronisée.",
+    "El archivo en disco de «{0}» ya incluye este cambio; se sincronizó la nueva línea base."
+  ],
+  [
+    "^「(.+?)」已结合最新原文自动重算基线，请复核变更细节后采纳。$",
+    [
+      0
+    ],
+    "「{0}」已結合最新原文自動重算基線，請複核變更細節後採納。",
+    "Baseline for \"{0}\" was recalculated against the latest file; review the diff details before adopting.",
+    "「{0}」は最新本文をもとに基準を自動再計算しました。変更内容を確認してから採用してください。",
+    "La référence de « {0} » a été recalculée à partir du dernier fichier ; vérifiez les détails avant d'adopter.",
+    "La línea base de «{0}» se recalculó con el texto más reciente; revisa los detalles del cambio antes de adoptarlo."
+  ],
+  [
+    "^「(.+?)」的同一段落已被最新文稿修改，系统保留您的最新原文，需要您人工确认或补充批注后重改。$",
+    [
+      0
+    ],
+    "「{0}」的同一段落已被最新文稿修改，系統保留您的最新原文，需要您人工確認或補充批註後重改。",
+    "The same paragraph in \"{0}\" was modified in the latest document. Your latest text has been kept; review manually or add a note to revise.",
+    "「{0}」の同じ段落が最新原稿で変更されています。最新の本文を保持しましたので、手動で確認するか注釈を追加して修正してください。",
+    "Le même paragraphe dans « {0} » a été modifié dans le dernier document. Votre texte le plus récent est conservé ; vérifiez manuellement ou ajoutez une note.",
+    "El mismo párrafo en «{0}» fue modificado en el documento más reciente. Se conservó tu texto más reciente; revísalo manualmente o añade una nota para rehacerlo."
+  ],
+  [
+    "^有 (.+?) 处内容与磁盘最新修改重叠同一段落，无法自动合入，请核对后补充意见重改或手动调整。$",
+    [
+      0
+    ],
+    "有 {0} 處內容與磁碟最新修改重疊同一段落，無法自動合入，請核對後補充意見重改或手動調整。",
+    "{0, plural, one {# change overlaps} other {# changes overlap}} the same paragraph as recent disk edits and cannot auto-merge. Review and annotate or edit manually.",
+    "{0} 箇所がディスク上の最新編集と同じ段落で競合しているため自動統合できません。確認のうえ注釈で再修正するか手動で調整してください。",
+    "{0, plural, one {# modification chevauche} other {# modifications chevauchent}} le même paragraphe que les modifications récentes sur disque et ne peuvent pas être fusionnées automatiquement. Vérifiez ou ajustez manuellement.",
+    "{0, plural, one {# cambio coincide} other {# cambios coinciden}} en el mismo párrafo con ediciones recientes en disco y no se pueden fusionar automáticamente. Revisa y comenta o ajusta manualmente."
+  ],
+  [
+    "^素材变长（(.+?)s → (.+?)s），已保留手动出点 (.+?)s；如需延长可拖动出点。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "素材變長（{0}s → {1}s），已保留手動出點 {2}s；如需延長可拖曳出點。",
+    "Clip grew longer ({0}s → {1}s); kept manual out-point at {2}s. Drag the out-point to extend.",
+    "素材が長くなりました（{0}s → {1}s）。手動アウト点 {2}s を維持しています。延長するにはアウト点をドラッグしてください。",
+    "Le média s'est allongé ({0} s → {1} s) ; point de sortie manuel conservé à {2} s. Faites glisser le point de sortie pour allonger.",
+    "El recurso se alargó ({0} s → {1} s); se mantuvo el punto de salida manual en {2} s. Arrastra el punto de salida para extenderlo."
+  ],
+  [
+    "^素材变长（(.+?)s → (.+?)s），未设手动出点，已延展至新片尾。$",
+    [
+      0,
+      1
+    ],
+    "素材變長（{0}s → {1}s），未設手動出點，已延展至新片尾。",
+    "Clip grew longer ({0}s → {1}s) with no manual out-point; extended to the new end.",
+    "素材が長くなり（{0}s → {1}s）、手動アウト点が未設定のため新しい末尾まで延長しました。",
+    "Le média s'est allongé ({0} s → {1} s) sans point de sortie manuel ; étendu jusqu'à la nouvelle fin.",
+    "El recurso se alargó ({0} s → {1} s) sin punto de salida manual; se extendió hasta el nuevo final."
+  ],
+  [
+    "^字段名称「(.+?)」不能包含顶层冒号、未闭合括号或注释标记。$",
+    [
+      0
+    ],
+    "欄位名稱「{0}」不能包含頂層冒號、未閉合括號或註解標記。",
+    "Field name \"{0}\" cannot contain top-level colons, unclosed brackets, or comment markers.",
+    "項目名「{0}」に最上位のコロン、閉じていない括弧、またはコメント記号は使用できません。",
+    "Le nom de champ « {0} » ne peut pas contenir de deux-points de premier niveau, de parenthèses non fermées ni de balises de commentaire.",
+    "El nombre de campo «{0}» no puede contener dos puntos de nivel superior, paréntesis sin cerrar ni marcadores de comentario."
+  ],
+  [
+    "^「(.+?)」下已存在同名子项「(.+?)」（不区分大小写），请换一个名称。$",
+    [
+      0,
+      1
+    ],
+    "「{0}」下已存在同名子項「{1}」（不分大小寫），請換一個名稱。",
+    "A child item named \"{1}\" already exists under \"{0}\" (case-insensitive); please choose another name.",
+    "「{0}」配下に同名のサブ項目「{1}」（大文字小文字を区別しない）が既に存在します。別の名前を選んでください。",
+    "Un sous-élément nommé « {1} » existe déjà sous « {0} » (insensible à la casse) ; choisissez un autre nom.",
+    "Ya existe un subelemento llamado «{1}» en «{0}» (sin distinguir mayúsculas); elige otro nombre."
+  ],
+  [
+    "^「(.+?)」下已存在同名子项「(.+?)」。$",
+    [
+      0,
+      1
+    ],
+    "「{0}」下已存在同名子項「{1}」。",
+    "A child item named \"{1}\" already exists under \"{0}\".",
+    "「{0}」配下に同名のサブ項目「{1}」が既に存在します。",
+    "Un sous-élément nommé « {1} » existe déjà sous « {0} ».",
+    "Ya existe un subelemento llamado «{1}» en «{0}»."
+  ],
+  [
+    "^(.+?)分类下已存在同名文件夹「(.+?)」（不区分大小写），请换一个名称。$",
+    [
+      0,
+      1
+    ],
+    "{0}分類下已存在同名資料夾「{1}」（不分大小寫），請換一個名稱。",
+    "A folder named \"{1}\" already exists under {0} (case-insensitive); please choose another name.",
+    "{0}カテゴリ内に同名フォルダ「{1}」（大文字小文字を区別しない）が既に存在します。別の名前を選んでください。",
+    "Un dossier nommé « {1} » existe déjà dans la catégorie {0} (insensible à la casse) ; choisissez un autre nom.",
+    "Ya existe una carpeta llamada «{1}» en la categoría {0} (sin distinguir mayúsculas); elige otro nombre."
+  ],
+  [
+    "^(.+?)分类下已存在同名设定「(.+?)」（不区分大小写），请换一个名称。$",
+    [
+      0,
+      1
+    ],
+    "{0}分類下已存在同名設定「{1}」（不分大小寫），請換一個名稱。",
+    "A setting named \"{1}\" already exists under {0} (case-insensitive); please choose another name.",
+    "{0}カテゴリ内に同名設定「{1}」（大文字小文字を区別しない）が既に存在します。別の名前を選んでください。",
+    "Un paramètre nommé « {1} » existe déjà dans la catégorie {0} (insensible à la casse) ; choisissez un autre nom.",
+    "Ya existe un ajuste llamado «{1}» en la categoría {0} (sin distinguir mayúsculas); elige otro nombre."
+  ],
+  [
+    "^新建第 2 步设定「(.+?)」后未能重新读出。$",
+    [
+      0
+    ],
+    "新增第 2 步設定「{0}」後未能重新讀出。",
+    "Failed to reload Step 2 setting \"{0}\" after creating it.",
+    "ステップ 2 の設定「{0}」を作成後に再読み込みできませんでした。",
+    "Impossible de relire le paramètre de l'étape 2 « {0} » après sa création.",
+    "No se pudo volver a leer el ajuste del paso 2 «{0}» tras crearlo."
+  ],
+  [
+    "^无法重命名(.+?)（文件或文件夹可能正被资源管理器、编辑器、看图软件或杀毒程序占用，错误码 (.+?)）。请关闭占用该目录的程序后重试。$",
+    [
+      0,
+      1
+    ],
+    "無法重新命名{0}（檔案或資料夾可能正被檔案總管、編輯器、看圖軟體或防毒程式佔用，錯誤碼 {1}）。請關閉佔用該資料夾的程式後重試。",
+    "Unable to rename {0} (the file or folder may be locked by Explorer, an editor, image viewer, or antivirus; code {1}). Close locking apps and try again.",
+    "{0}の名前を変更できません（エクスプローラー、エディタ、画像ビューア、ウイルス対策ソフト等が使用中の可能性があります。エラーコード {1}）。使用中のアプリを閉じて再試行してください。",
+    "Impossible de renommer {0} (le fichier ou dossier est peut-être verrouillé par l'explorateur, un éditeur, une visionneuse ou un antivirus ; code {1}). Fermez ces programmes et réessayez.",
+    "No se puede renombrar {0} (el archivo o carpeta puede estar bloqueado por el explorador, un editor, visor o antivirus; código {1}). Cierra los programas que lo ocupan e inténtalo de nuevo."
+  ],
+  [
+    "^目标名称「(.+?)」与同目录下已有条目「(.+?)」冲突（Windows 不区分大小写），请换一个名称。$",
+    [
+      0,
+      1
+    ],
+    "目標名稱「{0}」與同資料夾下已有項目「{1}」衝突（Windows 不分大小寫），請換一個名稱。",
+    "Target name \"{0}\" conflicts with existing entry \"{1}\" in the same folder (Windows is case-insensitive); please choose another name.",
+    "変更先名「{0}」は同一フォルダ内の既存項目「{1}」と競合します（Windows は大文字小文字を区別しません）。別の名前を選んでください。",
+    "Le nom cible « {0} » entre en conflit avec « {1} » dans le même dossier (Windows est insensible à la casse) ; choisissez un autre nom.",
+    "El nombre de destino «{0}» entra en conflicto con «{1}» en la misma carpeta (Windows no distingue mayúsculas); elige otro nombre."
+  ],
+  [
+    "^目标主文档名「(.+?)」与同目录下已有条目「(.+?)」冲突（不区分大小写），请换一个名称。$",
+    [
+      0,
+      1
+    ],
+    "目標主文件名稱「{0}」與同資料夾下已有項目「{1}」衝突（不分大小寫），請換一個名稱。",
+    "Target main document name \"{0}\" conflicts with existing entry \"{1}\" in the same folder (case-insensitive); please choose another name.",
+    "変更先の主ドキュメント名「{0}」は同一フォルダ内の既存項目「{1}」と競合します（大文字小文字を区別しない）。別の名前を選んでください。",
+    "Le nom du document principal « {0} » entre en conflit avec « {1} » dans le même dossier (insensible à la casse) ; choisissez un autre nom.",
+    "El nombre del documento principal «{0}» entra en conflicto con «{1}» en la misma carpeta (sin distinguir mayúsculas); elige otro nombre."
+  ],
+  [
+    "^第 2 步设定库里找不到实体编号 (.+?)。$",
+    [
+      0
+    ],
+    "第 2 步設定庫中找不到實體編號 {0}。",
+    "Entity ID {0} not found in the Step 2 settings library.",
+    "ステップ 2 設定ライブラリにエンティティ ID {0} が見つかりません。",
+    "Identifiant d'entité {0} introuvable dans la bibliothèque de l'étape 2.",
+    "No se encontró el ID de entidad {0} en la biblioteca de ajustes del paso 2."
+  ],
+  [
+    "^确认指纹与预览不一致（(.+?)），请重新预览后应用。$",
+    [
+      0
+    ],
+    "確認指紋與預覽不一致（{0}），請重新預覽後套用。",
+    "Confirmation fingerprint does not match the preview ({0}); preview again before applying.",
+    "確認フィンガープリントがプレビューと一致しません（{0}）。再度プレビューしてから適用してください。",
+    "L'empreinte de confirmation ne correspond pas à l'aperçu ({0}) ; relancez l'aperçu avant d'appliquer.",
+    "La huella de confirmación no coincide con la vista previa ({0}); vuelve a previsualizar antes de aplicar."
+  ],
+  [
+    "^(.+?) 在预览后已被外部修改，已取消写入并保留外部内容。$",
+    [
+      0
+    ],
+    "{0} 在預覽後已被外部修改，已取消寫入並保留外部內容。",
+    "{0} was modified externally after preview; write cancelled and external content kept.",
+    "{0} はプレビュー後に外部で変更されたため、書き込みを中止し外部内容を保持しました。",
+    "{0} a été modifié en externe après l'aperçu ; écriture annulée et contenu externe conservé.",
+    "{0} fue modificado externamente tras la vista previa; escritura cancelada y se conservó el contenido externo."
+  ],
+  [
+    "^改名写入 (.+?) 失败（(.+?)），自动回滚部分失败（(.+?)）；请使用快照 (.+?) 恢复。$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "改名寫入 {0} 失敗（{1}），自動還原部分失敗（{2}）；請使用快照 {3} 還原。",
+    "Rename write to {0} failed ({1}) and automatic rollback partially failed ({2}); restore using snapshot {3}.",
+    "{0} への名称変更書き込みに失敗し（{1}）、自動ロールバックも一部失敗しました（{2}）。スナップショット {3} から復元してください。",
+    "Échec d'écriture lors du renommage de {0} ({1}) et restauration automatique partiellement échouée ({2}) ; utilisez l'instantané {3} pour restaurer.",
+    "Error al escribir el renombrado en {0} ({1}) y la reversión automática falló parcialmente ({2}); restaura con la instantánea {3}."
+  ],
+  [
+    "^改名写入 (.+?) 失败（(.+?)），已自动回滚前 (.+?) 个已写入文件及目录变更（快照：(.+?)）。$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "改名寫入 {0} 失敗（{1}），已自動還原前 {2} 個已寫入檔案及資料夾變更（快照：{3}）。",
+    "Rename write to {0} failed ({1}); automatically rolled back the previous {2, plural, one {# file} other {# files}} and folder changes (snapshot: {3}).",
+    "{0} への名称変更書き込みに失敗しました（{1}）。直前の {2} 件のファイルとフォルダ変更を自動ロールバックしました（スナップショット：{3}）。",
+    "Échec d'écriture lors du renommage de {0} ({1}) ; {2, plural, one {# fichier précédent annulé} other {# fichiers précédents annulés}} ainsi que les changements de dossiers (instantané : {3}).",
+    "Error al escribir el renombrado en {0} ({1}); se revirtieron automáticamente los {2, plural, one {# archivo anterior} other {# archivos anteriores}} y cambios de carpetas (instantánea: {3})."
+  ],
+  [
+    "^改名已写入 (.+?) 个文件，但自动区块整理失败（(.+?)）；如需恢复改前原貌，请使用快照编号 (.+?)（(.+?)）调用 restoreSettingRenameSnapshot。$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "改名已寫入 {0} 個檔案，但自動區塊整理失敗（{1}）；如需還原改前原貌，請使用快照編號 {2}（{3}）呼叫 restoreSettingRenameSnapshot。",
+    "Rename wrote {0, plural, one {# file} other {# files}}, but auto-block sync failed ({1}). To restore, call restoreSettingRenameSnapshot with snapshot {2} ({3}).",
+    "名称変更は {0} ファイルに書き込みましたが、自動ブロック整理に失敗しました（{1}）。元に戻すにはスナップショット ID {2}（{3}）で restoreSettingRenameSnapshot を実行してください。",
+    "Le renommage a écrit {0, plural, one {# fichier} other {# fichiers}}, mais la réorganisation automatique a échoué ({1}). Pour restaurer, appelez restoreSettingRenameSnapshot avec l'instantané {2} ({3}).",
+    "El renombrado escribió {0, plural, one {# archivo} other {# archivos}}, pero falló la reorganización automática ({1}). Para restaurar, llama a restoreSettingRenameSnapshot con la instantánea {2} ({3})."
+  ],
+  [
+    "^改名快照编号不一致：请求为 (.+?)，快照内容声明为 (.+?)。$",
+    [
+      0,
+      1
+    ],
+    "改名快照編號不一致：請求為 {0}，快照內容宣告為 {1}。",
+    "Rename snapshot ID mismatch: requested {0}, snapshot declares {1}.",
+    "名称変更スナップショット ID が一致しません：要求 {0}、スナップショット内容 {1}。",
+    "Incohérence d'identifiant d'instantané de renommage : demandé {0}, déclaré {1}.",
+    "El ID de la instantánea de renombrado no coincide: solicitado {0}, declarado {1}."
+  ],
+  [
+    "^改名快照校验失败：(.+?) 的内容指纹与记录不一致。$",
+    [
+      0
+    ],
+    "改名快照驗證失敗：{0} 的內容指紋與記錄不一致。",
+    "Rename snapshot verification failed: content fingerprint of {0} does not match the record.",
+    "名称変更スナップショット検証に失敗しました：{0} の内容フィンガープリントが記録と一致しません。",
+    "Échec de vérification de l'instantané de renommage : l'empreinte de {0} ne correspond pas à l'enregistrement.",
+    "Falló la verificación de la instantánea de renombrado: la huella de {0} no coincide con el registro."
+  ],
+  [
+    "^(.+?) 为符号链接或非常规文件，已拒绝恢复快照。$",
+    [
+      0
+    ],
+    "{0} 為符號連結或非常規檔案，已拒絕還原快照。",
+    "{0} is a symbolic link or non-regular file; snapshot restore rejected.",
+    "{0} はシンボリックリンクまたは通常ファイルではないため、スナップショット復元を拒否しました。",
+    "{0} est un lien symbolique ou un fichier non standard ; restauration d'instantané refusée.",
+    "{0} es un enlace simbólico o no es un archivo regular; se rechazó la restauración de la instantánea."
+  ],
+  [
+    "^(.+?) 在改名后已被其他操作修改或删除，已拒绝恢复快照以免覆盖最新内容。$",
+    [
+      0
+    ],
+    "{0} 在改名後已被其他操作修改或刪除，已拒絕還原快照以免覆蓋最新內容。",
+    "{0} was modified or deleted by another operation after renaming; snapshot restore rejected to avoid overwriting newer content.",
+    "{0} は名称変更後に別の操作で変更または削除されたため、最新内容の上書きを防ぐため復元を拒否しました。",
+    "{0} a été modifié ou supprimé après le renommage ; restauration refusée pour ne pas écraser le contenu récent.",
+    "{0} fue modificado o eliminado tras el renombrado; se rechazó restaurar la instantánea para no sobrescribir contenido reciente."
+  ],
+  [
+    "^(.+?) 在改名后已被外部修改或删除，已拒绝整批恢复以免覆盖最新内容。$",
+    [
+      0
+    ],
+    "{0} 在改名後已被外部修改或刪除，已拒絕整批還原以免覆蓋最新內容。",
+    "{0} was modified or deleted externally after renaming; batch restore rejected to avoid overwriting newer content.",
+    "{0} は名称変更後に外部で変更または削除されたため、最新内容の上書きを防ぐため一括復元を拒否しました。",
+    "{0} a été modifié ou supprimé en externe après le renommage ; restauration groupée refusée pour ne pas écraser le contenu récent.",
+    "{0} fue modificado o eliminado externamente tras el renombrado; se rechazó la restauración por lotes para no sobrescribir contenido reciente."
+  ],
+  [
+    "^恢复快照 (.+?) 时写入 (.+?) 失败（(.+?)），已逆序回退前 (.+?) 个文件及目录变更。$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "還原快照 {0} 時寫入 {1} 失敗（{2}），已逆序回退前 {3} 個檔案及資料夾變更。",
+    "Writing {1} while restoring snapshot {0} failed ({2}); reverted the previous {3, plural, one {# file} other {# files}} and folder changes in reverse order.",
+    "スナップショット {0} の復元中に {1} への書き込みに失敗しました（{2}）。直前の {3} 件のファイルとフォルダ変更を逆順で取り消しました。",
+    "Échec d'écriture de {1} lors de la restauration de l'instantané {0} ({2}) ; les {3, plural, one {# fichier précédent} other {# fichiers précédents}} et dossiers ont été annulés dans l'ordre inverse.",
+    "Error al escribir {1} al restaurar la instantánea {0} ({2}); se revirtieron en orden inverso los {3, plural, one {# archivo anterior} other {# archivos anteriores}} y cambios de carpetas."
+  ],
+  [
+    "^(.+?)不能包含 HTML 注释标记。$",
+    [
+      0
+    ],
+    "{0}不能包含 HTML 註解標記。",
+    "{0} cannot contain HTML comment markers.",
+    "{0}に HTML コメント記号は含められません。",
+    "{0} ne peut pas contenir de balises de commentaire HTML.",
+    "{0} no puede contener marcadores de comentario HTML."
+  ],
+  [
+    "^(.+?) 缺少「本段正文」小节，未写入。$",
+    [
+      0
+    ],
+    "{0} 缺少「本段正文」小節，未寫入。",
+    "{0} is missing the \"Body\" section; nothing was written.",
+    "{0} に「本文」セクションがないため書き込みませんでした。",
+    "{0} ne comporte pas de section « Corps » ; rien n'a été écrit.",
+    "A {0} le falta la sección «Cuerpo»; no se escribió nada."
+  ],
+  [
+    "^(.+?) 分镜 (.+?) 的「(.+?)」出现多次，无法确定要改哪一项；请先合并重复项。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0} 分鏡 {1} 的「{2}」出現多次，無法確定要改哪一項；請先合併重複項。",
+    "\"{2}\" appears multiple times in {0} beat {1}; merge duplicate entries first.",
+    "{0} の絵コンテ {1} 内に「{2}」が複数存在するため対象を特定できません。先に重複を統合してください。",
+    "« {2} » apparaît plusieurs fois dans {0} segment {1} ; fusionnez d'abord les doublons.",
+    "«{2}» aparece varias veces en {0} segmento {1}; combina primero los duplicados."
+  ],
+  [
+    "^(.+?) 的「(.+?)」出现多次，无法确定要改哪一项；请先合并重复项。$",
+    [
+      0,
+      1
+    ],
+    "{0} 的「{1}」出現多次，無法確定要改哪一項；請先合併重複項。",
+    "\"{1}\" appears multiple times in {0}; merge duplicate entries first.",
+    "{0} 内に「{1}」が複数存在するため更新対象を特定できません。先に重複項目を統合してください。",
+    "« {1} » apparaît plusieurs fois dans {0} ; fusionnez d'abord les doublons.",
+    "«{1}» aparece varias veces en {0}; combina primero los elementos duplicados."
+  ],
+  [
+    "^分镜时长必须是 1—(.+?) 的整数秒。$",
+    [
+      0
+    ],
+    "分鏡時長必須是 1—{0} 的整數秒。",
+    "Storyboard duration must be an integer between 1 and {0} seconds.",
+    "絵コンテの尺は 1〜{0} の整数秒である必要があります。",
+    "La durée du storyboard doit être un entier compris entre 1 et {0} secondes.",
+    "La duración del guion gráfico debe ser un entero entre 1 y {0} segundos."
+  ],
+  [
+    "^(.+?) 分镜 (.+?) 的「(.+?)」出现多次，无法确定分镜时长。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0} 分鏡 {1} 的「{2}」出現多次，無法確定分鏡時長。",
+    "\"{2}\" appears multiple times in {0} beat {1}; cannot determine storyboard duration.",
+    "{0} の絵コンテ {1} 内に「{2}」が複数存在するため尺を特定できません。",
+    "« {2} » apparaît plusieurs fois dans {0} segment {1} ; impossible de déterminer la durée.",
+    "«{2}» aparece varias veces en {0} segmento {1}; no se puede determinar la duración."
+  ],
+  [
+    "^(.+?) 的「(.+?)」出现多次，无法确定分镜时长。$",
+    [
+      0,
+      1
+    ],
+    "{0} 的「{1}」出現多次，無法確定分鏡時長。",
+    "\"{1}\" appears multiple times in {0}; cannot determine storyboard duration.",
+    "{0} 内に「{1}」が複数存在するため絵コンテの尺を特定できません。",
+    "« {1} » apparaît plusieurs fois dans {0} ; impossible de déterminer la durée du storyboard.",
+    "«{1}» aparece varias veces en {0}; no se puede determinar la duración del guion gráfico."
+  ],
+  [
+    "^(.+?) 写回后找不到本段正文，未继续追加字段。$",
+    [
+      0
+    ],
+    "{0} 寫回後找不到本段正文，未繼續追加欄位。",
+    "Body section not found in {0} after write-back; stopped appending fields.",
+    "{0} の書き戻し後に本文セクションが見つからないため、項目の追記を中止しました。",
+    "Section de corps introuvable dans {0} après réécriture ; ajout de champs interrompu.",
+    "No se encontró la sección de cuerpo en {0} tras reescribir; se detuvo la adición de campos."
+  ],
+  [
+    "^当前内容树里找不到镜头 (.+?)。$",
+    [
+      0
+    ],
+    "目前內容樹中找不到鏡頭 {0}。",
+    "Shot {0} not found in the current content tree.",
+    "現在のコンテンツツリーにカット {0} が見つかりません。",
+    "Plan {0} introuvable dans l'arborescence de contenu actuelle.",
+    "No se encontró el plano {0} en el árbol de contenido actual."
+  ],
+  [
+    "^单个分镜时长 (.+?) 秒，超过 (.+?) 秒上限；请调回 (.+?) 秒以内。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "單一分鏡時長 {0} 秒，超過 {1} 秒上限；請調回 {2} 秒以內。",
+    "Single beat duration ({0}s) exceeds the {1}s limit; adjust it to {2}s or less.",
+    "単一パートの尺（{0} 秒）が上限 {1} 秒を超えています。{2} 秒以内に調整してください。",
+    "La durée d'un segment ({0} s) dépasse la limite de {1} s ; réduisez-la à {2} s ou moins.",
+    "La duración de un segmento ({0} s) supera el límite de {1} s; ajústala a {2} s o menos."
+  ],
+  [
+    "^整镜合计 (.+?) 秒，超过 (.+?) 秒上限；请先调整同镜其他段的分镜时长。$",
+    [
+      0,
+      1
+    ],
+    "整鏡合計 {0} 秒，超過 {1} 秒上限；請先調整同鏡其他段的分鏡時長。",
+    "Total shot duration ({0}s) exceeds the {1}s limit; adjust other beats in this shot first.",
+    "カット合計尺（{0} 秒）が上限 {1} 秒を超えています。同カット内の他パートの尺を先に調整してください。",
+    "La durée totale du plan ({0} s) dépasse la limite de {1} s ; ajustez d'abord les autres segments du plan.",
+    "La duración total del plano ({0} s) supera el límite de {1} s; ajusta primero los demás segmentos del plano."
+  ],
+  [
+    "^(.+?) 找不到「分镜 (.+?)」段落，未写入。$",
+    [
+      0,
+      1
+    ],
+    "{0} 找不到「分鏡 {1}」段落，未寫入。",
+    "\"Beat {1}\" section not found in {0}; nothing was written.",
+    "{0} 内に「絵コンテ {1}」セクションが見つからないため書き込みませんでした。",
+    "Section « Segment {1} » introuvable dans {0} ; rien n'a été écrit.",
+    "No se encontró la sección «Segmento {1}» en {0}; no se escribió nada."
+  ],
+  [
+    "^(.+?) 解析不到「分镜 (.+?)」，未写入。$",
+    [
+      0,
+      1
+    ],
+    "{0} 解析不到「分鏡 {1}」，未寫入。",
+    "Could not parse \"Beat {1}\" in {0}; nothing was written.",
+    "{0} 内の「絵コンテ {1}」を解析できないため書き込みませんでした。",
+    "Impossible d'analyser « Segment {1} » dans {0} ; rien n'a été écrit.",
+    "No se pudo analizar «Segmento {1}» en {0}; no se escribió nada."
+  ],
+  [
+    "^(.+?)自动区块标记数量或名称不能增删或改动；只改人工内容区。$",
+    [
+      0
+    ],
+    "{0}自動區塊標記數量或名稱不能增刪或變動；請僅修改人工內容區。",
+    "{0}Auto-block marker count or names cannot be added, removed, or edited; modify manual sections only.",
+    "{0}自動ブロックマーカーの数や名前は追加・削除・変更できません。手動編集エリアのみ変更してください。",
+    "{0}Le nombre ou le nom des marqueurs de bloc automatique ne peut pas être modifié ; éditez uniquement les zones manuelles.",
+    "{0}No se puede añadir, eliminar ni modificar el número o nombre de marcadores de bloque automático; edita solo las zonas manuales."
+  ],
+  [
+    "^自动区块标记数量或名称不能增删或改动；只改人工内容区。$",
+    [],
+    "自動區塊標記數量或名稱不能增刪或變動；請僅修改人工內容區。",
+    "Auto-block marker count or names cannot be added, removed, or edited; modify manual sections only.",
+    "自動ブロックマーカーの数や名前は追加・削除・変更できません。手動編集エリアのみ変更してください。",
+    "Le nombre ou le nom des marqueurs de bloc automatique ne peut pas être modifié ; éditez uniquement les zones manuelles.",
+    "No se puede añadir, eliminar ni modificar el número o nombre de marcadores de bloque automático; edita solo las zonas manuales."
+  ],
+  [
+    "^自动区块「(.+?)」由工具维护，不能在文档视图直接改；请只改人工正文。$",
+    [
+      0
+    ],
+    "自動區塊「{0}」由工具維護，不能在文件檢視中直接修改；請僅修改人工正文。",
+    "Auto-block \"{0}\" is tool-managed and cannot be edited directly in Document View; edit manual prose only.",
+    "自動ブロック「{0}」はツール管理のためドキュメントビューから直接編集できません。手動本文のみ編集してください。",
+    "Le bloc automatique « {0} » est géré par l'outil et ne peut pas être modifié directement en vue document ; éditez uniquement le texte manuel.",
+    "El bloque automático «{0}» lo gestiona la herramienta y no puede editarse directamente en la vista de documento; edita solo el texto manual."
+  ],
+  [
+    "^自动区块「(.+?)」由工具维护，不能在文档视图直接改；请改对应分镜或人工区块。$",
+    [
+      0
+    ],
+    "自動區塊「{0}」由工具維護，不能在文件檢視中直接修改；請改對應分鏡或人工區塊。",
+    "Auto-block \"{0}\" is tool-managed and cannot be edited directly in Document View; edit the corresponding beat or manual section instead.",
+    "自動ブロック「{0}」はツール管理のため直接編集できません。対応する絵コンテまたは手動ブロックを編集してください。",
+    "Le bloc automatique « {0} » est géré par l'outil et ne peut pas être modifié directement ; éditez le segment correspondant ou une section manuelle.",
+    "El bloque automático «{0}» lo gestiona la herramienta y no puede editarse directamente; edita el segmento correspondiente o un bloque manual."
+  ],
+  [
+    "^自动区块「(.+?)」由工具维护，不能在文档视图直接改；请用结构编辑或重新整理。$",
+    [
+      0
+    ],
+    "自動區塊「{0}」由工具維護，不能在文件檢視中直接修改；請使用結構編輯或重新整理。",
+    "Auto-block \"{0}\" is tool-managed and cannot be edited directly in Document View; use Structure Editor or refresh instead.",
+    "自動ブロック「{0}」はツール管理のため直接編集できません。構造エディタまたは再整理を使用してください。",
+    "Le bloc automatique « {0} » est géré par l'outil et ne peut pas être modifié directement ; utilisez l'éditeur de structure ou réorganisez.",
+    "El bloque automático «{0}» lo gestiona la herramienta y no puede editarse directamente; usa el editor de estructura o reorganiza."
+  ],
+  [
+    "^(.+?) 的编号身份不能通过文档编辑修改；只改冒号后的名称。$",
+    [
+      0
+    ],
+    "{0} 的編號身分不能透過文件編輯修改；請僅修改冒號後的名稱。",
+    "The numeric identity of {0} cannot be changed via document editing; edit only the name after the colon.",
+    "{0} の番号 ID はドキュメント編集では変更できません。コロンの後の名称のみ変更してください。",
+    "L'identifiant numérique de {0} ne peut pas être modifié via l'édition du document ; modifiez uniquement le nom après les deux-points.",
+    "La identidad numérica de {0} no se puede cambiar editando el documento; modifica solo el nombre tras los dos puntos."
+  ],
+  [
+    "^(.+?) 的标题结构不能通过文档编辑改动。$",
+    [
+      0
+    ],
+    "{0} 的標題結構不能透過文件編輯更動。",
+    "The heading structure of {0} cannot be altered via document editing.",
+    "{0} の見出し構造はドキュメント編集では変更できません。",
+    "La structure des titres de {0} ne peut pas être modifiée via l'édition du document.",
+    "La estructura de encabezados de {0} no se puede alterar editando el documento."
+  ],
+  [
+    "^场名和组名最多 (.+?) 个可见字符；本次文档改名未写入，已有长名仍可读取。$",
+    [
+      0
+    ],
+    "場名和組名最多 {0} 個可見字元；本次文件改名未寫入，既有長名仍可讀取。",
+    "Scene and group names may have at most {0} visible characters; this rename was not written, while existing long names remain readable.",
+    "シーン名とグループ名は最大 {0} 文字です。今回の名称変更は書き込まれませんでしたが、既存の長い名称は引き続き読み込めます。",
+    "Les noms de scène et de groupe sont limités à {0} caractères visibles ; ce renommage n'a pas été écrit, les noms longs existants restent lisibles.",
+    "Los nombres de escena y grupo admiten como máximo {0} caracteres visibles; este cambio no se guardó, aunque los nombres largos existentes siguen siendo legibles."
+  ],
+  [
+    "^(.+?) 当前读不到，未写入。$",
+    [
+      0
+    ],
+    "{0} 目前讀取不到，未寫入。",
+    "{0} is currently unreadable; nothing was written.",
+    "{0} を現在読み込めないため書き込みませんでした。",
+    "{0} est actuellement illisible ; rien n'a été écrit.",
+    "Actualmente no se puede leer {0}; no se escribió nada."
+  ],
+  [
+    "^分镜基线存在冲突：(.+?)。$",
+    [
+      0
+    ],
+    "分鏡基線存在衝突：{0}。",
+    "Storyboard baseline conflict: {0}.",
+    "絵コンテのベースラインに競合があります：{0}。",
+    "Conflit de ligne de base du storyboard : {0}.",
+    "Conflicto en la línea base del guion gráfico: {0}."
+  ],
+  [
+    "^分镜清单已变化：(.+?) 不在当前镜头里。$",
+    [
+      0
+    ],
+    "分鏡清單已變化：{0} 不在目前鏡頭內。",
+    "Storyboard list changed: {0} is no longer in this shot.",
+    "絵コンテ一覧が変更されました：{0} は現在のカットにありません。",
+    "La liste du storyboard a changé : {0} ne fait plus partie de ce plan.",
+    "La lista del guion gráfico cambió: {0} ya no está en este plano."
+  ],
+  [
+    "^分镜清单已变化：(.+?) 数量超出当前镜头。$",
+    [
+      0
+    ],
+    "分鏡清單已變化：{0} 數量超出目前鏡頭。",
+    "Storyboard list changed: count for {0} exceeds this shot.",
+    "絵コンテ一覧が変更されました：{0} の件数が現在のカットを超えています。",
+    "La liste du storyboard a changé : le nombre pour {0} dépasse ce plan.",
+    "La lista del guion gráfico cambió: la cantidad de {0} supera este plano."
+  ],
+  [
+    "^分镜清单已变化：(.+?)。$",
+    [
+      0
+    ],
+    "分鏡清單已變化：{0}。",
+    "Storyboard list changed: {0}.",
+    "絵コンテ一覧が変更されました：{0}。",
+    "La liste du storyboard a changé : {0}.",
+    "La lista del guion gráfico cambió: {0}."
+  ],
+  [
+    "^(.+?)分镜时长已修改$",
+    [
+      0
+    ],
+    "{0}分鏡時長已修改",
+    "{0}Storyboard duration modified",
+    "{0}絵コンテ尺が変更されました",
+    "{0}Durée du storyboard modifiée",
+    "{0}Duración del guion gráfico modificada"
+  ],
+  [
+    "^分镜时长已修改$",
+    [],
+    "分鏡時長已修改",
+    "Storyboard duration modified",
+    "絵コンテ尺が変更されました",
+    "Durée du storyboard modifiée",
+    "Duración del guion gráfico modificada"
+  ],
+  [
+    "^(.+?)分镜画面或动作内容已修改$",
+    [
+      0
+    ],
+    "{0}分鏡畫面或動作內容已修改",
+    "{0}Storyboard visuals or action modified",
+    "{0}絵コンテの映像または動作内容が変更されました",
+    "{0}Visuels ou action du storyboard modifiés",
+    "{0}Contenido visual o acción del guion gráfico modificados"
+  ],
+  [
+    "^分镜画面或动作内容已修改$",
+    [],
+    "分鏡畫面或動作內容已修改",
+    "Storyboard visuals or action modified",
+    "絵コンテの映像または動作内容が変更されました",
+    "Visuels ou action du storyboard modifiés",
+    "Contenido visual o acción del guion gráfico modificados"
+  ],
+  [
+    "^(.+?) 在备份后被外部修改；已保留外部内容，本次未写入这个文件。$",
+    [
+      0
+    ],
+    "{0} 在備份後被外部修改；已保留外部內容，本次未寫入此檔案。",
+    "{0} was modified externally after backup; external content was kept and this file was not written.",
+    "{0} はバックアップ後に外部で変更されたため、外部内容を保持しこのファイルには書き込みませんでした。",
+    "{0} a été modifié en externe après la sauvegarde ; contenu externe conservé, fichier non écrit.",
+    "{0} fue modificado externamente tras la copia de seguridad; se conservó el contenido externo y no se escribió este archivo."
+  ],
+  [
+    "^第 2 步设定库里找不到目标设定 (.+?)。$",
+    [
+      0
+    ],
+    "第 2 步設定庫中找不到目標設定 {0}。",
+    "Target setting {0} not found in the Step 2 settings library.",
+    "ステップ 2 設定ライブラリに指定設定 {0} が見つかりません。",
+    "Paramètre cible {0} introuvable dans la bibliothèque de l'étape 2.",
+    "No se encontró el ajuste de destino {0} en la biblioteca del paso 2."
+  ],
+  [
+    "^镜头 (.+?) 的人工正文中未找到悬空引用「(.+?)」，未新建第 2 步设定。$",
+    [
+      0,
+      1
+    ],
+    "鏡頭 {0} 的人工正文中未找到懸空參照「{1}」，未新增第 2 步設定。",
+    "Dangling reference \"{1}\" not found in manual prose of shot {0}; no Step 2 setting was created.",
+    "カット {0} の手動本文に未解決参照「{1}」が見つからないため、ステップ 2 設定は作成されませんでした。",
+    "Référence orpheline « {1} » introuvable dans le texte manuel du plan {0} ; aucun paramètre d'étape 2 créé.",
+    "No se encontró la referencia huérfana «{1}» en el texto manual del plano {0}; no se creó ningún ajuste del paso 2."
+  ],
+  [
+    "^找不到分镜文件 (.+?)。$",
+    [
+      0
+    ],
+    "找不到分鏡檔案 {0}。",
+    "Storyboard file {0} not found.",
+    "絵コンテファイル {0} が見つかりません。",
+    "Fichier storyboard {0} introuvable.",
+    "Archivo de guion gráfico {0} no encontrado."
+  ],
+  [
+    "^找不到镜头汇总文件 (.+?)。$",
+    [
+      0
+    ],
+    "找不到鏡頭彙總檔案 {0}。",
+    "Shot summary file {0} not found.",
+    "カットまとめファイル {0} が見つかりません。",
+    "Fichier récapitulatif de plan {0} introuvable.",
+    "Archivo resumen del plano {0} no encontrado."
+  ],
+  [
+    "^写后结构与确认快照不一致：(.+?)；预期 (.+?)；实际 (.+?)。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "寫後結構與確認快照不一致：{0}；預期 {1}；實際 {2}。",
+    "Post-write structure does not match confirmed snapshot: {0}; expected {1}; actual {2}.",
+    "書き込み後の構造が確認スナップショットと一致しません：{0}（期待：{1}、実際：{2}）。",
+    "La structure après écriture ne correspond pas à l'instantané confirmé : {0} ; attendu : {1} ; réel : {2}.",
+    "La estructura tras la escritura no coincide con la instantánea confirmada: {0}; esperado: {1}; real: {2}."
+  ],
+  [
+    "^结构字段 (.+?) 出现多次，拒绝含糊覆盖。$",
+    [
+      0
+    ],
+    "結構欄位 {0} 出現多次，拒絕含糊覆蓋。",
+    "Structural field {0} appears multiple times; refusing ambiguous overwrite.",
+    "構造項目 {0} が複数回出現しているため、曖昧な上書きを拒否しました。",
+    "Le champ de structure {0} apparaît plusieurs fois ; écrasement ambigu refusé.",
+    "El campo de estructura {0} aparece varias veces; se rechaza una sobrescritura ambigua."
+  ],
+  [
+    "^找不到源分镜段落：(.+?)#(.+)$",
+    [
+      0,
+      1
+    ],
+    "找不到來源分鏡段落：{0}#{1}",
+    "Source storyboard section not found: {0}#{1}",
+    "元の絵コンテセクションが見つかりません：{0}#{1}",
+    "Section storyboard source introuvable : {0}#{1}",
+    "No se encontró la sección de guion gráfico de origen: {0}#{1}"
+  ],
+  [
+    "^整镜分镜时长合计已是 (.+?) 秒（上限 (.+?) 秒）；请先调低已有分镜时长并保存，再新增分镜。$",
+    [
+      0,
+      1
+    ],
+    "整鏡分鏡時長合計已是 {0} 秒（上限 {1} 秒）；請先調低既有分鏡時長並儲存，再新增分鏡。",
+    "Shot storyboard duration already totals {0}s (limit {1}s); lower existing beat durations and save before adding a new beat.",
+    "カット合計の絵コンテ尺は既に {0} 秒です（上限 {1} 秒）。既存パートの尺を下げて保存してから新しいパートを追加してください。",
+    "La durée totale du plan atteint déjà {0} s (limite {1} s) ; réduisez les segments existants et enregistrez avant d'en ajouter un.",
+    "La duración total del plano ya es de {0} s (límite {1} s); reduce la duración de los segmentos existentes y guarda antes de añadir uno nuevo."
+  ],
+  [
+    "^镜头 (.+?) 须保留 1—6 个分镜；请先调整结构再确认删除或移动。$",
+    [
+      0
+    ],
+    "鏡頭 {0} 須保留 1—6 個分鏡；請先調整結構再確認刪除或移動。",
+    "Shot {0} must keep 1–6 beats; adjust structure before confirming delete or move.",
+    "カット {0} には 1〜6 件の絵コンテが必要です。構造を調整してから削除または移動を確定してください。",
+    "Le plan {0} doit conserver entre 1 et 6 segments ; ajustez la structure avant de confirmer la suppression ou le déplacement.",
+    "El plano {0} debe conservar entre 1 y 6 segmentos; ajusta la estructura antes de confirmar la eliminación o el traslado."
+  ],
+  [
+    "^拒绝访问符号链接(.+?)：(.+)$",
+    [
+      0,
+      1
+    ],
+    "拒絕存取符號連結{0}：{1}",
+    "Refused to access symbolic link {0}: {1}",
+    "シンボリックリンク{0}へのアクセスを拒否しました：{1}",
+    "Accès refusé au lien symbolique {0} : {1}",
+    "Se rechazó el acceso al enlace simbólico {0}: {1}"
+  ],
+  [
+    "^不支持的 PNG 色彩类型（(.+?)）。$",
+    [
+      0
+    ],
+    "不支援的 PNG 色彩類型（{0}）。",
+    "Unsupported PNG color type ({0}).",
+    "未対応の PNG カラータイプ（{0}）。",
+    "Type de couleur PNG non pris en charge ({0}).",
+    "Tipo de color PNG no compatible ({0})."
+  ],
+  [
+    "^无效 PNG 扫描行滤波器（(.+?)）。$",
+    [
+      0
+    ],
+    "無效的 PNG 掃描行濾波器（{0}）。",
+    "Invalid PNG scanline filter ({0}).",
+    "無効な PNG スキャンラインフィルタ（{0}）。",
+    "Filtre de ligne de balayage PNG invalide ({0}).",
+    "Filtro de línea de barrido PNG no válido ({0})."
+  ],
+  [
+    "^JPEG 单个 MCU 块数量超出规范上限（(.+?) > 10），已拒绝解码。$",
+    [
+      0
+    ],
+    "JPEG 單一 MCU 區塊數量超出規範上限（{0} > 10），已拒絕解碼。",
+    "JPEG MCU block count exceeds spec limit ({0} > 10); decoding rejected.",
+    "JPEG の MCU ブロック数が仕様上限（{0} > 10）を超えているためデコードを拒否しました。",
+    "Le nombre de blocs MCU JPEG dépasse la limite ({0} > 10) ; décodage refusé.",
+    "El número de bloques MCU JPEG supera el límite ({0} > 10); decodificación rechazada."
+  ],
+  [
+    "^JPEG DC 霍夫曼码长非法（(.+?) > 11）。$",
+    [
+      0
+    ],
+    "JPEG DC 霍夫曼碼長非法（{0} > 11）。",
+    "Invalid JPEG DC Huffman code length ({0} > 11).",
+    "JPEG DC ハフマン符号長が不正です（{0} > 11）。",
+    "Longueur de code Huffman DC JPEG invalide ({0} > 11).",
+    "Longitud de código Huffman DC JPEG no válida ({0} > 11)."
+  ],
+  [
+    "^JPEG AC 霍夫曼码长非法（(.+?) > 10）。$",
+    [
+      0
+    ],
+    "JPEG AC 霍夫曼碼長非法（{0} > 10）。",
+    "Invalid JPEG AC Huffman code length ({0} > 10).",
+    "JPEG AC ハフマン符号長が不正です（{0} > 10）。",
+    "Longueur de code Huffman AC JPEG invalide ({0} > 10).",
+    "Longitud de código Huffman AC JPEG no válida ({0} > 10)."
+  ],
+  [
+    "^VP8L 简单霍夫曼符号越界（(.+?) >= (.+?)）。$",
+    [
+      0,
+      1
+    ],
+    "VP8L 簡單霍夫曼符號越界（{0} >= {1}）。",
+    "VP8L simple Huffman symbol out of range ({0} >= {1}).",
+    "VP8L 単純ハフマン記号が範囲外です（{0} >= {1}）。",
+    "Symbole Huffman simple VP8L hors limites ({0} >= {1}).",
+    "Símbolo Huffman simple VP8L fuera de rango ({0} >= {1})."
+  ],
+  [
+    "^VP8L 霍夫曼 maxSymbol 越界（(.+?) > (.+?)）。$",
+    [
+      0,
+      1
+    ],
+    "VP8L 霍夫曼 maxSymbol 越界（{0} > {1}）。",
+    "VP8L Huffman maxSymbol out of range ({0} > {1}).",
+    "VP8L ハフマン maxSymbol が範囲外です（{0} > {1}）。",
+    "maxSymbol Huffman VP8L hors limites ({0} > {1}).",
+    "maxSymbol Huffman VP8L fuera de rango ({0} > {1})."
+  ],
+  [
+    "^VP8L LZ 前缀符号越界（(.+?)，上限 (.+?)）。$",
+    [
+      0,
+      1
+    ],
+    "VP8L LZ 前綴符號越界（{0}，上限 {1}）。",
+    "VP8L LZ prefix symbol out of range ({0}, max {1}).",
+    "VP8L LZ 接頭辞記号が範囲外です（{0}、上限 {1}）。",
+    "Symbole de préfixe LZ VP8L hors limites ({0}, max {1}).",
+    "Símbolo de prefijo LZ VP8L fuera de rango ({0}, máx. {1})."
+  ],
+  [
+    "^WebP VP8L 包含重复的 transform 类型（(.+?)）。$",
+    [
+      0
+    ],
+    "WebP VP8L 包含重複的 transform 類型（{0}）。",
+    "WebP VP8L contains duplicate transform type ({0}).",
+    "WebP VP8L に重複した transform タイプが含まれています（{0}）。",
+    "WebP VP8L contient un type de transformation en double ({0}).",
+    "WebP VP8L contiene un tipo de transformación duplicado ({0})."
+  ],
+  [
+    "^WebP VP8L colorCacheBits 超出规范范围（(.+?)，合法范围 1\\.\\.11）。$",
+    [
+      0
+    ],
+    "WebP VP8L colorCacheBits 超出規範範圍（{0}，合法範圍 1..11）。",
+    "WebP VP8L colorCacheBits out of spec range ({0}, valid 1..11).",
+    "WebP VP8L の colorCacheBits が仕様範囲外です（{0}、有効範囲 1..11）。",
+    "colorCacheBits WebP VP8L hors plage ({0}, valide 1..11).",
+    "colorCacheBits de WebP VP8L fuera de rango ({0}, válido 1..11)."
+  ],
+  [
+    "^WebP VP8L 霍夫曼分组数量超出安全上限（> (.+?)），已拒绝解码。$",
+    [
+      0
+    ],
+    "WebP VP8L 霍夫曼分組數量超出安全上限（> {0}），已拒絕解碼。",
+    "WebP VP8L Huffman group count exceeds safety limit (> {0}); decoding rejected.",
+    "WebP VP8L のハフマングループ数が安全上限（> {0}）を超えているためデコードを拒否しました。",
+    "Le nombre de groupes Huffman WebP VP8L dépasse la limite de sécurité (> {0}) ; décodage refusé.",
+    "El número de grupos Huffman WebP VP8L supera el límite de seguridad (> {0}); decodificación rechazada."
+  ],
+  [
+    "^WebP VP8L 霍夫曼分组索引越界（(.+?) >= (.+?)）。$",
+    [
+      0,
+      1
+    ],
+    "WebP VP8L 霍夫曼分組索引越界（{0} >= {1}）。",
+    "WebP VP8L Huffman group index out of range ({0} >= {1}).",
+    "WebP VP8L のハフマングループ索引が範囲外です（{0} >= {1}）。",
+    "Indice de groupe Huffman WebP VP8L hors limites ({0} >= {1}).",
+    "Índice de grupo Huffman WebP VP8L fuera de rango ({0} >= {1})."
+  ],
+  [
+    "^VP8L 距离前缀非法（(.+?)）。$",
+    [
+      0
+    ],
+    "VP8L 距離前綴非法（{0}）。",
+    "Invalid VP8L distance prefix ({0}).",
+    "VP8L の距離接頭辞が不正です（{0}）。",
+    "Préfixe de distance VP8L invalide ({0}).",
+    "Prefijo de distancia VP8L no válido ({0})."
+  ],
+  [
+    "^VP8L 颜色缓存符号越界（(.+?)）。$",
+    [
+      0
+    ],
+    "VP8L 顏色快取符號越界（{0}）。",
+    "VP8L color cache symbol out of range ({0}).",
+    "VP8L のカラーキャッシュ記号が範囲外です（{0}）。",
+    "Symbole de cache couleur VP8L hors limites ({0}).",
+    "Símbolo de caché de color VP8L fuera de rango ({0})."
+  ],
+  [
+    "^不支持的 WebP ALPH 压缩方式（(.+?)）。$",
+    [
+      0
+    ],
+    "不支援的 WebP ALPH 壓縮方式（{0}）。",
+    "Unsupported WebP ALPH compression method ({0}).",
+    "未対応の WebP ALPH 圧縮方式（{0}）。",
+    "Méthode de compression WebP ALPH non prise en charge ({0}).",
+    "Método de compresión WebP ALPH no compatible ({0})."
+  ],
+  [
+    "^发布物料路径不安全（(.+?)），已拒绝读取。$",
+    [
+      0
+    ],
+    "發布素材路徑不安全（{0}），已拒絕讀取。",
+    "Unsafe publish asset path ({0}); read rejected.",
+    "公開素材のパスが安全ではないため読み込みを拒否しました（{0}）。",
+    "Chemin de ressource de publication non sûr ({0}) ; lecture refusée.",
+    "Ruta de material de publicación insegura ({0}); lectura rechazada."
+  ],
+  [
+    "^安全拦截：缓存文件路径包含符号链接或已越出项目目录（(.+?)）。$",
+    [
+      0
+    ],
+    "安全攔截：快取檔案路徑包含符號連結或已越出專案資料夾（{0}）。",
+    "Security block: cache file path contains a symbolic link or escapes the project folder ({0}).",
+    "セキュリティブロック：キャッシュファイルパスにシンボリックリンクが含まれるかプロジェクト外です（{0}）。",
+    "Blocage de sécurité : le chemin du fichier cache contient un lien symbolique ou sort du dossier du projet ({0}).",
+    "Bloqueo de seguridad: la ruta del archivo de caché contiene un enlace simbólico o sale de la carpeta del proyecto ({0})."
+  ],
+  [
+    "^PNG 尺寸超出安全解码上限（(.+?)x(.+?)）。$",
+    [
+      0,
+      1
+    ],
+    "PNG 尺寸超出安全解碼上限（{0}x{1}）。",
+    "PNG dimensions exceed safe decoding limit ({0}x{1}).",
+    "PNG のサイズが安全デコード上限を超えています（{0}x{1}）。",
+    "Les dimensions PNG dépassent la limite de décodage sûre ({0}x{1}).",
+    "Las dimensiones PNG superan el límite seguro de decodificación ({0}x{1})."
+  ],
+  [
+    "^图片文件未能解析出有效尺寸或尺寸超出安全上限（(.+?)）。$",
+    [
+      0
+    ],
+    "圖片檔案未能解析出有效尺寸或尺寸超出安全上限（{0}）。",
+    "Could not parse valid image dimensions or size exceeds safety limit ({0}).",
+    "画像から有効なサイズを解析できないか安全上限を超えています（{0}）。",
+    "Dimensions d'image invalides ou supérieures à la limite de sécurité ({0}).",
+    "No se pudieron analizar dimensiones válidas de imagen o superan el límite de seguridad ({0})."
+  ],
+  [
+    "^不支持或损坏的 PNG 编码参数（colorType=(.+?)）。$",
+    [
+      0
+    ],
+    "不支援或損壞的 PNG 編碼參數（colorType={0}）。",
+    "Unsupported or corrupted PNG encoding parameter (colorType={0}).",
+    "未対応または破損した PNG エンコードパラメータです（colorType={0}）。",
+    "Paramètre d'encodage PNG non pris en charge ou corrompu (colorType={0}).",
+    "Parámetro de codificación PNG no compatible o dañado (colorType={0})."
+  ],
+  [
+    "^新模型「(.+?)」至少需要 (.+?) 张参考图，生成前请补足参考槽位。$",
+    [
+      0,
+      1
+    ],
+    "新模型「{0}」至少需要 {1} 張參考圖，生成前請補足參考槽位。",
+    "Model \"{0}\" requires at least {1, plural, one {# reference image} other {# reference images}}; fill the reference slots before generating.",
+    "新しいモデル「{0}」には少なくとも {1} 枚の参照画像が必要です。生成前に参照スロットを補ってください。",
+    "Le modèle « {0} » requiert au moins {1, plural, one {# image de référence} other {# images de référence}} ; complétez les emplacements avant de générer.",
+    "El modelo «{0}» requiere al menos {1, plural, one {# imagen de referencia} other {# imágenes de referencia}}; completa las ranuras antes de generar."
+  ],
+  [
+    "^新模型「(.+?)」至少需要 (.+?) 张参考图，可先切换后再补足。$",
+    [
+      0,
+      1
+    ],
+    "新模型「{0}」至少需要 {1} 張參考圖，可先切換後再補足。",
+    "Model \"{0}\" requires at least {1, plural, one {# reference image} other {# reference images}}; you can switch first and add them later.",
+    "新しいモデル「{0}」には少なくとも {1} 枚の参照画像が必要です。先に切り替えてから追加できます。",
+    "Le modèle « {0} » requiert au moins {1, plural, one {# image de référence} other {# images de référence}} ; vous pouvez basculer d'abord puis compléter.",
+    "El modelo «{0}» requiere al menos {1, plural, one {# imagen de referencia} other {# imágenes de referencia}}; puedes cambiar primero y completar después."
+  ],
+  [
+    "^安全拦截：参考媒体路径禁止包含隐藏目录或隐藏文件（(.+?)）。$",
+    [
+      0
+    ],
+    "安全攔截：參考媒體路徑禁止包含隱藏資料夾或隱藏檔案（{0}）。",
+    "Security block: reference media path cannot contain hidden folders or hidden files ({0}).",
+    "セキュリティブロック：参照メディアパスに隠しフォルダや隠しファイルは含められません（{0}）。",
+    "Blocage de sécurité : le chemin du média de référence ne peut pas contenir de dossiers ou fichiers cachés ({0}).",
+    "Bloqueo de seguridad: la ruta del medio de referencia no puede contener carpetas ni archivos ocultos ({0})."
+  ],
+  [
+    "^不支持的参考媒体文件扩展名（(.+?)），仅允许常见图片/视频媒体格式。$",
+    [
+      0
+    ],
+    "不支援的參考媒體副檔名（{0}），僅允許常見圖片/影片媒體格式。",
+    "Unsupported reference media file extension ({0}); only common image and video formats are allowed.",
+    "未対応の参照メディア拡張子（{0}）です。一般的な画像・動画形式のみ許可されています。",
+    "Extension de fichier média de référence non prise en charge ({0}) ; seuls les formats image/vidéo courants sont autorisés.",
+    "Extensión de archivo multimedia de referencia no compatible ({0}); solo se admiten formatos comunes de imagen o video."
+  ],
+  [
+    "^不支持的参考媒体文件扩展名（(.+?)）。$",
+    [
+      0
+    ],
+    "不支援的參考媒體副檔名（{0}）。",
+    "Unsupported reference media file extension ({0}).",
+    "未対応の参照メディア拡張子（{0}）。",
+    "Extension de fichier média de référence non prise en charge ({0}).",
+    "Extensión de archivo multimedia de referencia no compatible ({0})."
+  ],
+  [
+    "^参考媒体文件为空或超出大小上限（(.+?) MiB）：(.+)$",
+    [
+      0,
+      1
+    ],
+    "參考媒體檔案為空或超出大小上限（{0} MiB）：{1}",
+    "Reference media file is empty or exceeds the size limit ({0} MiB): {1}",
+    "参照メディアファイルが空かサイズ上限（{0} MiB）を超えています：{1}",
+    "Le fichier média de référence est vide ou dépasse la limite ({0} MiB) : {1}",
+    "El archivo multimedia de referencia está vacío o supera el límite de tamaño ({0} MiB): {1}"
+  ],
+  [
+    "^安全拦截：参考媒体文件头魔数签名与扩展名（(.+?)）不匹配：(.+)$",
+    [
+      0,
+      1
+    ],
+    "安全攔截：參考媒體檔案標頭簽章與副檔名（{0}）不相符：{1}",
+    "Security block: reference media file header signature does not match extension ({0}): {1}",
+    "セキュリティブロック：参照メディアのファイルヘッダ署名が拡張子（{0}）と一致しません：{1}",
+    "Blocage de sécurité : la signature d'en-tête du média de référence ne correspond pas à l'extension ({0}) : {1}",
+    "Bloqueo de seguridad: la firma de cabecera del medio de referencia no coincide con la extensión ({0}): {1}"
+  ],
+  [
+    "^缺少必填查询参数 target（可选值：(.+?)）。$",
+    [
+      0
+    ],
+    "缺少必填查詢參數 target（可選值：{0}）。",
+    "Missing required query parameter target (allowed values: {0}).",
+    "必須クエリパラメータ target が不足しています（選択肢：{0}）。",
+    "Paramètre de requête requis target manquant (valeurs autorisées : {0}).",
+    "Falta el parámetro de consulta obligatorio target (valores permitidos: {0})."
+  ],
+  [
+    "^已加载 (.+?) 个(.+?)模型配置。$",
+    [
+      0,
+      1
+    ],
+    "已載入 {0} 個{1}模型設定。",
+    "Loaded {0} {1} model configurations.",
+    "{1}モデル設定を {0} 件読み込みました。",
+    "{0} configurations de modèle {1} chargées.",
+    "Se cargaron {0} configuraciones de modelo {1}."
+  ],
+  [
+    "^kind 必须是 (.+?) 之一。$",
+    [
+      0
+    ],
+    "kind 必須是 {0} 之一。",
+    "kind must be one of {0}.",
+    "kind は {0} のいずれかである必要があります。",
+    "kind doit être l'une des valeurs suivantes : {0}.",
+    "kind debe ser uno de {0}."
+  ],
+  [
+    "^(.+?) 中找不到第 (.+?) 处引用 (.+)$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0} 中找不到第 {1} 處參照 {2}",
+    "Reference #{1} ({2}) not found in {0}",
+    "{0} 内に {1} 番目の参照 {2} が見つかりません",
+    "Référence n°{1} ({2}) introuvable dans {0}",
+    "No se encontró la referencia n.º {1} ({2}) en {0}"
+  ],
+  [
+    "^锚点未在 (.+?) 中唯一命中：(.+)$",
+    [
+      0,
+      1
+    ],
+    "錨點未在 {0} 中唯一命中：{1}",
+    "Anchor did not uniquely match in {0}: {1}",
+    "アンカーが {0} 内で一意に一致しませんでした：{1}",
+    "L'ancre n'a pas correspondu de manière unique dans {0} : {1}",
+    "El ancla no coincidió de forma única en {0}: {1}"
+  ],
+  [
+    "^镜头 (.+?) 参考图顺序已跨步同步，待发单任务已暂停等待重新确认$",
+    [
+      0
+    ],
+    "鏡頭 {0} 參考圖順序已跨步同步，待發單任務已暫停等待重新確認",
+    "Reference image order synced across steps for shot {0}; queued generation tasks paused for reconfirmation",
+    "カット {0} の参照画像順序をステップ間で同期しました。待機中の生成タスクは再確認のため一時停止しています",
+    "Ordre des images de référence synchronisé entre étapes pour le plan {0} ; tâches en attente mises en pause pour reconfirmation",
+    "Orden de imágenes de referencia sincronizado entre pasos para el plano {0}; tareas pendientes en pausa para reconfirmación"
+  ],
+  [
+    "^(.+?) 的 URL 编码无法解码。$",
+    [
+      0
+    ],
+    "{0} 的 URL 編碼無法解碼。",
+    "Unable to decode URL encoding of {0}.",
+    "{0} の URL エンコードをデコードできません。",
+    "Impossible de décoder l'encodage URL de {0}.",
+    "No se puede decodificar la codificación URL de {0}."
+  ],
+  [
+    "^POST (.+?) 无入参：请求体应为空或 \\{\\}。$",
+    [
+      0
+    ],
+    "POST {0} 無輸入參數：請求主體應為空或 {}。",
+    "POST {0} takes no parameters: request body must be empty or {}.",
+    "POST {0} にパラメータはありません。リクエスト本文は空または {} にしてください。",
+    "POST {0} n'accepte aucun paramètre : le corps doit être vide ou {}.",
+    "POST {0} no admite parámetros: el cuerpo de la solicitud debe estar vacío o ser {}."
+  ],
+  [
+    "^发现新版本 (.+?)（当前 (.+?)），请点击前往下载页手动下载覆盖安装；升级绝不触碰创作者项目目录。$",
+    [
+      0,
+      1
+    ],
+    "發現新版本 {0}（目前 {1}），請點擊前往下載頁手動下載覆蓋安裝；升級絕不觸碰創作者專案資料夾。",
+    "New version {0} available (current: {1}). Open the download page to install manually; upgrading never touches your project folders.",
+    "新しいバージョン {0} が利用可能です（現在：{1}）。ダウンロードページから手動で上書きインストールしてください。プロジェクトフォルダには一切触れません。",
+    "Nouvelle version {0} disponible (actuelle : {1}). Ouvrez la page de téléchargement pour installer manuellement ; la mise à jour ne touche jamais vos dossiers de projet.",
+    "Nueva versión {0} disponible (actual: {1}). Abre la página de descargas para instalar manualmente; la actualización nunca toca tus carpetas de proyecto."
+  ],
+  [
+    "^当前已是最新版本（(.+?)）。$",
+    [
+      0
+    ],
+    "目前已是最新版本（{0}）。",
+    "You are already on the latest version ({0}).",
+    "すでに最新バージョンです（{0}）。",
+    "Vous disposez déjà de la dernière version ({0}).",
+    "Ya tienes la última versión ({0})."
+  ],
+  [
+    "^供应商返回内容超过 (.+?) 上限，已中止读取。$",
+    [
+      0
+    ],
+    "供應商回傳內容超過 {0} 上限，已中止讀取。",
+    "Provider response exceeded the {0} limit; reading aborted.",
+    "プロバイダからの応答が上限（{0}）を超えたため読み込みを中止しました。",
+    "La réponse du fournisseur dépasse la limite de {0} ; lecture interrompue.",
+    "La respuesta del proveedor superó el límite de {0}; lectura abortada."
+  ],
+  [
+    "^连接未完成，目标返回了 HTTP (.+?) 重定向，已拒绝自动跳转以防凭据泄露。$",
+    [
+      0
+    ],
+    "連線未完成，目標回傳了 HTTP {0} 重新導向，已拒絕自動跳轉以防憑證外洩。",
+    "Connection incomplete: target returned HTTP {0} redirect; auto-redirect rejected to prevent credential leaks.",
+    "接続が完了しませんでした。接続先が HTTP {0} リダイレクトを返したため、認証情報漏洩防止のため自動転送を拒否しました。",
+    "Connexion incomplète : la cible a renvoyé une redirection HTTP {0} ; redirection automatique refusée pour protéger vos identifiants.",
+    "Conexión incompleta: el destino devolvió una redirección HTTP {0}; se rechazó la redirección automática para evitar fugas de credenciales."
+  ],
+  [
+    "^连接未完成，目标返回了 (.+?) 重定向，已拒绝自动跳转以防凭据泄露。$",
+    [
+      0
+    ],
+    "連線未完成，目標回傳了 {0} 重新導向，已拒絕自動跳轉以防憑證外洩。",
+    "Connection incomplete: target returned a {0} redirect; auto-redirect rejected to prevent credential leaks.",
+    "接続が完了しませんでした。接続先が {0} リダイレクトを返したため、認証情報漏洩防止のため自動転送を拒否しました。",
+    "Connexion incomplète : la cible a renvoyé une redirection {0} ; redirection automatique refusée pour protéger vos identifiants.",
+    "Conexión incompleta: el destino devolvió una redirección {0}; se rechazó la redirección automática para evitar fugas de credenciales."
+  ],
+  [
+    "^未收录的模型标识：(.+?)（请从 65 模型目录中选择可用模型）。$",
+    [
+      0
+    ],
+    "未收錄的模型識別碼：{0}（請從 65 模型目錄中選擇可用模型）。",
+    "Unlisted model ID: {0} (choose an available model from the 65-model catalog).",
+    "未登録のモデル ID：{0}（65 種のモデル一覧から選択してください）。",
+    "Identifiant de modèle non répertorié : {0} (choisissez dans le catalogue des 65 modèles).",
+    "ID de modelo no catalogado: {0} (elige un modelo disponible del catálogo de 65 modelos)."
+  ],
+  [
+    "^模型「(.+?)」为(.+?)模型，不能用于当前类别（(.+?)）。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "模型「{0}」為{1}模型，不能用於目前類別（{2}）。",
+    "Model \"{0}\" is a {1} model and cannot be used for category ({2}).",
+    "モデル「{0}」は{1}モデルのため、現在のカテゴリ（{2}）には使用できません。",
+    "Le modèle « {0} » est un modèle {1} et ne peut pas être utilisé pour la catégorie ({2}).",
+    "El modelo «{0}» es un modelo de {1} y no puede usarse para la categoría ({2})."
+  ],
+  [
+    "^提示词引用了未挂载的参考槽位：(.+?)（当前挂载 (.+?) 张）。$",
+    [
+      0,
+      1
+    ],
+    "提示詞參照了未掛載的參考槽位：{0}（目前掛載 {1} 張）。",
+    "Prompt references unmounted reference slot(s): {0} ({1} currently attached).",
+    "プロンプトが未装着の参照スロットを参照しています：{0}（現在 {1} 枚装着）。",
+    "Le prompt référence un emplacement de référence non monté : {0} ({1} actuellement attaché(s)).",
+    "El prompt hace referencia a ranuras de referencia sin montar: {0} ({1} adjunta(s) actualmente)."
+  ],
+  [
+    "^所选模型「(.+?)」（(.+?)）不支持 (.+?) 秒（可用：(.+?)—(.+?) 秒）。$",
+    [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "所選模型「{0}」（{1}）不支援 {2} 秒（可用：{3}—{4} 秒）。",
+    "Selected model \"{0}\" ({1}) does not support {2}s (available: {3}–{4}s).",
+    "選択中のモデル「{0}」（{1}）は {2} 秒に非対応です（対応：{3}〜{4} 秒）。",
+    "Le modèle « {0} » ({1}) ne prend pas en charge {2} s (disponible : {3}–{4} s).",
+    "El modelo «{0}» ({1}) no admite {2} s (disponible: {3}–{4} s)."
+  ],
+  [
+    "^所选模型「(.+?)」（(.+?)）不支持 (.+?) 秒（可用：(.+?) 秒）。$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "所選模型「{0}」（{1}）不支援 {2} 秒（可用：{3} 秒）。",
+    "Selected model \"{0}\" ({1}) does not support {2}s (available: {3}s).",
+    "選択中のモデル「{0}」（{1}）は {2} 秒に非対応です（対応：{3} 秒）。",
+    "Le modèle « {0} » ({1}) ne prend pas en charge {2} s (disponible : {3} s).",
+    "El modelo «{0}» ({1}) no admite {2} s (disponible: {3} s)."
+  ],
+  [
+    "^模型参数不满足 (.+?)（(.+?)）要求。$",
+    [
+      0,
+      1
+    ],
+    "模型參數不滿足 {0}（{1}）要求。",
+    "Model parameters do not meet {0} ({1}) requirements.",
+    "モデルパラメータが {0}（{1}）の要件を満たしていません。",
+    "Les paramètres du modèle ne répondent pas aux exigences de {0} ({1}).",
+    "Los parámetros del modelo no cumplen los requisitos de {0} ({1})."
+  ],
+  [
+    "^本批共 (.+?) 项，超过单批上限 (.+?)，请调整清单后重新授权。$",
+    [
+      0,
+      1
+    ],
+    "本批共 {0} 項，超過單批上限 {1}，請調整清單後重新授權。",
+    "This batch has {0, plural, one {# item} other {# items}}, exceeding the per-batch limit of {1}. Adjust the list and reauthorize.",
+    "このバッチは {0} 件あり、1 バッチ上限（{1}）を超えています。リストを調整して再承認してください。",
+    "Ce lot contient {0, plural, one {# élément} other {# éléments}}, ce qui dépasse la limite de {1} par lot. Ajustez la liste et réautorisez.",
+    "Este lote tiene {0, plural, one {# elemento} other {# elementos}}, lo que supera el límite de {1} por lote. Ajusta la lista y vuelve a autorizar."
+  ],
+  [
+    "^续做批次记录已存在（(.+?)），禁止覆盖。$",
+    [
+      0
+    ],
+    "續做批次記錄已存在（{0}），禁止覆蓋。",
+    "Continuation batch record already exists ({0}); overwriting is forbidden.",
+    "継続バッチ記録は既に存在するため（{0}）上書きできません。",
+    "L'enregistrement de lot de reprise existe déjà ({0}) ; écrasement interdit.",
+    "El registro del lote de continuación ya existe ({0}); no se permite sobrescribir."
+  ],
+  [
+    "^片段 (.+?) 换片后过短阻断，请先修正入出点后再导出。$",
+    [
+      0
+    ],
+    "片段 {0} 換片後過短阻斷，請先修正入出點後再匯出。",
+    "Clip {0} is too short after swapping and blocks export; adjust in/out points before exporting.",
+    "クリップ {0} は差し替え後に短すぎるため書き出しがブロックされました。イン/アウト点を修正してから書き出してください。",
+    "Le clip {0} est trop court après remplacement et bloque l'export ; ajustez les points d'entrée/sortie avant d'exporter.",
+    "El clip {0} quedó demasiado corto tras la sustitución y bloquea la exportación; ajusta los puntos de entrada/salida antes de exportar."
+  ],
+  [
+    "^交付包已原子落盘（(.+?) 段复制、(.+?) 段占位/跳过）：(.+)$",
+    [
+      0,
+      1,
+      2
+    ],
+    "交付包已原子寫入磁碟（{0} 段複製、{1} 段預留位置/跳過）：{2}",
+    "Delivery package written atomically ({0} copied, {1} placeholder/skipped): {2}",
+    "納品パッケージをアトミック保存しました（コピー {0} 件、プレースホルダ/スキップ {1} 件）：{2}",
+    "Pack de livraison écrit de manière atomique ({0} copié(s), {1} substitué(s)/ignoré(s)) : {2}",
+    "Paquete de entrega guardado atómicamente ({0} copiado(s), {1} marcador/omitido(s)): {2}"
+  ],
+  [
+    "^剪映草稿已生成：(.+?)（请在真实剪映打开核对；人工确认前按未验证对待）$",
+    [
+      0
+    ],
+    "剪映草稿已產生：{0}（請在真實剪映開啟核對；人工確認前按未驗證對待）",
+    "Jianying draft generated: {0} (open in Jianying to verify; treated as unverified until manually confirmed)",
+    "Jianying 下書きを生成しました：{0}（実際の Jianying で開いて確認してください。手動確認前は未検証扱いです）",
+    "Brouillon Jianying généré : {0} (ouvrez-le dans Jianying pour vérifier ; considéré non vérifié avant confirmation manuelle)",
+    "Borrador de Jianying generado: {0} (ábrelo en Jianying para comprobarlo; se considera sin verificar hasta confirmarlo manualmente)"
+  ],
+  [
+    "^正在校验授权（授权人：(.+?)）$",
+    [
+      0
+    ],
+    "正在驗證授權（授權人：{0}）",
+    "Verifying authorization (approved by: {0})",
+    "承認を検証中（承認者：{0}）",
+    "Vérification de l'autorisation (approuvé par : {0})",
+    "Verificando autorización (aprobado por: {0})"
+  ],
+  [
+    "^平台付费失败：(.+?)。已按口径不自动重试，等重新授权后再发起（失败轮次的版本号已占用，不回收）。$",
+    [
+      0
+    ],
+    "平台付費失敗：{0}。已依規則不自動重試，待重新授權後再發起（失敗輪次的版本號已佔用，不回收）。",
+    "Paid platform request failed: {0}. Auto-retry is disabled by policy; reauthorize before resubmitting (failed version number is kept).",
+    "プラットフォーム課金リクエストに失敗しました：{0}。方針により自動再試行は行いません。再承認後に再実行してください（失敗したバージョン番号は保持されます）。",
+    "Échec de la requête payante : {0}. Aucune nouvelle tentative automatique par politique ; réautorisez avant de relancer (le numéro de version échoué est conservé).",
+    "Falló la solicitud de pago en la plataforma: {0}. Por política no se reintenta automáticamente; vuelve a autorizar antes de reenviar (el número de versión fallido se conserva)."
+  ],
+  [
+    "^等待平台生成（平台任务 (.+?)）$",
+    [
+      0
+    ],
+    "等待平台生成（平台任務 {0}）",
+    "Waiting for platform generation (remote task {0})",
+    "プラットフォーム生成待ち（リモートタスク {0}）",
+    "En attente de génération sur la plateforme (tâche distante {0})",
+    "Esperando generación en la plataforma (tarea remota {0})"
+  ],
+  [
+    "^平台已受理任务（(.+?)），轮询等待超时，请使用「重查远端」按原幂等键确认结果，切勿直接重下新单。$",
+    [
+      0
+    ],
+    "平台已受理任務（{0}），輪詢等待逾時，請使用「重查遠端」按原冪等鍵確認結果，切勿直接重下新單。",
+    "Platform accepted task ({0}), but polling timed out. Use \"Recheck Remote\" to confirm with the original key; do not submit a new order.",
+    "プラットフォームがタスク（{0}）を受理しましたが、ポーリングがタイムアウトしました。「リモート再確認」で結果を確認し、新規発注はしないでください。",
+    "La plateforme a accepté la tâche ({0}), mais le suivi a expiré. Utilisez « Revérifier à distance » avec la clé d'origine sans passer de nouvelle commande.",
+    "La plataforma aceptó la tarea ({0}), pero se agotó el tiempo de consulta. Usa «Recomprobar remoto» con la clave original y no envíes una nueva orden."
+  ],
+  [
+    "^平台已受理任务（(.+?)），轮询进度时遭遇限流或服务异常（(.+?)），请使用「重查远端」按原幂等键确认结果，切勿直接重下新单。$",
+    [
+      0,
+      1
+    ],
+    "平台已受理任務（{0}），輪詢進度時遭遇限流或服務異常（{1}），請使用「重查遠端」按原冪等鍵確認結果，切勿直接重下新單。",
+    "Platform accepted task ({0}), but polling hit rate-limiting or a service error ({1}). Use \"Recheck Remote\" to confirm; do not submit a new order.",
+    "プラットフォームがタスク（{0}）を受理しましたが、進捗確認中にレート制限またはサービス異常が発生しました（{1}）。「リモート再確認」で確認し、新規発注はしないでください。",
+    "La plateforme a accepté la tâche ({0}), mais le suivi a rencontré une limitation ou une erreur ({1}). Utilisez « Revérifier à distance » sans passer de nouvelle commande.",
+    "La plataforma aceptó la tarea ({0}), pero la consulta sufrió límite de frecuencia o error del servicio ({1}). Usa «Recomprobar remoto» y no envíes una nueva orden."
+  ],
+  [
+    "^平台生成失败：(.+?)。$",
+    [
+      0
+    ],
+    "平台生成失敗：{0}。",
+    "Platform generation failed: {0}.",
+    "プラットフォーム生成に失敗しました：{0}。",
+    "Échec de la génération sur la plateforme : {0}.",
+    "Error de generación en la plataforma: {0}."
+  ],
+  [
+    "^平台已完成生成，但本地保存失败（(.+?)）；已保留直链，点击「重新保存」可免费补下载。$",
+    [
+      0
+    ],
+    "平台已完成生成，但本機儲存失敗（{0}）；已保留直連連結，點擊「重新儲存」可免費補下載。",
+    "Platform finished generating, but local save failed ({0}). Direct link kept; click \"Save Again\" to redownload for free.",
+    "プラットフォームでの生成は完了しましたが、ローカル保存に失敗しました（{0}）。直リンクを保持しているため「再保存」から無料で再ダウンロードできます。",
+    "Génération terminée sur la plateforme, mais échec d'enregistrement local ({0}). Lien direct conservé ; cliquez sur « Enregistrer à nouveau » pour retélécharger gratuitement.",
+    "La plataforma terminó de generar, pero falló el guardado local ({0}). Se conservó el enlace directo; haz clic en «Guardar de nuevo» para volver a descargar sin coste."
+  ],
+  [
+    "^平台已完成生成，但本地校验落盘失败：(.+?)；可点击「重新保存」免费补写。$",
+    [
+      0
+    ],
+    "平台已完成生成，但本機驗證寫入失敗：{0}；可點擊「重新儲存」免費補寫。",
+    "Platform finished generating, but local verification/save failed: {0}. Click \"Save Again\" to retry for free.",
+    "プラットフォームでの生成は完了しましたが、ローカル検証・保存に失敗しました：{0}。「再保存」から無料で再書き込みできます。",
+    "Génération terminée sur la plateforme, mais la vérification/écriture locale a échoué : {0}. Cliquez sur « Enregistrer à nouveau » gratuitement.",
+    "La plataforma terminó de generar, pero falló la verificación y escritura local: {0}. Haz clic en «Guardar de nuevo» para reintentarlo sin coste."
+  ],
+  [
+    "^平台已受理任务（(.+?)），但后续追踪发生异常（(.+?)）；请使用「重查远端」按原幂等键确认结果，切勿直接重下新单。$",
+    [
+      0,
+      1
+    ],
+    "平台已受理任務（{0}），但後續追蹤發生異常（{1}）；請使用「重查遠端」按原冪等鍵確認結果，切勿直接重下新單。",
+    "Platform accepted task ({0}), but follow-up tracking failed ({1}). Use \"Recheck Remote\" to confirm; do not submit a new order.",
+    "プラットフォームがタスク（{0}）を受理しましたが、追跡処理で異常が発生しました（{1}）。「リモート再確認」で確認し、新規発注はしないでください。",
+    "La plateforme a accepté la tâche ({0}), mais le suivi a échoué ({1}). Utilisez « Revérifier à distance » sans passer de nouvelle commande.",
+    "La plataforma aceptó la tarea ({0}), pero ocurrió un error durante el seguimiento ({1}). Usa «Recomprobar remoto» y no envíes una nueva orden."
+  ],
+  [
+    "^project\\.config\\.yaml 无法使用：(.+?)（体检无法继续）$",
+    [
+      0
+    ],
+    "project.config.yaml 無法使用：{0}（體檢無法繼續）",
+    "project.config.yaml is unusable: {0} (health check cannot continue)",
+    "project.config.yaml を使用できません：{0}（ヘルスチェックを続行できません）",
+    "project.config.yaml inutilisable : {0} (le bilan ne peut pas continuer)",
+    "project.config.yaml no se puede usar: {0} (la revisión no puede continuar)"
+  ],
+  [
+    "^正在进行四层比对（CLI 全量校验，共 (.+?) 个镜头）$",
+    [
+      0
+    ],
+    "正在進行四層比對（CLI 全量驗證，共 {0} 個鏡頭）",
+    "Running 4-layer check (full CLI verification, {0, plural, one {# shot} other {# shots}})",
+    "4 層チェックを実行中（CLI 全件検証、全 {0} カット）",
+    "Vérification sur 4 couches en cours (contrôle CLI complet, {0, plural, one {# plan} other {# plans}})",
+    "Ejecutando comprobación en 4 capas (verificación CLI completa, {0, plural, one {# plano} other {# planos}})"
+  ],
+  [
+    "^LibTV 请求失败（HTTP (.+?)）。$",
+    [
+      0
+    ],
+    "LibTV 請求失敗（HTTP {0}）。",
+    "LibTV request failed (HTTP {0}).",
+    "LibTV リクエストに失敗しました（HTTP {0}）。",
+    "Échec de la requête LibTV (HTTP {0}).",
+    "Error en la solicitud de LibTV (HTTP {0})."
+  ],
+  [
+    "^下载产物返回 HTTP (.+)$",
+    [
+      0
+    ],
+    "下載產物回傳 HTTP {0}",
+    "Artifact download returned HTTP {0}",
+    "成果物のダウンロードが HTTP {0} を返しました",
+    "Le téléchargement de l'artefact a renvoyé HTTP {0}",
+    "La descarga del archivo devolvió HTTP {0}"
+  ],
+  [
+    "^生成文件超过 (.+?) MB 安全上限。$",
+    [
+      0
+    ],
+    "生成檔案超過 {0} MB 安全上限。",
+    "Generated file exceeds the {0} MB safety limit.",
+    "生成ファイルが安全上限（{0} MB）を超えています。",
+    "Le fichier généré dépasse la limite de sécurité de {0} Mo.",
+    "El archivo generado supera el límite de seguridad de {0} MB."
+  ],
+  [
+    "^平台任务尚未出图完成，无法下载：(.+?)（当前状态 (.+?)）$",
+    [
+      0,
+      1
+    ],
+    "平台任務尚未出圖完成，無法下載：{0}（目前狀態 {1}）",
+    "Remote task has not finished producing output yet; cannot download: {0} (status: {1})",
+    "リモートタスクの出力がまだ完了していないためダウンロードできません：{0}（現在状態：{1}）",
+    "La tâche distante n'a pas encore produit de résultat ; téléchargement impossible : {0} (état : {1})",
+    "La tarea remota aún no ha terminado de generar; no se puede descargar: {0} (estado actual: {1})"
+  ],
+  [
+    "^任务在提交平台后被取消跟踪（平台任务 (.+?)），本端不再轮询与下载。$",
+    [
+      0
+    ],
+    "任務在提交平台後被取消追蹤（平台任務 {0}），本端不再輪詢與下載。",
+    "Tracking was stopped after submitting to the platform (remote task {0}); this app will no longer poll or download.",
+    "プラットフォーム送信後に追跡が解除されました（リモートタスク {0}）。本アプリはこれ以上ポーリング・ダウンロードしません。",
+    "Le suivi a été arrêté après soumission à la plateforme (tâche distante {0}) ; cette application ne sondera ni ne téléchargera plus.",
+    "Se canceló el seguimiento tras enviar a la plataforma (tarea remota {0}); la aplicación ya no consultará ni descargará."
+  ],
+  [
+    "^平台触发限流（(.+?)），冷却退避 (.+?)ms 后沿原任务续传追踪…$",
+    [
+      0,
+      1
+    ],
+    "平台觸發限流（{0}），冷卻退避 {1}ms 後沿原任務續傳追蹤…",
+    "Platform rate-limited ({0}); backing off {1}ms before resuming tracking on the same task...",
+    "プラットフォームのレート制限を検出しました（{0}）。{1}ms 待機後に元のタスクの追跡を再開します…",
+    "Limitation de débit de la plateforme ({0}) ; attente de {1} ms avant de reprendre le suivi de la même tâche…",
+    "Límite de frecuencia de la plataforma ({0}); esperando {1} ms para reanudar el seguimiento de la misma tarea..."
+  ],
+  [
+    "^平台触发限流（(.+?)），冷却退避 (.+?)ms 后按原幂等键重试…$",
+    [
+      0,
+      1
+    ],
+    "平台觸發限流（{0}），冷卻退避 {1}ms 後按原冪等鍵重試…",
+    "Platform rate-limited ({0}); backing off {1}ms before retrying with the same idempotency key...",
+    "プラットフォームのレート制限を検出しました（{0}）。{1}ms 待機後に同じ冪等キーで再試行します…",
+    "Limitation de débit de la plateforme ({0}) ; attente de {1} ms avant de réessayer avec la même clé d'idempotence…",
+    "Límite de frecuencia de la plataforma ({0}); esperando {1} ms para reintentar con la misma clave de idempotencia..."
+  ],
+  [
+    "^远端状态仍为「(.+?)」，稍后可再次核查。$",
+    [
+      0
+    ],
+    "遠端狀態仍為「{0}」，稍後可再次核查。",
+    "Remote status is still \"{0}\"; check again later.",
+    "リモート状態は引き続き「{0}」です。しばらくしてから再確認してください。",
+    "L'état distant est toujours « {0} » ; vérifiez à nouveau plus tard.",
+    "El estado remoto sigue siendo «{0}»; vuelve a comprobar más tarde."
+  ],
+  [
+    "^平台任务尚未完成，无法下载：(.+?)（当前 (.+?)）$",
+    [
+      0,
+      1
+    ],
+    "平台任務尚未完成，無法下載：{0}（目前 {1}）",
+    "Remote task is not complete yet; cannot download: {0} (current: {1})",
+    "リモートタスクが未完了のためダウンロードできません：{0}（現在：{1}）",
+    "La tâche distante n'est pas encore terminée ; téléchargement impossible : {0} (actuel : {1})",
+    "La tarea remota aún no ha terminado; no se puede descargar: {0} (actual: {1})"
+  ],
+  [
+    "^平台任务未完成，禁止补下载：(.+?)（当前 (.+?)）$",
+    [
+      0,
+      1
+    ],
+    "平台任務未完成，禁止補下載：{0}（目前 {1}）",
+    "Remote task is incomplete; redownload blocked: {0} (current: {1})",
+    "リモートタスクが未完了のため再ダウンロードは禁止されています：{0}（現在：{1}）",
+    "La tâche distante n'est pas terminée ; retéléchargement interdit : {0} (actuel : {1})",
+    "La tarea remota no ha finalizado; redescarga bloqueada: {0} (actual: {1})"
+  ],
+  [
+    "^图 (.+)$",
+    [
+      0
+    ],
+    "圖 {0}",
+    "Image {0}",
+    "画像 {0}",
+    "Image {0}",
+    "Imagen {0}"
+  ],
+  [
+    "^即梦服务端要求积分确认或最新报价超出已批准上限（exit 10）：(.+)$",
+    [
+      0
+    ],
+    "即夢伺服器要求積分確認或最新報價超出已核准上限（exit 10）：{0}",
+    "Dreamina server requires credit confirmation or the latest quote exceeds the approved ceiling (exit 10): {0}",
+    "Dreamina サーバーがクレジット確認を求めているか、最新見積が承認上限を超えています（exit 10）：{0}",
+    "Le serveur Dreamina demande une confirmation de crédits ou le devis dépasse le plafond approuvé (exit 10) : {0}",
+    "El servidor de Dreamina requiere confirmación de créditos o la cotización supera el límite aprobado (exit 10): {0}"
+  ],
+  [
+    "^(.+?) 必须给出父对象的稳定 ID，收到$",
+    [
+      0
+    ],
+    "{0} 必須提供父物件的穩定 ID，但收到空值",
+    "{0} must provide a stable parent object ID; received empty value",
+    "{0} には親オブジェクトの安定 ID が必要です（空の値を受信）",
+    "{0} doit fournir un identifiant stable de l'objet parent (valeur vide reçue)",
+    "{0} debe proporcionar un ID estable del objeto padre (valor vacío recibido)"
+  ],
+  [
+    "^安全拦截：参考媒体路径包含符号链接，已拒绝读取：(.+)$",
+    [
+      0
+    ],
+    "安全攔截：參考媒體路徑包含符號連結，已拒絕讀取：{0}",
+    "Security block: reference media path contains a symbolic link; read rejected: {0}",
+    "セキュリティブロック：参照メディアパスにシンボリックリンクが含まれるため読み込みを拒否しました：{0}",
+    "Blocage de sécurité : le chemin du média de référence contient un lien symbolique ; lecture refusée : {0}",
+    "Bloqueo de seguridad: la ruta del medio de referencia contiene un enlace simbólico; lectura rechazada: {0}"
+  ],
+  [
+    "^安全拦截：参考媒体解析路径越出当前项目根目录：(.+)$",
+    [
+      0
+    ],
+    "安全攔截：參考媒體解析路徑越出目前專案根目錄：{0}",
+    "Security block: resolved reference media path escapes the current project root: {0}",
+    "セキュリティブロック：参照メディアの実パスがプロジェクトルート外に出ています：{0}",
+    "Blocage de sécurité : le chemin résolu du média de référence sort de la racine du projet : {0}",
+    "Bloqueo de seguridad: la ruta resuelta del medio de referencia sale de la raíz del proyecto: {0}"
+  ],
+  [
+    "^安全拦截：参考媒体路径包含符号链接：(.+)$",
+    [
+      0
+    ],
+    "安全攔截：參考媒體路徑包含符號連結：{0}",
+    "Security block: reference media path contains a symbolic link: {0}",
+    "セキュリティブロック：参照メディアパスにシンボリックリンクが含まれています：{0}",
+    "Blocage de sécurité : le chemin du média de référence contient un lien symbolique : {0}",
+    "Bloqueo de seguridad: la ruta del medio de referencia contiene un enlace simbólico: {0}"
+  ],
+  [
+    "^安全拦截：无法解析参考媒体真实路径：(.+)$",
+    [
+      0
+    ],
+    "安全攔截：無法解析參考媒體真實路徑：{0}",
+    "Security block: unable to resolve the real path of reference media: {0}",
+    "セキュリティブロック：参照メディアの実パスを解決できません：{0}",
+    "Blocage de sécurité : impossible de résoudre le chemin réel du média de référence : {0}",
+    "Bloqueo de seguridad: no se puede resolver la ruta real del medio de referencia: {0}"
+  ],
+  [
+    "^安全拦截：参考媒体文件头魔数签名与扩展名不匹配：(.+)$",
+    [
+      0
+    ],
+    "安全攔截：參考媒體檔案標頭簽章與副檔名不相符：{0}",
+    "Security block: reference media file header signature does not match its extension: {0}",
+    "セキュリティブロック：参照メディアのファイルヘッダ署名が拡張子と一致しません：{0}",
+    "Blocage de sécurité : la signature d'en-tête du média de référence ne correspond pas à son extension : {0}",
+    "Bloqueo de seguridad: la firma de cabecera del medio de referencia no coincide con su extensión: {0}"
+  ],
+  [
+    "^快照「(.+?)」中文件「(.+?)」缺少修改前原文，已拒绝用空内容覆盖。$",
+    [
+      0,
+      1
+    ],
+    "快照「{0}」中檔案「{1}」缺少修改前原文，已拒絕用空內容覆蓋。",
+    "File \"{1}\" in snapshot \"{0}\" is missing original content; refused to overwrite with empty content.",
+    "スナップショット「{0}」内のファイル「{1}」に変更前本文がないため、空内容での上書きを拒否しました。",
+    "Le fichier « {1} » dans l'instantané « {0} » n'a pas de contenu d'origine ; écrasement par un contenu vide refusé.",
+    "Al archivo «{1}» en la instantánea «{0}» le falta el contenido original; se rechazó sobrescribir con contenido vacío."
+  ],
+  [
+    "^结构编辑回执存在 (.+?) 份损坏文件（(.+?)），已跳过并保留原文件；请核对受影响镜头的待重看状态。$",
+    [
+      0,
+      1
+    ],
+    "結構編輯回執存在 {0} 份損壞檔案（{1}），已跳過並保留原檔；請核對受影響鏡頭的待重看狀態。",
+    "Found {0, plural, one {# corrupted structure-edit receipt} other {# corrupted structure-edit receipts}} ({1}); skipped and kept original files. Please check affected shots for recheck status.",
+    "構造編集レシートに {0} 件の破損ファイル（{1}）が見つかったためスキップし元ファイルを保持しました。影響カットの再確認状態を確認してください。",
+    "{0, plural, one {# reçu d'édition de structure corrompu trouvé} other {# reçus d'édition de structure corrompus trouvés}} ({1}) ; ignoré(s) et fichiers d'origine conservés. Vérifiez l'état des plans concernés.",
+    "Se {0, plural, one {encontró # recibo} other {encontraron # recibos}} de edición de estructura dañado(s) ({1}); se omitieron conservando los originales. Revisa el estado de los planos afectados."
+  ],
+  [
+    "^目标文件 (.+?) 在磁盘上已不存在，已阻止写入。$",
+    [
+      0
+    ],
+    "目標檔案 {0} 在磁碟上已不存在，已阻止寫入。",
+    "Target file {0} no longer exists on disk; write blocked.",
+    "対象ファイル {0} がディスク上に存在しないため書き込みを中止しました。",
+    "Le fichier cible {0} n'existe plus sur le disque ; écriture bloquée.",
+    "El archivo de destino {0} ya no existe en disco; escritura bloqueada."
+  ],
+  [
+    "^目标文件 (.+?) 当前不可读，已阻止写入。$",
+    [
+      0
+    ],
+    "目標檔案 {0} 目前無法讀取，已阻止寫入。",
+    "Target file {0} is currently unreadable; write blocked.",
+    "対象ファイル {0} を現在読み込めないため書き込みを中止しました。",
+    "Le fichier cible {0} est actuellement illisible ; écriture bloquée.",
+    "El archivo de destino {0} no se puede leer actualmente; escritura bloqueada."
+  ],
+  [
+    "^目标路径不合法，撤回前预检已拒绝：(.+?)。$",
+    [
+      0
+    ],
+    "目標路徑不合法，撤銷前預檢已拒絕：{0}。",
+    "Invalid target path; pre-rollback check rejected: {0}.",
+    "対象パスが不正なため、取り消し前チェックで拒否しました：{0}。",
+    "Chemin cible non valide ; vérification avant annulation refusée : {0}.",
+    "Ruta de destino no válida; comprobación previa a la reversión rechazada: {0}."
+  ],
+  [
+    "^备份路径不合法，撤回前预检已拒绝：(.+?)。$",
+    [
+      0
+    ],
+    "備份路徑不合法，撤銷前預檢已拒絕：{0}。",
+    "Invalid backup path; pre-rollback check rejected: {0}.",
+    "バックアップパスが不正なため、取り消し前チェックで拒否しました：{0}。",
+    "Chemin de sauvegarde non valide ; vérification avant annulation refusée : {0}.",
+    "Ruta de respaldo no válida; comprobación previa a la reversión rechazada: {0}."
+  ],
+  [
+    "^备份文件哈希与写入前原文不一致，撤回前预检已拒绝：(.+?)。$",
+    [
+      0
+    ],
+    "備份檔案雜湊與寫入前原文不一致，撤銷前預檢已拒絕：{0}。",
+    "Backup file hash does not match pre-write content; pre-rollback check rejected: {0}.",
+    "バックアップのハッシュが書き込み前本文と一致しないため、取り消し前チェックで拒否しました：{0}。",
+    "L'empreinte du fichier de sauvegarde ne correspond pas au contenu avant écriture ; annulation refusée : {0}.",
+    "El hash del archivo de respaldo no coincide con el contenido previo a la escritura; reversión rechazada: {0}."
+  ],
+  [
+    "^备份缺失或不可读，撤回前预检已拒绝：(.+?)（(.+?)）。$",
+    [
+      0,
+      1
+    ],
+    "備份遺失或無法讀取，撤銷前預檢已拒絕：{0}（{1}）。",
+    "Backup is missing or unreadable; pre-rollback check rejected: {0} ({1}).",
+    "バックアップが欠損または読み込めないため、取り消し前チェックで拒否しました：{0}（{1}）。",
+    "Sauvegarde manquante ou illisible ; vérification avant annulation refusée : {0} ({1}).",
+    "Falta el respaldo o no se puede leer; comprobación previa a la reversión rechazada: {0} ({1})."
+  ],
+  [
+    "^撤回后哈希重验失败：(.+?)（已恢复 (.+?) 个文件；本文件当前内容与备份不一致，请人工核查）。$",
+    [
+      0,
+      1
+    ],
+    "撤銷後雜湊重驗失敗：{0}（已還原 {1} 個檔案；本檔案目前內容與備份不一致，請人工核查）。",
+    "Post-rollback hash verification failed: {0} (restored {1, plural, one {# file} other {# files}}; current file differs from backup, please check manually).",
+    "取り消し後のハッシュ再検証に失敗しました：{0}（{1} ファイルを復元済み。現在の内容がバックアップと異なるため手動確認してください）。",
+    "Échec de revérification du hachage après annulation : {0} ({1, plural, one {# fichier restauré} other {# fichiers restaurés}} ; le fichier diffère de la sauvegarde, vérifiez manuellement).",
+    "Falló la verificación de hash tras la reversión: {0} ({1, plural, one {# archivo restaurado} other {# archivos restaurados}}; el archivo actual difiere del respaldo, revísalo manualmente)."
+  ],
+  [
+    "^撤回写入失败：(.+?)（(.+?)；已恢复 (.+?) 个文件）。$",
+    [
+      0,
+      1,
+      2
+    ],
+    "撤銷寫入失敗：{0}（{1}；已還原 {2} 個檔案）。",
+    "Rollback write failed: {0} ({1}; restored {2, plural, one {# file} other {# files}}).",
+    "取り消し書き込みに失敗しました：{0}（{1}、{2} ファイルを復元済み）。",
+    "Échec d'écriture lors de l'annulation : {0} ({1} ; {2, plural, one {# fichier restauré} other {# fichiers restaurés}}).",
+    "Error de escritura al revertir: {0} ({1}; {2, plural, one {# archivo restaurado} other {# archivos restaurados}})."
+  ],
+  [
+    "^未在当前项目分镜目录中找到镜头 (.+?)，无法设为关键帧。$",
+    [
+      0
+    ],
+    "未在目前專案分鏡資料夾中找到鏡頭 {0}，無法設為關鍵影格。",
+    "Shot {0} was not found in the current project storyboard folder; cannot set as keyframe.",
+    "現在のプロジェクトの絵コンテフォルダにカット {0} が見つからないため、キーフレームに設定できません。",
+    "Le plan {0} est introuvable dans le dossier de storyboard du projet ; impossible de le définir comme image clé.",
+    "No se encontró el plano {0} en la carpeta de guion gráfico del proyecto; no se puede establecer como fotograma clave."
+  ],
+  [
+    "^(.+?)（当前处于只读保护模式，终态仅在内存中收敛，未写入磁盘）$",
+    [
+      0
+    ],
+    "{0}（目前處於唯讀保護模式，終態僅在記憶體中收斂，未寫入磁碟）",
+    "{0} (read-only protection mode is active; terminal state kept in memory only and not written to disk)",
+    "{0}（現在読み取り専用保護モードのため、終了状態はメモリ内のみに反映されディスクへは書き込まれません）",
+    "{0} (mode protection lecture seule actif ; état final conservé en mémoire uniquement et non écrit sur le disque)",
+    "{0} (modo de protección de solo lectura activo; estado final conservado solo en memoria y no escrito en disco)"
+  ],
+  [
+    "^(.+?)档案$",
+    [
+      0
+    ],
+    "{0}檔案",
+    "{0} Profile",
+    "{0}プロフィール",
+    "Fiche {0}",
+    "Perfil de {0}"
+  ],
+  [
+    "^(.+?)设定$",
+    [
+      0
+    ],
+    "{0}設定",
+    "{0} Setting",
+    "{0}設定",
+    "Paramètre {0}",
+    "Ajuste de {0}"
   ]
 ]

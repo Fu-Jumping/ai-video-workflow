@@ -213,6 +213,28 @@ function renderDelivery(options: PageOptions = {}) {
     if (path.startsWith("/api/static-preview")) {
       return okBody(previewFixture([2]));
     }
+    if (method === "POST" && path === "/api/export/preflight") {
+      return okBody({
+        canProceed: true,
+        sequenceFingerprint: sequence.sequenceFingerprint ?? null,
+        totalUsages: sequence.segments.length,
+        missingCount: 0,
+        unreviewedCount: 0,
+        needsRecheckCount: 0,
+        placeholderStillCount: 0,
+        intentionalStillCount: 0,
+        needsMissingStrategyChoice: false,
+        blockers: [],
+        warnings: [],
+        summary: {
+          readyVideoCount: sequence.segments.length,
+          stillCount: 0,
+          totalDurationSeconds: 4,
+          aspectRatio: "16:9",
+          fps: 24,
+        },
+      });
+    }
     if (method === "POST" && path === "/api/export") {
       exportBodies.push(body);
       exportCount += 1;

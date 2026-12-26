@@ -2,6 +2,7 @@
    - 全部基于 --wb-* 语义令牌，无缝融入深/浅双主题；
    - 严格零 >=2px 左侧彩条、零毛玻璃遮罩、零纯文字无轮廓按钮。 */
 
+@layer components {
 .collab-pane {
   display: flex;
   flex-direction: column;
@@ -442,4 +443,5 @@
   .external-handoff-btn {
     min-height: 30px;
   }
+}
 }

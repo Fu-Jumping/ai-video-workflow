@@ -1,4 +1,5 @@
 /* 第 6 步内置粗剪开关（项目配置弹窗 + 第 6 步顶栏共用），遵循 --wb-* 语义令牌，零左彩条。 */
+@layer components {
 .project-config-roughcut-card {
   display: flex;
   flex-direction: column;
@@ -36,4 +37,5 @@
 .step6-roughcut-switch input {
   accent-color: var(--wb-accent);
   cursor: pointer;
+}
 }

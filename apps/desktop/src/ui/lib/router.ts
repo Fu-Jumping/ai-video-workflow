@@ -330,16 +330,21 @@ function applyHashNavigation(hash: string): void {
 export function navigate(
   route: RouteName,
   params: RouteParams = {},
-  options?: { skipGuards?: boolean },
+  options?: { skipGuards?: boolean; onProceed?: () => void },
 ): boolean {
   prepareRouter();
   const hash = routeHref(route, params);
-  if (hash === window.location.hash) return true;
+  if (hash === window.location.hash) {
+    options?.onProceed?.();
+    return true;
+  }
   if (options?.skipGuards || isOverlayTransitionExempt(window.location.hash, hash)) {
+    options?.onProceed?.();
     applyHashNavigation(hash);
     return true;
   }
   return requestWorkspaceNavigation(() => {
+    options?.onProceed?.();
     applyHashNavigation(hash);
   });
 }

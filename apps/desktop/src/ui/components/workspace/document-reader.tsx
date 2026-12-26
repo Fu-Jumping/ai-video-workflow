@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { DiffLine } from "../ui/diff-line.js";
 import { MarkdownView } from "../ui/markdown-view.js";
+import { USER_TEXT_ATTR, UserText } from "../user-text.js";
 import { flattenDiffEntries } from "../../lib/diff-hunks.js";
 import { markdownOutline } from "../../lib/markdown-outline.js";
 import type { LineDiffEntry } from "../../lib/workbench-contracts.js";
@@ -100,6 +101,7 @@ export function DocumentReader({ documentKey, content, title, focusLine }: Docum
                   data-level={entry.level}
                   data-active={activeLine === entry.line ? "true" : "false"}
                   title={entry.text}
+                  {...USER_TEXT_ATTR}
                   onClick={() => jump(entry.line)}
                 >
                   {entry.text}
@@ -111,7 +113,7 @@ export function DocumentReader({ documentKey, content, title, focusLine }: Docum
       )}
       <div ref={container} role="region" aria-label={`${title ?? "文档正文"}阅读区`} tabIndex={0} className="document-reader" data-testid="document-reader" onScroll={(event) => { readingPositions.set(documentKey, event.currentTarget.scrollTop); syncActive(event.currentTarget); }}>
         <article className="document-prose" aria-label={title ?? "文档正文"}>
-          {title && <h2 className="text-headline-sm mb-5">{title}</h2>}
+          {title && <UserText as="h2" className="text-headline-sm mb-5">{title}</UserText>}
           <MarkdownView content={content} lineNumbers />
         </article>
       </div>

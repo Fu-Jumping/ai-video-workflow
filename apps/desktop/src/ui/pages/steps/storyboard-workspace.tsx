@@ -10,8 +10,16 @@ import emptyReferenceFrame from "../../assets/empty-reference-frame.png";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { Button } from "../../components/ui/button.js";
 import { isSettingRefId, isShotRefId, useMarkdownRefPulse } from "../../components/ui/ref-pulse.js";
+import { UserText } from "../../components/user-text.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
-import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
+import {
+  clearHotExitStash,
+  computeHotExitBaseHash,
+  isPlainObject,
+  readHotExitStash,
+  registerUnsavedSource,
+  saveHotExitStash,
+} from "../../lib/hot-exit-stash.js";
 import {
   eventMatchesWorkspacePaths,
   ExternalFilesChangedBanner,
@@ -184,8 +192,86 @@ function normalizeShotDraft(draft: ShotDraft): ShotDraft {
   return {
     name: draft.name,
     introduction: draft.introduction,
-    segments: draft.segments.map(normalizeSegmentDraft),
+    segments: Array.isArray(draft.segments) ? draft.segments.map(normalizeSegmentDraft) : [],
   };
+}
+
+interface StoryboardDocDraft {
+  relPath: string;
+  sha256: string;
+  content: string;
+}
+
+interface StoryboardStashPayload {
+  baseSha256?: string;
+  draft: ShotDraft;
+  docDraft?: StoryboardDocDraft | null;
+}
+
+function segmentIdentityKey(segment: { relPath: string; number: number }): string {
+  return `${segment.relPath}#${segment.number}`;
+}
+
+function isSameSegment(
+  a: { relPath: string; number: number },
+  b: { relPath: string; number: number },
+): boolean {
+  return a.relPath === b.relPath && a.number === b.number;
+}
+
+function isSegmentDraft(value: unknown): value is SegmentDraft {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.relPath === "string"
+    && typeof value.number === "number"
+    && Number.isInteger(value.number)
+    && typeof value.shotSize === "string"
+    && typeof value.camera === "string"
+    && typeof value.action === "string"
+    && typeof value.movementType === "string"
+    && typeof value.movement === "string"
+    && typeof value.sound === "string"
+    && (value.durationSeconds === null || typeof value.durationSeconds === "number")
+  );
+}
+
+function isShotDraft(value: unknown): value is ShotDraft {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.name === "string"
+    && typeof value.introduction === "string"
+    && Array.isArray(value.segments)
+    && value.segments.every(isSegmentDraft)
+  );
+}
+
+function isStoryboardDocDraft(value: unknown): value is StoryboardDocDraft {
+  if (!isPlainObject(value)) return false;
+  return typeof value.relPath === "string" && typeof value.sha256 === "string" && typeof value.content === "string";
+}
+
+function isStoryboardStashPayload(value: unknown): value is StoryboardStashPayload {
+  if (!isPlainObject(value)) return false;
+  if (value.baseSha256 !== undefined && typeof value.baseSha256 !== "string") return false;
+  if (!isShotDraft(value.draft)) return false;
+  if (value.docDraft !== undefined && value.docDraft !== null && !isStoryboardDocDraft(value.docDraft)) return false;
+  return true;
+}
+
+function computeShotStashBaseHash(shot: StoryboardShotView): string {
+  return computeHotExitBaseHash({
+    baseline: baselineOf(shot),
+    draft: draftFromShot(shot),
+  });
+}
+
+function hasStaleDocDraft(shot: StoryboardShotView, docDraft: StoryboardDocDraft | null): boolean {
+  if (docDraft === null) return false;
+  const diskSha =
+    docDraft.relPath === shot.summaryRelPath
+      ? shot.summarySha256
+      : shot.segments.find((seg) => seg.relPath === docDraft.relPath)?.sha256;
+  return diskSha !== undefined && diskSha !== docDraft.sha256;
 }
 
 function draftFromShot(shot: StoryboardShotView): ShotDraft {
@@ -383,6 +469,12 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   }, [narrow]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dirtyRef = useRef(false);
+  const quotaWarnedRef = useRef(false);
+  const [stashedConflict, setStashedConflict] = useState<{
+    key: string;
+    draft: ShotDraft;
+    docDraft: StoryboardDocDraft | null;
+  } | null>(null);
 
   const selectedShot = useMemo(() => findShot(view, shotId), [view, shotId]);
   const extView = view as ExtendedStoryboardReviewView | null;
@@ -404,12 +496,24 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const activeStashKey = currentShotId === null ? null : `storyboard:${projectRoot}:${currentShotId}`;
   useEffect(() => {
     if (rootSwitching || currentShotId === null || activeStashKey === null || hydratedStashKey !== activeStashKey) return;
+    if (stashedConflict !== null && stashedConflict.key === activeStashKey) return;
     if ((dirty || docDraft !== null) && draft !== null) {
-      saveHotExitStash(activeStashKey, { draft, docDraft });
+      const baseSha256 = selectedShot !== null ? computeShotStashBaseHash(selectedShot) : undefined;
+      const ok = saveHotExitStash(
+        activeStashKey,
+        { ...(baseSha256 ? { baseSha256 } : {}), draft, docDraft },
+        { protectPrefix: `storyboard:${projectRoot}:` },
+      );
+      if (ok) {
+        quotaWarnedRef.current = false;
+      } else if (!quotaWarnedRef.current) {
+        quotaWarnedRef.current = true;
+        setBanner({ tone: "error", text: "本地暂存空间已满，请尽快保存" });
+      }
     } else {
       clearHotExitStash(activeStashKey);
     }
-  }, [activeStashKey, currentShotId, dirty, docDraft, draft, hydratedStashKey, rootSwitching]);
+  }, [activeStashKey, currentShotId, dirty, docDraft, draft, hydratedStashKey, projectRoot, rootSwitching, selectedShot, stashedConflict]);
   const total = durationTotal(currentDraft);
   const singleOver = (currentDraft?.segments ?? []).some(
     (segment) => segment.durationSeconds !== null && segment.durationSeconds > creativeDurationLimit,
@@ -430,13 +534,17 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const docOver = useMemo(() => {
     if (docDraft === null || selectedShot === null) return false;
     if (docDurationValues.some((n) => n > creativeDurationLimit)) return true;
-    const isSeg = selectedShot.segments.some((s) => s.relPath === docDraft.relPath);
-    if (!isSeg || docDurationValues.length === 0) return false;
-    const segSum = selectedShot.segments.reduce((sum, s) => {
-      if (s.relPath === docDraft.relPath) return sum + docDurationValues[0]!;
-      return sum + (s.durationSeconds ?? 0);
-    }, 0);
-    return segSum > creativeDurationLimit;
+    const matchingSegments = selectedShot.segments.filter((s) => s.relPath === docDraft.relPath);
+    if (matchingSegments.length === 0 || docDurationValues.length === 0) return false;
+    const otherSegSum = selectedShot.segments
+      .filter((s) => s.relPath !== docDraft.relPath)
+      .reduce((sum, s) => sum + (s.durationSeconds ?? 0), 0);
+    // U-112: 单文件多段共享 relPath 时应累加该文件内解析出的全部段时长，避免把第 1 段重复相加 N 次。
+    const editedFileSum =
+      matchingSegments.length > 1
+        ? docDurationValues.reduce((sum, n) => sum + n, 0)
+        : docDurationValues[0]!;
+    return otherSegSum + editedFileSum > creativeDurationLimit;
   }, [creativeDurationLimit, docDraft, docDurationValues, selectedShot]);
   const effectiveOver = over || docOver;
   const hasDurationBlock = effectiveOver || invalidDuration;
@@ -473,7 +581,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const currentSegmentDraft = currentDraft?.segments.find((segment) => segment.number === segmentNumber) ?? currentDraft?.segments[0] ?? null;
   const liveServerSegment = currentSegmentDraft === null || selectedShot === null
     ? null
-    : selectedShot.segments.find((segment) => segment.relPath === currentSegmentDraft.relPath) ?? null;
+    : selectedShot.segments.find((segment) => isSameSegment(segment, currentSegmentDraft)) ?? null;
   const currentSegment: SegmentViewModel | null = currentSegmentDraft === null
     ? null
     : {
@@ -529,13 +637,27 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         const nextStashKey = `storyboard:${reqRoot}:${shot.shotId}`;
         const stashed = replaceDraft
           ? null
-          : readHotExitStash<{ draft: ShotDraft; docDraft: { relPath: string; sha256: string; content: string } | null }>(nextStashKey);
+          : readHotExitStash(nextStashKey, isStoryboardStashPayload);
         if (stashed !== null) {
-          setDraft(normalizeShotDraft(stashed.draft));
-          setBaseline(baselineOf(shot));
-          setDocDraft(stashed.docDraft ?? null);
-          setBanner({ tone: "ok", text: "已恢复未保存草稿" });
+          const diskBaseSha = computeShotStashBaseHash(shot);
+          const stashDoc = stashed.docDraft ?? null;
+          const isMismatch =
+            (typeof stashed.baseSha256 === "string" && stashed.baseSha256 !== diskBaseSha)
+            || hasStaleDocDraft(shot, stashDoc);
+          if (isMismatch) {
+            setDraft(draftFromShot(shot));
+            setBaseline(baselineOf(shot));
+            setDocDraft(null);
+            setStashedConflict({ key: nextStashKey, draft: normalizeShotDraft(stashed.draft), docDraft: stashDoc });
+          } else {
+            setStashedConflict(null);
+            setDraft(normalizeShotDraft(stashed.draft));
+            setBaseline(baselineOf(shot));
+            setDocDraft(stashDoc);
+            setBanner({ tone: "ok", text: "已恢复未保存草稿" });
+          }
         } else {
+          setStashedConflict(null);
           setDraft(draftFromShot(shot));
           setBaseline(baselineOf(shot));
           setDocDraft(null);
@@ -603,6 +725,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     setDocDraft(null);
     setDocTarget(null);
     setBanner(null);
+    setStashedConflict(null);
+    quotaWarnedRef.current = false;
     setSelfCheckFailed(false);
     setDanglingDialog(null);
     setLeave(null);
@@ -772,26 +896,50 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     loadSeqRef.current += 1;
     editSeqRef.current += 1;
     setLoading(false);
+    quotaWarnedRef.current = false;
     const nextShot = findShot(viewRef.current, nextId);
     if (nextShot !== null) {
       const nextStashKey = `storyboard:${projectRoot}:${nextShot.shotId}`;
-      const stashed = readHotExitStash<{ draft: ShotDraft; docDraft: { relPath: string; sha256: string; content: string } | null }>(nextStashKey);
-      setDraft(stashed ? normalizeShotDraft(stashed.draft) : draftFromShot(nextShot));
+      const stashed = readHotExitStash(nextStashKey, isStoryboardStashPayload);
+      if (stashed !== null) {
+        const diskBaseSha = computeShotStashBaseHash(nextShot);
+        const stashDoc = stashed.docDraft ?? null;
+        const isMismatch =
+          (typeof stashed.baseSha256 === "string" && stashed.baseSha256 !== diskBaseSha)
+          || hasStaleDocDraft(nextShot, stashDoc);
+        if (isMismatch) {
+          setDraft(draftFromShot(nextShot));
+          setDocDraft(null);
+          setStashedConflict({ key: nextStashKey, draft: normalizeShotDraft(stashed.draft), docDraft: stashDoc });
+          setBanner(null);
+        } else {
+          setStashedConflict(null);
+          setDraft(normalizeShotDraft(stashed.draft));
+          setDocDraft(stashDoc);
+          setBanner({ tone: "ok", text: "已恢复未保存草稿" });
+        }
+      } else {
+        setStashedConflict(null);
+        setDraft(draftFromShot(nextShot));
+        setDocDraft(null);
+        setBanner(null);
+      }
       setBaseline(baselineOf(nextShot));
-      setDocDraft(stashed?.docDraft ?? null);
       setHydratedStashKey(nextStashKey);
       setDocTarget(null);
     } else {
       setDraft(null);
       setBaseline(null);
       setDocDraft(null);
+      setStashedConflict(null);
       setHydratedStashKey(null);
       setDocTarget(null);
+      setBanner(null);
     }
     setSelfCheckFailed(false);
     setShotId(nextId);
     rememberStoryboardShot(projectRoot, nextId);
-    setPreviewCandidate(null); setCompare(null); setBanner(null);
+    setPreviewCandidate(null); setCompare(null);
     if (nextId !== null) onShotChange?.(nextId);
     setSegmentNumber(1);
     if (narrow) setLeftDrawer(false);
@@ -914,7 +1062,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
             .map((segment) => ({
               relPath: segment.relPath,
               storyboardNumber: segment.number,
-              fields: changedFields(segment, base.segments.find((entry) => entry.relPath === segment.relPath)),
+              fields: changedFields(segment, base.segments.find((entry) => isSameSegment(entry, segment))),
             }))
             .filter((segment) => Object.keys(segment.fields).length > 0),
         });
@@ -1173,13 +1321,15 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
 
   const updateSegmentField = (
     relPath: string,
+    number: number,
     field: keyof Omit<SegmentDraft, "relPath" | "number">,
     value: string | number | null,
     skipLimitDialog = false,
   ): void => {
     if (isReadOnly) return;
+    const target = { relPath, number };
     if (field === "durationSeconds" && typeof value === "number" && draft !== null && !skipLimitDialog) {
-      const currentSegment = draft.segments.find((segment) => segment.relPath === relPath);
+      const currentSegment = draft.segments.find((segment) => isSameSegment(segment, target));
       if (currentSegment !== undefined) {
         const previous = currentSegment.durationSeconds;
         const nextTotal = total.total - (previous ?? 0) + value;
@@ -1192,7 +1342,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     editSeqRef.current += 1;
     setDraft((current) => current === null ? current : {
       ...current,
-      segments: current.segments.map((segment) => segment.relPath === relPath ? { ...segment, [field]: value } : segment),
+      segments: current.segments.map((segment) => isSameSegment(segment, target) ? { ...segment, [field]: value } : segment),
     });
   };
 
@@ -1584,6 +1734,55 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           只读模式：仅可查看与复制
         </p>
       )}
+      {stashedConflict !== null && (
+        <div
+          role="status"
+          className="sb-warn-banner flex flex-wrap items-center justify-between gap-2 border-b border-[var(--diff-warn-border)] bg-[var(--diff-warn-bg)] px-3 py-1.5 text-body-sm text-[var(--diff-warn-ink)]"
+          data-testid="storyboard-stash-conflict-banner"
+        >
+          <span>磁盘文件已更新，检测到旧未保存草稿</span>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="storyboard-stash-keep-disk"
+              onClick={() => {
+                clearHotExitStash(stashedConflict.key);
+                setStashedConflict(null);
+              }}
+            >
+              保留新版
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              data-testid="storyboard-stash-restore-draft"
+              onClick={() => {
+                setDraft(stashedConflict.draft);
+                setDocDraft(stashedConflict.docDraft);
+                setStashedConflict(null);
+                setBanner({ tone: "ok", text: "已恢复未保存草稿" });
+              }}
+            >
+              恢复草稿
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="storyboard-stash-discard-draft"
+              onClick={() => {
+                clearHotExitStash(stashedConflict.key);
+                setStashedConflict(null);
+              }}
+            >
+              丢弃草稿
+            </Button>
+          </div>
+        </div>
+      )}
       {banner !== null && (
         <p role={banner.tone === "error" ? "alert" : "status"} className={cn("border-b border-[var(--wb-hairline)] px-3 py-1.5 text-body-sm", banner.tone === "error" ? "text-destructive" : "text-ink-secondary")} data-testid="storyboard-banner">
           {banner.text}
@@ -1627,8 +1826,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
             <div className="storyboard-review m3-sb-page" data-testid="storyboard-review-text">
               <div className="panel-head m3-sb-head">
                 <h2 className="panel-head__title" data-testid="storyboard-shot-title">
-                  镜头-{shotNo}
-                  {selectedShot.name.trim().length > 0 && <span className="m3-sb-head-name">{selectedShot.name}</span>}
+                  <span>{`镜头-${shotNo}`}</span>
+                  {selectedShot.name.trim().length > 0 && <UserText as="span" className="m3-sb-head-name">{selectedShot.name}</UserText>}
                 </h2>
                 {selectedShot.status !== "complete" && (
                   <span className="status-mini status-mini--warn">待处理</span>
@@ -1660,7 +1859,11 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                       <div className="cc-kv-row">
                         <span className="cc-kv-label">镜头组</span>
                         <div className="cc-kv-ctrl">
-                          <span className="m3-sb-ro-pill" title={currentShotMeta?.groupName ?? "未分组"}>{currentShotMeta?.groupName ?? "未分组"}</span>
+                          {currentShotMeta?.groupName ? (
+                            <UserText as="span" className="m3-sb-ro-pill" title={currentShotMeta.groupName}>{currentShotMeta.groupName}</UserText>
+                          ) : (
+                            <span className="m3-sb-ro-pill" title="未分组">未分组</span>
+                          )}
                         </div>
                       </div>
                       <div className="cc-kv-row cc-kv-row--top">
@@ -1692,7 +1895,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                         <div className="m3-sb-seg-row">
                           <div className="m3-sb-seg-list" role="group" aria-label="分镜段序">
                             {(currentDraft?.segments ?? segments).map((segment) => (
-                              <button key={segment.relPath} type="button" aria-label={`第 ${segment.number} 段`} aria-pressed={segment.number === segmentNumber}
+                              <button key={segmentIdentityKey(segment)} type="button" aria-label={`第 ${segment.number} 段`} aria-pressed={segment.number === segmentNumber}
                                 onClick={() => requestSegment(segment.number)} className="m3-sb-seg-pill">
                                 <span className="m3-sb-seg-no">{String(segment.number).padStart(2, "0")}</span>
                                 <span className="m3-sb-seg-dur">{segment.durationSeconds === null ? "—" : `${segment.durationSeconds}s`}</span>
@@ -1712,7 +1915,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                         </div>
                         <div className="mt-3">
                           <SegmentText
-                            key={currentSegment.relPath}
+                            key={segmentIdentityKey(currentSegment)}
                             segment={currentSegment}
                             maxSlider={maxSliderForSegment}
                             creativeLimit={creativeDurationLimit}
@@ -1721,7 +1924,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                             onRefCapsuleClick={(refId) => {
                               window.dispatchEvent(new CustomEvent("avw:markdown-ref-click", { bubbles: true, detail: { refId, href: `ref:${refId}` } }));
                             }}
-                            onChange={(field, value, skipLimitDialog) => updateSegmentField(currentSegment.relPath, field, value, skipLimitDialog)}
+                            onChange={(field, value, skipLimitDialog) => updateSegmentField(currentSegment.relPath, currentSegment.number, field, value, skipLimitDialog)}
                           />
                         </div>
                       </>
@@ -1729,6 +1932,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                   </div>
                 </section>
                 <SettingSummary
+                  projectRoot={projectRoot}
                   shotId={selectedShot.shotId}
                   references={(selectedShot.settingReferences ?? []) as ExtendedSettingRef[]}
                   categories={selectedShot.referenceCategories}
@@ -1884,40 +2088,43 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         </FocusTrapDialog>
       )}
       {candidateDialog && candidateSegment !== null && selectedShot !== null && (
-        <CandidateDialog shot={selectedShot} segment={candidateSegment} preview={previewCandidate} compare={compare}
+        <CandidateDialog projectRoot={projectRoot} shot={selectedShot} segment={candidateSegment} preview={previewCandidate} compare={compare}
           readOnly={isReadOnly}
           returnFocusRef={candidateEntryRef}
           onPreview={setPreviewCandidate} onCompare={setCompare} onSelect={(candidate) => void selectCandidate(candidate)}
           onZoom={setViewer} onClose={() => setCandidateDialog(false)} />
       )}
-      {viewer !== null && (
-        <FocusTrapDialog
-          label="查看候选大图"
-          onClose={() => setViewer(null)}
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setViewer(null);
-          }}
-          className="fixed top-[var(--app-titlebar-h,38px)] bottom-0 inset-x-0 z-[85] flex items-center justify-center bg-black/70 p-6"
-          testId="storyboard-viewer"
-        >
-          <div className="relative max-h-full max-w-full">
-            <button type="button" aria-label="关闭大图" className="icon-btn icon-btn--sm absolute -top-9 right-0 bg-[var(--wb-panel)] text-[var(--wb-ink)]" onClick={() => setViewer(null)}><X size={22} /></button>
-            {viewer.absolutePath !== undefined
-              ? <img src={mediaFileUrl(viewer.absolutePath)} alt={`候选图 v${viewer.version}c${viewer.candidate}`} className="max-h-[85vh] max-w-[90vw] object-contain" />
-              : (
-                <div className="bg-[var(--wb-panel)] rounded p-4 text-body-sm">
-                  <p>候选图文件缺失</p>
-                  <details className="mt-1 text-label-xs text-ink-muted">
-                    <summary className="cursor-pointer">技术信息</summary>
-                    <p className="mt-1 font-mono">{viewer.fileName}</p>
-                  </details>
-                </div>
-              )}
-          </div>
-        </FocusTrapDialog>
-      )}
+      {viewer !== null && (() => {
+        const viewerSrc = viewer.absolutePath ? mediaFileUrl(viewer.absolutePath, projectRoot) : "";
+        return (
+          <FocusTrapDialog
+            label="查看候选大图"
+            onClose={() => setViewer(null)}
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setViewer(null);
+            }}
+            className="fixed top-[var(--app-titlebar-h,38px)] bottom-0 inset-x-0 z-[85] flex items-center justify-center bg-black/70 p-6"
+            testId="storyboard-viewer"
+          >
+            <div className="relative max-h-full max-w-full">
+              <button type="button" aria-label="关闭大图" className="icon-btn icon-btn--sm absolute -top-9 right-0 bg-[var(--wb-panel)] text-[var(--wb-ink)]" onClick={() => setViewer(null)}><X size={22} /></button>
+              {viewerSrc.length > 0
+                ? <img src={viewerSrc} alt={`候选图 v${viewer.version}c${viewer.candidate}`} className="max-h-[85vh] max-w-[90vw] object-contain" />
+                : (
+                  <div className="bg-[var(--wb-panel)] rounded p-4 text-body-sm">
+                    <p>候选图文件缺失</p>
+                    <details className="mt-1 text-label-xs text-ink-muted">
+                      <summary className="cursor-pointer">技术信息</summary>
+                      <p className="mt-1 font-mono">{viewer.fileName}</p>
+                    </details>
+                  </div>
+                )}
+            </div>
+          </FocusTrapDialog>
+        );
+      })()}
       {referenceDialog !== null && selectedShot !== null && (
-        <ReferenceDialog state={referenceDialog} categories={selectedShot.referenceCategories} tokens={selectedShot.referenceTokens}
+        <ReferenceDialog projectRoot={projectRoot} state={referenceDialog} categories={selectedShot.referenceCategories} tokens={selectedShot.referenceTokens}
           onChange={(next) => setReferenceDialog(next)} onClose={() => setReferenceDialog(null)} />
       )}
       {materialDialog !== null && selectedShot !== null && currentSegment !== null && (
@@ -2184,7 +2391,10 @@ function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width,
                   onContextMenu={(event) => { event.preventDefault(); setMenu(`scene:${scene.sceneId}`); }}>
                   <span className="wb-tree-scene-label">
                     {sceneOpen ? <ChevronDown aria-hidden size={12} /> : <ChevronRight aria-hidden size={12} />}
-                    <span className="wb-tree-scene-title">第 {String(sceneIndex + 1).padStart(2, "0")} 场 {scene.name}</span>
+                    <span className="wb-tree-scene-title">
+                      <span>{`第 ${String(sceneIndex + 1).padStart(2, "0")} 场`}</span>{" "}
+                      <UserText>{scene.name}</UserText>
+                    </span>
                   </span>
                   <span className="wb-tree-scene-count">{sceneShotCount} 镜</span>
                 </button>
@@ -2203,7 +2413,7 @@ function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width,
                       <div className="wb-tree-group-head" onContextMenu={(event) => { event.preventDefault(); setMenu(groupKey); }}>
                         <button type="button" className="wb-tree-group-label" aria-label={`${groupOpen ? "收起组" : "展开组"} ${group.name}`} aria-expanded={groupOpen} title={group.name} onClick={() => toggle(groupKey)}>
                           {groupOpen ? <ChevronDown aria-hidden size={12} /> : <ChevronRight aria-hidden size={12} />}
-                          <span className="wb-tree-group-title m3-ellipsis">{group.name}</span>
+                          <UserText as="span" className="wb-tree-group-title m3-ellipsis">{group.name}</UserText>
                         </button>
                         <span className="wb-tree-group-count">{group.shots.length}</span>
                         <button type="button" className="icon-btn icon-btn--sm" aria-label={`组操作 ${group.name}`} title="组操作"
@@ -2222,7 +2432,7 @@ function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width,
                                 onClick={() => onSelectShot(shot.shotId)}
                                 onContextMenu={(event) => { event.preventDefault(); setMenu(`shot:${shot.shotId}`); }}>
                                 <span className="wb-tree-no">{shot.shotNumberLabel ?? String(shotOrder.get(shot.shotId) ?? 0).padStart(2, "0")}</span>
-                                <span className="wb-tree-title">{shot.name}</span>
+                                <UserText as="span" className="wb-tree-title">{shot.name}</UserText>
                                 <span className="wb-tree-meta-group">
                                   {shot.status === "pending" && <span className="wb-tree-meta wb-tree-meta--warn">待补</span>}
                                   <span className="wb-tree-meta m3-sans-num">{shotDuration}s</span>
@@ -2232,12 +2442,19 @@ function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width,
                               {active && shot.segments.length > 0 && (
                                 <div className="tree-children wb-tree-sublist">
                                   {shot.segments.map((segment) => (
-                                    <button key={segment.relPath} type="button" className="tree-row wb-tree-sub"
+                                    <button key={segmentIdentityKey(segment)} type="button" className="tree-row wb-tree-sub"
                                       aria-current={segment.number === segmentNumber ? "true" : undefined}
                                       aria-label={`第 ${segment.number} 段分镜`}
                                       onClick={() => onSelectSegment(segment.number)}>
                                       <span className="wb-tree-no">{String(segment.number).padStart(2, "0")}</span>
-                                      <span className="wb-tree-title m3-ellipsis">{[segment.fields.shotSize, segment.fields.movementType].filter((value) => value.length > 0).join(" · ") || segment.name || "未填写"}</span>
+                                      {(() => {
+                                        const segSummary = [segment.fields.shotSize, segment.fields.movementType].filter((value) => value.length > 0).join(" · ") || segment.name;
+                                        return segSummary ? (
+                                          <UserText as="span" className="wb-tree-title m3-ellipsis">{segSummary}</UserText>
+                                        ) : (
+                                          <span className="wb-tree-title m3-ellipsis">未填写</span>
+                                        );
+                                      })()}
                                       <span className="wb-tree-meta m3-sans-num">{segment.durationSeconds === null ? "—" : `${segment.durationSeconds}s`}</span>
                                     </button>
                                   ))}
@@ -2446,18 +2663,20 @@ function PresetField({ ariaLabel, value, presets, readOnly = false, onChange }: 
   );
 }
 
-function MainFrame({ candidate, keyframe, onZoom }: {
+function MainFrame({ projectRoot, candidate, keyframe, onZoom }: {
+  projectRoot: string;
   candidate: StoryboardCandidateView | null;
   keyframe: StoryboardSegmentView["keyframes"][number] | null;
   onZoom: (candidate: StoryboardCandidateView) => void;
 }) {
   const [ratio, setRatio] = useState("16 / 9");
   const emptyTitle = keyframe === null ? "无关键帧" : candidate === null ? "暂无候选图" : "文件缺失";
+  const candidateSrc = candidate?.absolutePath ? mediaFileUrl(candidate.absolutePath, projectRoot) : "";
   return (
     <div className="m3-sb-art-frame" style={{ aspectRatio: ratio }}>
-      {candidate !== null && candidate.absolutePath !== undefined ? (
+      {candidate !== null && candidateSrc.length > 0 ? (
         <button type="button" className="m3-sb-art-btn" onClick={() => onZoom(candidate)} aria-label="放大候选图">
-          <img src={mediaFileUrl(candidate.absolutePath)} alt={`关键帧候选图 v${candidate.version}c${candidate.candidate}`} className="h-full w-full object-contain"
+          <img src={candidateSrc} alt={`关键帧候选图 v${candidate.version}c${candidate.candidate}`} className="h-full w-full object-contain"
             onLoad={(event) => {
               const width = event.currentTarget.naturalWidth;
               const height = event.currentTarget.naturalHeight;
@@ -2483,9 +2702,10 @@ function referenceIcon(category: StoryboardReferenceCategory["category"]): React
 }
 
 function SettingSummary({
-  shotId, references, categories, declaredSettings, settingPickerOpen, settingBusyId, readOnly = false,
+  projectRoot, shotId, references, categories, declaredSettings, settingPickerOpen, settingBusyId, readOnly = false,
   onToggleSettingPicker, onToggleSettingBinding, onOpen, onResolveDangling,
 }: {
+  projectRoot: string;
   shotId: string;
   references: ExtendedSettingRef[];
   categories: StoryboardReferenceCategory[];
@@ -2604,9 +2824,12 @@ function SettingSummary({
                   aria-label={`本镜设定 ${reference.categoryLabel} ${reference.name}，${badgeText}`}
                   className="m3-sb-ref-main focus-visible:ring-2 focus-visible:ring-ring/70 outline-none">
                   <span className="m3-sb-ref-thumb">
-                    {reference.absolutePath !== undefined
-                      ? <img src={mediaFileUrl(reference.absolutePath)} alt={reference.name} />
-                      : <span className="m3-sb-ref-ph">{referenceIcon(reference.category)}</span>}
+                    {(() => {
+                      const refSrc = reference.absolutePath ? mediaFileUrl(reference.absolutePath, projectRoot) : "";
+                      return refSrc.length > 0
+                        ? <img src={refSrc} alt={reference.name} />
+                        : <span className="m3-sb-ref-ph">{referenceIcon(reference.category)}</span>;
+                    })()}
                   </span>
                   <span className="m3-sb-ref-text">
                     <span className="m3-sb-ref-cat">{reference.categoryLabel}</span>
@@ -2757,20 +2980,22 @@ function PreviewPanel({
                     title={`去第 2 步查看 ${item.title}`}
                     data-testid={`storyboard-direct-ref-${item.id}`}
                     onClick={() => {
-                      setSettingEntityHandoff(item.id);
-                      navigate("settings");
+                      navigate("settings", {}, { onProceed: () => setSettingEntityHandoff(item.id) });
                     }}
                   >
                     <span className="m3-sb-direct-thumb" aria-hidden="true">
-                      {item.fileFound && item.relativePath ? (
-                        <img
-                          src={mediaFileUrl(item.relativePath, projectRoot)}
-                          alt={item.title}
-                          className="m3-sb-direct-thumb__img"
-                        />
-                      ) : (
-                        <ImageIcon size={15} />
-                      )}
+                      {(() => {
+                        const thumbSrc = item.fileFound && item.relativePath ? mediaFileUrl(item.relativePath, projectRoot) : "";
+                        return thumbSrc.length > 0 ? (
+                          <img
+                            src={thumbSrc}
+                            alt={item.title}
+                            className="m3-sb-direct-thumb__img"
+                          />
+                        ) : (
+                          <ImageIcon size={15} />
+                        );
+                      })()}
                     </span>
                     <span className="m3-sb-direct-title">{item.title}</span>
                   </button>
@@ -2811,7 +3036,7 @@ function PreviewPanel({
               ))}
             </div>
             <div className="m3-sb-kf-stage">
-              <MainFrame candidate={candidate} keyframe={keyframe} onZoom={onZoom} />
+              <MainFrame projectRoot={projectRoot} candidate={candidate} keyframe={keyframe} onZoom={onZoom} />
             </div>
             <div className="m3-sb-kf-links">
               <button type="button" className="icon-btn icon-btn--sm" aria-label="去设定" title="去第 2 步世界设定"
@@ -2921,12 +3146,18 @@ function DocumentEditor({ shot, documents, docTarget, setDocTarget, value, edita
   onChange: (content: string) => void;
   onReset: () => void;
 }) {
-  const docs = [
+  const rawDocs = [
     { relPath: shot.sceneOverviewRelPath, label: "场总览" },
     { relPath: shot.groupOverviewRelPath, label: "组总览" },
     { relPath: shot.summaryRelPath, label: "镜头汇总" },
     ...shot.segments.map((segment) => ({ relPath: segment.relPath, label: `分镜 ${String(segment.number).padStart(2, "0")}` })),
   ];
+  const seenDocRelPaths = new Set<string>();
+  const docs = rawDocs.filter((doc) => {
+    if (seenDocRelPaths.has(doc.relPath)) return false;
+    seenDocRelPaths.add(doc.relPath);
+    return true;
+  });
   return (
     <div className="flex h-full min-h-0 flex-col p-3" data-testid="storyboard-document-view">
       <div className="mb-2 flex flex-wrap items-center gap-1">
@@ -2983,7 +3214,8 @@ function LeaveDialog({ over, creativeLimit = 30, target, saving, onContinue, onD
   );
 }
 
-function CandidateDialog({ shot, segment, preview, compare, readOnly = false, returnFocusRef, onPreview, onCompare, onSelect, onZoom, onClose }: {
+function CandidateDialog({ projectRoot, shot, segment, preview, compare, readOnly = false, returnFocusRef, onPreview, onCompare, onSelect, onZoom, onClose }: {
+  projectRoot: string;
   shot: StoryboardShotView; segment: SegmentViewModel;
   preview: StoryboardCandidateView | null; compare: StoryboardCandidateView | null;
   readOnly?: boolean;
@@ -3016,24 +3248,32 @@ function CandidateDialog({ shot, segment, preview, compare, readOnly = false, re
             {current !== null && (
               <div className="mb-2 flex gap-2">
                 <div className="bg-[var(--wb-stage)] flex min-h-[180px] flex-1 items-center justify-center overflow-hidden rounded-md">
-                  {current.absolutePath !== undefined
-                    ? <img src={mediaFileUrl(current.absolutePath)} alt={`候选图 v${current.version}c${current.candidate}`} className="max-h-[42vh] w-full object-contain" />
-                    : <p className="text-ink-muted p-3 text-body-sm">候选图文件读取失败</p>}
+                  {(() => {
+                    const currentSrc = current.absolutePath ? mediaFileUrl(current.absolutePath, projectRoot) : "";
+                    return currentSrc.length > 0
+                      ? <img src={currentSrc} alt={`候选图 v${current.version}c${current.candidate}`} className="max-h-[42vh] w-full object-contain" />
+                      : <p className="text-ink-muted p-3 text-body-sm">候选图文件读取失败</p>;
+                  })()}
                 </div>
                 {compare !== null && (
                   <div className="bg-[var(--wb-stage)] flex min-h-[180px] flex-1 items-center justify-center overflow-hidden rounded-md">
-                    {compare.absolutePath !== undefined
-                      ? <img src={mediaFileUrl(compare.absolutePath)} alt={`对照：v${compare.version}c${compare.candidate}`} className="max-h-[42vh] w-full object-contain" />
-                      : <p className="text-ink-muted p-3 text-body-sm">对照文件读取不到。</p>}
+                    {(() => {
+                      const compareSrc = compare.absolutePath ? mediaFileUrl(compare.absolutePath, projectRoot) : "";
+                      return compareSrc.length > 0
+                        ? <img src={compareSrc} alt={`对照：v${compare.version}c${compare.candidate}`} className="max-h-[42vh] w-full object-contain" />
+                        : <p className="text-ink-muted p-3 text-body-sm">对照文件读取不到。</p>;
+                    })()}
                   </div>
                 )}
               </div>
             )}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {candidates.map((candidate) => (
+              {candidates.map((candidate) => {
+                const candidateSrc = candidate.absolutePath ? mediaFileUrl(candidate.absolutePath, projectRoot) : "";
+                return (
                 <div key={`${candidate.identityKey}-${candidate.version}-${candidate.candidate}`} className="rounded-md bg-[var(--wb-panel-2)] p-1.5">
                   <button type="button" className="bg-surface-container-low block aspect-video w-full overflow-hidden rounded" onClick={() => onPreview(candidate)} aria-label={`预览候选 v${candidate.version}c${candidate.candidate}`}>
-                    {candidate.absolutePath !== undefined ? <img src={mediaFileUrl(candidate.absolutePath)} alt={`候选图 v${candidate.version}c${candidate.candidate}`} className="h-full w-full object-cover" /> : <span className="text-ink-muted grid h-full place-items-center text-label-xs">文件缺失</span>}
+                    {candidateSrc.length > 0 ? <img src={candidateSrc} alt={`候选图 v${candidate.version}c${candidate.candidate}`} className="h-full w-full object-cover" /> : <span className="text-ink-muted grid h-full place-items-center text-label-xs">文件缺失</span>}
                   </button>
                   <div className="mt-1 flex items-center justify-between gap-1">
                     <label className="text-label-xs flex items-center gap-1"><input type="checkbox" aria-label={`对照候选 v${candidate.version}c${candidate.candidate}`} checked={compare === candidate} onChange={(event) => onCompare(event.target.checked ? candidate : null)} />对照</label>
@@ -3044,7 +3284,8 @@ function CandidateDialog({ shot, segment, preview, compare, readOnly = false, re
                     放大
                   </Button>
                 </div>
-              ))}
+                );
+              })}
             </div>
             {current !== null && (
               <div className="mt-3 flex items-center gap-2">
@@ -3067,7 +3308,8 @@ function CandidateDialog({ shot, segment, preview, compare, readOnly = false, re
   );
 }
 
-function ReferenceDialog({ state, categories, tokens, onChange, onClose }: {
+function ReferenceDialog({ projectRoot, state, categories, tokens, onChange, onClose }: {
+  projectRoot: string;
   state: { category: StoryboardReferenceCategory["category"] | "all"; item: StoryboardReferenceItem | null };
   categories: StoryboardReferenceCategory[];
   tokens: string[];
@@ -3098,19 +3340,27 @@ function ReferenceDialog({ state, categories, tokens, onChange, onClose }: {
             </div>
             {items.length === 0 ? <p className="text-ink-secondary text-body-sm">暂无参考图</p> : (
               <div className="grid gap-2 sm:grid-cols-3">
-                {items.map((item) => (
+                {items.map((item) => {
+                  const itemSrc = item.absolutePath ? mediaFileUrl(item.absolutePath, projectRoot) : "";
+                  return (
                   <button key={item.identityKey} type="button" onClick={() => onChange({ category: state.category, item })} className="bg-[var(--wb-panel-2)] hover:bg-[var(--wb-hover)] rounded-md p-2 text-left">
-                    {item.absolutePath !== undefined ? <img src={mediaFileUrl(item.absolutePath)} alt={item.displayName} className="mb-1 aspect-video w-full rounded object-cover" /> : <span className="bg-surface-container-low mb-1 grid aspect-video w-full place-items-center rounded text-label-xs">无缩略图</span>}
+                    {itemSrc.length > 0 ? <img src={itemSrc} alt={item.displayName} className="mb-1 aspect-video w-full rounded object-cover" /> : <span className="bg-surface-container-low mb-1 grid aspect-video w-full place-items-center rounded text-label-xs">无缩略图</span>}
                     <span className="block truncate text-body-sm">{item.displayName}</span>
                     <span className="text-ink-muted block text-label-xs">{item.matched ? "本镜引用" : "项目素材"} · v{item.version}c{item.candidate}</span>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </>
         ) : (
           <div className="max-w-[420px]">
-            {state.item.absolutePath !== undefined ? <img src={mediaFileUrl(state.item.absolutePath)} alt={state.item.displayName} className="mb-2 w-full rounded object-contain" /> : <p className="text-ink-muted mb-2 text-body-sm">图片缺失</p>}
+            {(() => {
+              const detailSrc = state.item.absolutePath ? mediaFileUrl(state.item.absolutePath, projectRoot) : "";
+              return detailSrc.length > 0
+                ? <img src={detailSrc} alt={state.item.displayName} className="mb-2 w-full rounded object-contain" />
+                : <p className="text-ink-muted mb-2 text-body-sm">图片缺失</p>;
+            })()}
             <p className="text-body-md font-medium">{state.item.displayName}</p>
             <p className="text-ink-muted text-label-xs">{state.item.categoryLabel} · v{state.item.version}c{state.item.candidate}{state.item.matched ? " · 本镜引用" : ""}</p>
             <details className="mt-2">

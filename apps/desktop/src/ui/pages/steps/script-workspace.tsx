@@ -26,6 +26,7 @@ import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { Button } from "../../components/ui/button.js";
 import { MarkdownView } from "../../components/ui/markdown-view.js";
 import { useMarkdownRefPulse } from "../../components/ui/ref-pulse.js";
+import { UserText } from "../../components/user-text.js";
 import type { DocumentLoader, WorkspaceDocument } from "../../components/workspace/document-source.js";
 import {
   eventMatchesWorkspacePaths,
@@ -2341,7 +2342,7 @@ function ScriptReviewBody({
             {parsed.logline !== null && (
               <div className="planning-script__logline" data-read-key="line-logline">
                 <b>一句话故事</b>
-                <p>{parsed.logline}</p>
+                <UserText as="p">{parsed.logline}</UserText>
               </div>
             )}
           </>
@@ -2370,11 +2371,11 @@ function ScriptReviewBody({
                 <button type="button" className="planning-scene__toggle" data-testid="script-scene-toggle" aria-expanded={isOpen} aria-controls={`scene-body-${scene.anchor}`}
                   aria-label={`第 ${scene.number} 场 ${scene.place}`} onClick={() => onToggle(scene.anchor)}>
                   <span className="planning-scene__index" aria-hidden="true">{String(scene.number).padStart(2, "0")}</span>
-                  <span className="planning-scene__place">{scene.place}</span>
+                  <UserText as="span" className="planning-scene__place">{scene.place}</UserText>
                 </button>
               </h2>
               <p className="planning-scene__context">
-                {[scene.setting, scene.time].filter((value): value is string => value !== null && value.length > 0).map((value) => <span key={value}>{value}</span>)}
+                {[scene.setting, scene.time].filter((value): value is string => value !== null && value.length > 0).map((value) => <UserText as="span" key={value}>{value}</UserText>)}
               </p>
               <div className="planning-scene__actions">
                 <button type="button" className="icon-btn icon-btn--sm planning-scene__edit-btn" data-testid="script-scene-inline-edit"
@@ -2418,12 +2419,12 @@ function ScriptReviewBody({
                     <span className="planning-dialogue-group__mark" aria-hidden="true">“</span>
                     {block.dialogues.map((paragraph) => (
                       <p key={paragraph.key} className="planning-dialogue" data-read-key={paragraph.key} data-testid="script-dialogue">
-                        <b className="planning-dialogue__speaker">{paragraph.speaker}</b><span className="planning-dialogue__colon">：</span><span className="planning-dialogue__speech">{paragraph.speech}</span>
+                        <UserText as="strong" className="planning-dialogue__speaker">{paragraph.speaker}</UserText><span className="planning-dialogue__colon">：</span><UserText as="span" className="planning-dialogue__speech">{paragraph.speech}</UserText>
                       </p>
                     ))}
                   </div>
                 ) : (
-                  <p key={block.key} className="planning-scene__text" data-read-key={block.key} data-testid="script-scene-text">{block.paragraph.text}</p>
+                  <UserText as="p" key={block.key} className="planning-scene__text" data-read-key={block.key} data-testid="script-scene-text">{block.paragraph.text}</UserText>
                 ))
               )}
             </div>
@@ -2433,7 +2434,7 @@ function ScriptReviewBody({
       <div className="planning-script__foot" data-read-key="line-source">
         <details className="text-[11px] text-ink-muted">
           <summary className="cursor-pointer">文件来源</summary>
-          <span className="font-mono">{document.relPath}</span>
+          <UserText as="span" className="font-mono">{document.relPath}</UserText>
         </details>
       </div>
     </div>
