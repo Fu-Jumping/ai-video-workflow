@@ -19,6 +19,23 @@ import { CliUserError } from "../cli-errors.js";
 const execFileAsync = promisify(execFile);
 const UNSAFE_CMD_LINE_CHARS = /[\u0000\r\n]/u;
 export const DEFAULT_LOCAL_LIBTV_TIMEOUT_MS = 300_000;
+export const DEFAULT_LIBTV_ACCOUNT_BASE_URL = "https://api2.liblib.art";
+export const DEFAULT_LIBTV_CANVAS_BASE_URL = "https://api.liblib.tv";
+
+export function assertSafeExternalCliArg(value: string, label: string): string {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  if (trimmed.length === 0) {
+    throw new CliUserError(`传递给外部 libtv CLI 的 ${label} 不能为空。`, undefined, "invalid-libtv-cli-arg");
+  }
+  if (trimmed.startsWith("-")) {
+    throw new CliUserError(
+      `传递给外部 libtv CLI 的 ${label} 不能以 "-" 开头（避免被解析为命令行选项）：${trimmed}`,
+      undefined,
+      "invalid-libtv-cli-arg"
+    );
+  }
+  return trimmed;
+}
 
 export const STRUCTURAL_PARAM_KEYS = new Set([
   "model",
@@ -109,7 +126,7 @@ function escapeCmdMetacharacters(token: string): string {
 export async function execLocalLibtvBinary(
   binary: string,
   args: readonly string[],
-  options: { cwd?: string; timeoutMs?: number } = {}
+  options: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}
 ): Promise<{ stdout: string; stderr: string }> {
   if (UNSAFE_CMD_LINE_CHARS.test(binary)) {
     throw new CliUserError("本地 libtv 可执行文件路径包含非法换行或空字符。");
@@ -123,6 +140,7 @@ export async function execLocalLibtvBinary(
   const baseOptions = {
     ...(options.cwd ? { cwd: options.cwd } : {}),
     ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+    ...(options.env ? { env: options.env } : {}),
     windowsHide: true
   };
 
@@ -612,8 +630,8 @@ export class HttpLibTvBackend implements LibTvBackend {
         },
         params: mergedParams,
         prompt,
-        x: summary?.position?.x,
-        y: summary?.position?.y,
+        x: input.x ?? summary?.position?.x,
+        y: input.y ?? summary?.position?.y,
         parentKey: "",
         left: leftForRecord,
         leftUrls
@@ -713,6 +731,13 @@ export class HttpLibTvBackend implements LibTvBackend {
   }
 
   async createGroup(input: LibTvCreateGroupInput): Promise<LibTvProjectNodeSummary> {
+    if (input.run) {
+      throw new CliUserError(
+        "HttpLibTvBackend 暂不支持 `libtv group create --run` 整组自动生成（缺少官方整组执行 HTTP 契约）；请先不带 `-r` 创建分组，再对需要生成的节点执行 `libtv apply --allow-generation` 或 `libtv node <节点> -r --allow-generation`。",
+        undefined,
+        "libtv-group-run-unsupported"
+      );
+    }
     const groupKey = randomUUID();
     const nodesCreate = [
       buildNodeRecord({
@@ -878,16 +903,37 @@ export class HttpLibTvBackend implements LibTvBackend {
   async uploadAsset(input: LibTvUploadInput): Promise<LibTvUploadResult> {
     // TODO: Replace with a pure HTTP OSS presign upload when the bridge contract is available.
     // For now, fall back to the locally installed official `libtv` CLI so `upload` is usable.
+    const safeNodeName = assertSafeExternalCliArg(input.nodeName, "节点名称");
+    const safeProjectUuid = assertSafeExternalCliArg(input.projectUuid, "项目 UUID");
+    const safeGroupNodeKey =
+      input.groupNodeKey !== undefined ? assertSafeExternalCliArg(input.groupNodeKey, "分组 ID") : undefined;
+    const safeKind = input.kind ? assertSafeExternalCliArg(input.kind, "媒体类型") : undefined;
+    const resolvedFilePath = path.resolve(input.filePath);
     const binary = await this.ensureLibtvBinary();
+    const hasCustomBaseUrl =
+      this.client.accountBaseUrl !== DEFAULT_LIBTV_ACCOUNT_BASE_URL ||
+      this.client.canvasBaseUrl !== DEFAULT_LIBTV_CANVAS_BASE_URL;
+    const childEnv: NodeJS.ProcessEnv | undefined = hasCustomBaseUrl
+      ? {
+          ...process.env,
+          LIBTV_API_BASE_URL: this.client.accountBaseUrl,
+          LIBTV_CANVAS_API_BASE_URL: this.client.canvasBaseUrl
+        }
+      : undefined;
+    if (hasCustomBaseUrl) {
+      console.error(
+        `[libtv] 警告：当前配置了自定义 API 地址（account=${this.client.accountBaseUrl}, canvas=${this.client.canvasBaseUrl}），已通过环境变量透传，但外部 libtv CLI 可能忽略自定义 --base-url 并连接默认地址。`
+      );
+    }
     const args = [
       "upload",
-      input.nodeName,
+      safeNodeName,
       "--project",
-      input.projectUuid,
+      safeProjectUuid,
       "-f",
-      input.filePath,
-      ...(input.groupNodeKey ? ["-g", input.groupNodeKey] : []),
-      ...(input.kind ? ["-t", input.kind] : []),
+      resolvedFilePath,
+      ...(safeGroupNodeKey ? ["-g", safeGroupNodeKey] : []),
+      ...(safeKind ? ["-t", safeKind] : []),
       "--x",
       String(input.x ?? 0),
       "--y",
@@ -895,7 +941,8 @@ export class HttpLibTvBackend implements LibTvBackend {
     ];
     const { stdout } = await execLocalLibtvBinary(binary, args, {
       cwd: process.cwd(),
-      timeoutMs: this.localBinaryTimeoutMs
+      timeoutMs: this.localBinaryTimeoutMs,
+      ...(childEnv ? { env: childEnv } : {})
     });
     try {
       return JSON.parse(stdout) as LibTvUploadResult;

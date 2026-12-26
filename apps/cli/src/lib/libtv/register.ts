@@ -16,7 +16,15 @@ import {
   writeLibTvCredentials
 } from "./credentials.js";
 import { LibTvApiClient } from "./api.js";
-import { DEFAULT_LOCAL_LIBTV_TIMEOUT_MS, execLocalLibtvBinary, HttpLibTvBackend, requireLocalLibtvBinary } from "./http-backend.js";
+import {
+  assertSafeExternalCliArg,
+  DEFAULT_LIBTV_ACCOUNT_BASE_URL,
+  DEFAULT_LIBTV_CANVAS_BASE_URL,
+  DEFAULT_LOCAL_LIBTV_TIMEOUT_MS,
+  execLocalLibtvBinary,
+  HttpLibTvBackend,
+  requireLocalLibtvBinary
+} from "./http-backend.js";
 import { MockLibTvBackend } from "./mock-backend.js";
 import type { LibTvBackend } from "./backend.js";
 import { readBinding, resolveProjectRoot, writeBinding, clearBinding, writeGroupBinding, clearGroupBinding, writeWorkspaceBinding, clearWorkspaceBinding } from "./project-binding.js";
@@ -104,6 +112,93 @@ export function validateLibTvLoginWebUrl(rawUrl: string): URL {
     throw new CliUserError("LibTV 登录地址规范化后仍包含非法字符，已拒绝打开。");
   }
   return parsed;
+}
+
+const DEFAULT_LIBTV_LOGIN_WEB_ORIGIN = "https://www.liblib.tv";
+const SAFE_LOGIN_WEB_PATH_PATTERN = /^\/(?![/\\])/u;
+
+export function resolveLibTvLoginWebUrl(env: NodeJS.ProcessEnv = process.env): URL {
+  if (env.LIBTV_LOGIN_WEB_URL !== undefined) {
+    return validateLibTvLoginWebUrl(env.LIBTV_LOGIN_WEB_URL);
+  }
+  const rawPath = env.LIBTV_LOGIN_WEB_PATH ?? "/zh";
+  if (typeof rawPath !== "string" || rawPath.length === 0) {
+    throw new CliUserError(
+      "环境变量 LIBTV_LOGIN_WEB_PATH 不能为空，必须是以单个 / 开头的站内路径（例如 /zh）。",
+      undefined,
+      "invalid-login-web-path"
+    );
+  }
+  if (LOGIN_URL_CONTROL_OR_QUOTE_PATTERN.test(rawPath) || !SAFE_LOGIN_WEB_PATH_PATTERN.test(rawPath)) {
+    throw new CliUserError(
+      `环境变量 LIBTV_LOGIN_WEB_PATH 格式无效（必须以单个 / 开头，且禁止 //、反斜杠、引号或控制字符）：${rawPath}`,
+      undefined,
+      "invalid-login-web-path"
+    );
+  }
+  let resolved: URL;
+  try {
+    resolved = new URL(rawPath, DEFAULT_LIBTV_LOGIN_WEB_ORIGIN);
+  } catch {
+    throw new CliUserError(
+      `环境变量 LIBTV_LOGIN_WEB_PATH 无法解析为有效路径：${rawPath}`,
+      undefined,
+      "invalid-login-web-path"
+    );
+  }
+  if (
+    resolved.origin !== DEFAULT_LIBTV_LOGIN_WEB_ORIGIN ||
+    resolved.hostname !== "www.liblib.tv" ||
+    resolved.port !== "" ||
+    resolved.username !== "" ||
+    resolved.password !== ""
+  ) {
+    throw new CliUserError(
+      `环境变量 LIBTV_LOGIN_WEB_PATH 越出官方登录域名 ${DEFAULT_LIBTV_LOGIN_WEB_ORIGIN}，已拒绝。`,
+      undefined,
+      "invalid-login-web-path"
+    );
+  }
+  return validateLibTvLoginWebUrl(resolved.toString());
+}
+
+const SENSITIVE_LOGIN_KEY_PATTERN =
+  /token|secret|cookie|session|auth|password|passwd|credential|jwt|api[_-]?key|set[-_]?cookie/iu;
+const BARE_JWT_IN_LOGIN_PATTERN =
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])/gu;
+const BARE_BEARER_IN_LOGIN_PATTERN = /\b(Bearer)\s+\S+/giu;
+const BARE_SK_IN_LOGIN_PATTERN = /(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/gu;
+
+function redactSensitiveLoginString(value: string): string {
+  return value
+    .replace(BARE_JWT_IN_LOGIN_PATTERN, "[REDACTED]")
+    .replace(BARE_BEARER_IN_LOGIN_PATTERN, "$1 [REDACTED]")
+    .replace(BARE_SK_IN_LOGIN_PATTERN, "[REDACTED]");
+}
+
+export function redactSensitiveLoginPayload(
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+  depth = 0
+): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return redactSensitiveLoginString(value);
+  if (typeof value !== "object") return value;
+  if (depth >= 8) return "[TRUNCATED]";
+  if (seen.has(value)) return "[CIRCULAR]";
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitiveLoginPayload(item, seen, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (SENSITIVE_LOGIN_KEY_PATTERN.test(key)) {
+      out[key] = entry === null || entry === undefined ? entry : "[REDACTED]";
+    } else {
+      out[key] = redactSensitiveLoginPayload(entry, seen, depth + 1);
+    }
+  }
+  return out;
 }
 
 export function buildLibTvLoginBrowserCommand(
@@ -439,13 +534,17 @@ function isExplicitNonInteractive(command: Command): boolean {
 
 function extractToken(result: unknown): string | undefined {
   if (typeof result !== "object" || result === null) return undefined;
+  const pickNonEmpty = (candidate: unknown): string | undefined => {
+    if (typeof candidate !== "string") return undefined;
+    const trimmed = candidate.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  };
   const record = result as Record<string, unknown>;
-  if (typeof record.token === "string") return record.token;
-  if (typeof record.usertoken === "string") return record.usertoken;
+  const direct = pickNonEmpty(record.token) ?? pickNonEmpty(record.usertoken);
+  if (direct) return direct;
   if (record.data && typeof record.data === "object") {
     const data = record.data as Record<string, unknown>;
-    if (typeof data.token === "string") return data.token;
-    if (typeof data.usertoken === "string") return data.usertoken;
+    return pickNonEmpty(data.token) ?? pickNonEmpty(data.usertoken);
   }
   return undefined;
 }
@@ -501,8 +600,7 @@ export function registerLibTvCommands(program: Command): void {
         );
       }
       const timeoutMs = timeoutSeconds * 1000;
-      const rawBaseUrl = process.env.LIBTV_LOGIN_WEB_URL ?? `https://www.liblib.tv${process.env.LIBTV_LOGIN_WEB_PATH ?? "/zh"}`;
-      validateLibTvLoginWebUrl(rawBaseUrl);
+      const baseLoginUrl = resolveLibTvLoginWebUrl();
       const callbackNonce = randomBytes(16).toString("hex");
       const expectedCallbackPath = `/callback/${callbackNonce}`;
       const server = http.createServer();
@@ -645,7 +743,7 @@ export function registerLibTvCommands(program: Command): void {
             const address = server.address();
             const port = typeof address === "object" && address !== null ? address.port : 0;
             expectedPort = port;
-            const parsedUrl = validateLibTvLoginWebUrl(rawBaseUrl);
+            const parsedUrl = validateLibTvLoginWebUrl(baseLoginUrl.toString());
             parsedUrl.searchParams.set("callback_url", `http://127.0.0.1:${port}${expectedCallbackPath}`);
             const loginUrl = parsedUrl.toString();
             console.error(`在浏览器中打开以下链接完成登录（成功后会自动回调本机并结束本命令）：
@@ -688,7 +786,18 @@ ${loginUrl}
         const credsPath = await writeLibTvCredentials(token);
         console.log(JSON.stringify({ ok: true, credentialsPath: credsPath }, null, 2));
       } else {
-        console.log(JSON.stringify(result, null, 2));
+        console.log(
+          JSON.stringify(
+            {
+              ok: false,
+              error: "未能从手机登录响应中识别有效凭据（敏感字段已脱敏）。",
+              response: redactSensitiveLoginPayload(result)
+            },
+            null,
+            2
+          )
+        );
+        process.exitCode = 1;
       }
     }, libtvActionOptions(command)));
 
@@ -1116,8 +1225,8 @@ ${loginUrl}
     .option("--left-rm <node>", "入边（移除），可重复", collect, [])
     .option("--right-add <node>", "出边（追加），可重复", collect, [])
     .option("--right-rm <node>", "出边（移除），可重复", collect, [])
-    .option("--x <n>", "画布 X", "0")
-    .option("--y <n>", "画布 Y", "0")
+    .option("--x <n>", "画布 X")
+    .option("--y <n>", "画布 Y")
     .option("--stdin", "显式从 stdin 读取 NDJSON 作为左侧引用节点（默认不读取 stdin）", false)
     .option("-r, --run", "主流程成功后触发生成一次", false)
     .option("--allow-generation", "显式允许触发生成（-r/--run 会触发生成）", false)
@@ -1132,7 +1241,20 @@ ${loginUrl}
         console.log("node 帮助：libtv node [node] [options]；子命令 list/create/delete");
         return;
       }
-      const hasWrites = options.prompt || options.name || options.run === true || options.set.length || options.update.length || options.leftAdd.length || options.leftRm?.length || options.rightAdd.length || options.rightRm?.length;
+      const nextX = options.x !== undefined ? parseFiniteNumberOption(options.x, "--x") : undefined;
+      const nextY = options.y !== undefined ? parseFiniteNumberOption(options.y, "--y") : undefined;
+      const hasWrites =
+        options.prompt ||
+        options.name ||
+        options.run === true ||
+        options.set.length ||
+        options.update.length ||
+        options.leftAdd.length ||
+        options.leftRm?.length ||
+        options.rightAdd.length ||
+        options.rightRm?.length ||
+        nextX !== undefined ||
+        nextY !== undefined;
       const stdinKeys = options.stdin === true ? await readStdinNodeKeys() : [];
       if (!hasWrites && stdinKeys.length === 0) {
         const detail = await backend.getNode(projectUuid, ref);
@@ -1187,6 +1309,8 @@ ${loginUrl}
         leftRemove: leftRemoveResolved,
         rightAdd: rightAddResolved,
         rightRemove: rightRemoveResolved,
+        ...(nextX !== undefined ? { x: nextX } : {}),
+        ...(nextY !== undefined ? { y: nextY } : {}),
         run: options.run === true
       });
       console.log(JSON.stringify(result, null, 2));
@@ -1237,7 +1361,8 @@ ${loginUrl}
     .option("-r, --run", "创建成功后整组生成一次", false)
     .option("--allow-generation", "显式允许触发生成（-r/--run 会触发生成）", false)
     .action((name, options, command) => runCliAction(async () => {
-      if (getOption(command, "run") === true && getOption(command, "allowGeneration") !== true) {
+      const shouldRun = getOption(command, "run") === true;
+      if (shouldRun && getOption(command, "allowGeneration") !== true) {
         throw new Error("整组触发生成会消耗真实额度，必须显式传入 --allow-generation");
       }
       const backend = await backendWithCredentials(command);
@@ -1261,7 +1386,7 @@ ${loginUrl}
         name,
         parentGroupNodeKey,
         nodeKeys: resolvedNodeKeys,
-        run: options.run === true
+        run: shouldRun
       });
       console.log(JSON.stringify(created, null, 2));
     }, libtvActionOptions(command)));
@@ -1354,7 +1479,28 @@ ${loginUrl}
       const backend = await backendWithCredentials(command);
       const projectUuid = options.project ?? (await readBinding(process.cwd()))?.projectUuid;
       if (!projectUuid) throw new Error("缺少项目：请使用 -p/--project 或先 libtv project use");
-      const node = await backend.getNode(projectUuid, options.node);
+      let node: Awaited<ReturnType<LibTvBackend["getNode"]>>;
+      if (options.group) {
+        const groups = await backend.listGroups(projectUuid);
+        const matchedGroup =
+          groups.find((item) => item.id === options.group) ??
+          groups.find((item) => item.name === options.group);
+        if (!matchedGroup) {
+          throw new CliUserError(`未找到分组: ${options.group}`);
+        }
+        const scopedNodes = (await backend.listNodes(projectUuid, matchedGroup.id)).filter(
+          (candidate) => candidate.id !== matchedGroup.id
+        );
+        const matchedNode =
+          scopedNodes.find((candidate) => candidate.id === options.node) ??
+          scopedNodes.find((candidate) => candidate.name === options.node);
+        if (!matchedNode) {
+          throw new CliUserError(`分组 ${options.group} 中未找到节点: ${options.node}`);
+        }
+        node = await backend.getNode(projectUuid, matchedNode.id);
+      } else {
+        node = await backend.getNode(projectUuid, options.node);
+      }
       if (!node) throw new Error(`未找到节点: ${options.node}`);
       const urls = (node.data?.url ?? []) as string[];
       if (urls.length === 0) {
@@ -1364,20 +1510,41 @@ ${loginUrl}
       await fs.ensureDir(outputDir);
       const isMock = getAncestorOption(command, "mock") === true;
       if (!isMock && (options.withoutAiWatermark || options.vip || urls.length > 1)) {
+        const safeNodeKey = assertSafeExternalCliArg(node.nodeKey, "节点 ID");
+        const safeProjectUuid = assertSafeExternalCliArg(projectUuid, "项目 UUID");
         const binary = await ensureLocalLibtvBinary();
+        const cliBaseUrl = getAncestorOption(command, "baseUrl") as string | undefined;
+        const effectiveAccountBase = cliBaseUrl ?? process.env.LIBTV_API_BASE_URL ?? DEFAULT_LIBTV_ACCOUNT_BASE_URL;
+        const effectiveCanvasBase = process.env.LIBTV_CANVAS_API_BASE_URL ?? DEFAULT_LIBTV_CANVAS_BASE_URL;
+        const hasCustomBaseUrl =
+          effectiveAccountBase.replace(/\/+$/u, "") !== DEFAULT_LIBTV_ACCOUNT_BASE_URL ||
+          effectiveCanvasBase.replace(/\/+$/u, "") !== DEFAULT_LIBTV_CANVAS_BASE_URL;
+        const childEnv: NodeJS.ProcessEnv | undefined = hasCustomBaseUrl
+          ? {
+              ...process.env,
+              LIBTV_API_BASE_URL: effectiveAccountBase,
+              LIBTV_CANVAS_API_BASE_URL: effectiveCanvasBase
+            }
+          : undefined;
+        if (hasCustomBaseUrl) {
+          console.error(
+            `[libtv] 警告：当前配置了自定义 API 地址（account=${effectiveAccountBase}, canvas=${effectiveCanvasBase}），已通过环境变量透传，但外部 libtv CLI 可能忽略自定义 --base-url 并连接默认地址。`
+          );
+        }
         const args = [
           "download",
           "-n",
-          node.nodeKey,
+          safeNodeKey,
           "-p",
-          projectUuid,
+          safeProjectUuid,
           "-o",
           outputDir,
           ...(options.withoutAiWatermark ? ["--without-ai-watermark"] : []),
           ...(options.vip ? ["--vip"] : [])
         ];
         const { stdout } = await execLocalLibtvBinary(binary, args, {
-          timeoutMs: DEFAULT_LOCAL_LIBTV_TIMEOUT_MS
+          timeoutMs: DEFAULT_LOCAL_LIBTV_TIMEOUT_MS,
+          ...(childEnv ? { env: childEnv } : {})
         });
         console.log(stdout.trim());
         return;

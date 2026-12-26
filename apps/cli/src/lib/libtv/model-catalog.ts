@@ -12200,8 +12200,14 @@ export function buildNormalizedParams(
   }
 
   const validCounts = Array.isArray(model.counts) && model.counts.length > 0 ? model.counts : [1];
-  const rawCount = Number(rawValues?.count);
-  out.count = validCounts.includes(rawCount)
+  const rawCountInput = rawValues?.count;
+  const isCountMissing =
+    rawCountInput === undefined ||
+    rawCountInput === null ||
+    typeof rawCountInput === "boolean" ||
+    (typeof rawCountInput === "string" && rawCountInput.trim() === "");
+  const rawCount = isCountMissing ? Number.NaN : Number(rawCountInput);
+  out.count = Number.isInteger(rawCount) && validCounts.includes(rawCount)
     ? rawCount
     : model.fixedCount
       ? validCounts[0]
@@ -12435,6 +12441,19 @@ export function validateModelSettings(
   if (!model) {
     return { valid: false, reason: "未知模型 " + modelKey };
   }
+  return validateModelSettingsForModel(model, modeType, settings, refCounts);
+}
+
+/**
+ * 针对显式传入的 CatalogModel 执行参数与参考数量校验（便于目录单测与合成规则回归验证）。
+ */
+export function validateModelSettingsForModel(
+  model: CatalogModel,
+  modeType: string | undefined,
+  settings: Record<string, unknown>,
+  refCounts?: ModelRefCounts
+): ModelValidationResult {
+  const modelKey = model.key;
 
   if (modeType !== undefined && model.supportedModes.length > 0 && !model.supportedModes.includes(modeType)) {
     return { valid: false, reason: modelKey + " 不支持模式 " + modeType };
@@ -12605,18 +12624,31 @@ export function validateModelSettings(
     }
   }
 
-  if (settings.count !== undefined && !model.counts.includes(Number(settings.count))) {
-    return { valid: false, reason: modelKey + " 的输出数量不合法" };
+  let validatedCount: number | undefined;
+  if (settings.count !== undefined) {
+    if (
+      settings.count === null ||
+      typeof settings.count === "boolean" ||
+      (typeof settings.count === "string" && settings.count.trim() === "")
+    ) {
+      return { valid: false, reason: modelKey + " 的输出数量不合法" };
+    }
+    const numericCount = Number(settings.count);
+    if (!Number.isInteger(numericCount) || !model.counts.includes(numericCount)) {
+      return { valid: false, reason: modelKey + " 的输出数量不合法" };
+    }
+    validatedCount = numericCount;
   }
-  if (model.key === "kling-image-4.0" && settings.result_type === "series" && Number(settings.count ?? 1) < 2) {
+  if (model.key === "kling-image-4.0" && settings.result_type === "series" && (validatedCount ?? 1) < 2) {
     return { valid: false, reason: "Kling 组图模式至少要 2 张" };
   }
-  if (model.fixedCount && settings.count !== undefined && Number(settings.count) !== model.counts[0]) {
+  if (model.fixedCount && validatedCount !== undefined && validatedCount !== model.counts[0]) {
     return { valid: false, reason: modelKey + " 固定输出 " + String(model.counts[0]) + " 张，不接受别的张数" };
   }
 
+  const hasVideoRef = (refCounts?.videoCount ?? 0) > 0;
   const ruleEval = evaluateSettingsRules(model, effectiveMode, settings, {
-    hasVideoRef: (refCounts?.videoCount ?? 0) > 0
+    hasVideoRef
   });
   for (const [field, disabledSet] of Object.entries(ruleEval.disabledValues)) {
     const supplied = settings[field];
@@ -12654,6 +12686,9 @@ export function validateModelSettings(
   }
   for (const rule of model.settingsRules ?? []) {
     if (Array.isArray(rule.forModeTypes) && rule.forModeTypes.length > 0 && !rule.forModeTypes.includes(effectiveMode)) {
+      continue;
+    }
+    if (rule.inputWhen?.videoList === "notEmpty" && !hasVideoRef) {
       continue;
     }
     if (Array.isArray(rule.conflict) && rule.conflict.length === 2) {

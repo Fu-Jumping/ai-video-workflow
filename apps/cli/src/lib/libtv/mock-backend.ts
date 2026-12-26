@@ -253,8 +253,22 @@ export class MockLibTvBackend implements LibTvBackend {
     this.projectMetas.delete(projectUuid);
   }
 
-  async listNodes(projectUuid: string, _groupNodeKey?: string): Promise<LibTvProjectNodeSummary[]> {
-    return (await this.getProjectDetail(projectUuid)).nodes;
+  async listNodes(projectUuid: string, groupNodeKey?: string): Promise<LibTvProjectNodeSummary[]> {
+    const detail = await this.getProjectDetail(projectUuid);
+    if (!groupNodeKey) {
+      return detail.nodes;
+    }
+    const group = detail.nodes.find((node) => node.id === groupNodeKey || node.name === groupNodeKey);
+    const allowed = new Set<string>([group?.id ?? groupNodeKey]);
+    for (const edge of detail.edges) {
+      if (edge.source === group?.id || edge.source === groupNodeKey) {
+        allowed.add(edge.target);
+      }
+      if (edge.target === group?.id || edge.target === groupNodeKey) {
+        allowed.add(edge.source);
+      }
+    }
+    return detail.nodes.filter((node) => allowed.has(node.id));
   }
 
   async getNode(projectUuid: string, ref: string): Promise<LibTvNodeDetail | null> {
@@ -305,6 +319,12 @@ export class MockLibTvBackend implements LibTvBackend {
     const existing = detail.nodes.find((node) => node.id === input.nodeKey || node.name === input.nodeKey);
     if (!existing) throw new Error(`Mock node not found: ${input.nodeKey}`);
     if (input.name) existing.name = input.name;
+    if (input.x !== undefined || input.y !== undefined) {
+      existing.position = {
+        x: input.x ?? existing.position?.x ?? 0,
+        y: input.y ?? existing.position?.y ?? 0
+      };
+    }
     const data = this.nodeData.get(existing.id) ?? { nodeKey: existing.id, nodeType: existing.type, name: existing.name, data: {} };
     data.name = input.name ?? data.name;
     const nextParams: Record<string, unknown> = {

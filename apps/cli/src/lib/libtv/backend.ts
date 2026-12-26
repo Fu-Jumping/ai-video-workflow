@@ -46,6 +46,8 @@ export interface LibTvUpdateNodeInput {
   leftRemove?: string[];
   rightAdd?: string[];
   rightRemove?: string[];
+  x?: number;
+  y?: number;
   run?: boolean;
 }
 
