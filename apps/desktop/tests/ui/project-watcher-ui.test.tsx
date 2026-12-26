@@ -685,26 +685,33 @@ describe("模块 2D：双屏实时文件监听前端消费与未保存编辑保�
     const titleInput = (await screen.findByTestId("publish-title-input")) as HTMLInputElement;
     expect(titleInput.value).toBe("初始发布标题");
 
-    // 1. 用户改字变脏后立刻触发外部文件变更弹出 unsaved-conflict 横幅
-    fireEvent.change(titleInput, { target: { value: "我的本地草稿标题" } });
-    serverTitle = "外部AI刚写好的新标题";
-    act(() => {
-      window.dispatchEvent(
-        new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
-          detail: makeChangeEvent({
-            categories: ["content"],
-            relPaths: ["07_发布物料/发布文案.json"],
+    // 1. 用户改字变脏后立刻触发外部文件变更弹出 unsaved-conflict 横幅；
+    //    用受控假定时器推进超过 650ms 防抖窗口（850ms），确定性验证绝不会触发 PUT /api/publish 覆盖外部新版
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.change(titleInput, { target: { value: "我的本地草稿标题" } });
+      serverTitle = "外部AI刚写好的新标题";
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(PROJECT_FILES_CHANGED_EVENT, {
+            detail: makeChangeEvent({
+              categories: ["content"],
+              relPaths: ["07_发布物料/发布文案.json"],
+            }),
           }),
-        }),
-      );
-    });
-    const banner = await screen.findByTestId("external-files-changed-banner");
-    expect(banner).toHaveAttribute("data-banner-mode", "unsaved-conflict");
+        );
+      });
+      const banner = screen.getByTestId("external-files-changed-banner");
+      expect(banner).toHaveAttribute("data-banner-mode", "unsaved-conflict");
 
-    // 等待超过 650ms 防抖窗口（850ms），绝不允许触发 PUT /api/publish 覆盖外部新版
-    await new Promise((resolve) => setTimeout(resolve, 850));
-    expect(saveCalls).toBe(0);
-    expect((screen.getByTestId("publish-title-input") as HTMLInputElement).value).toBe("我的本地草稿标题");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(850);
+      });
+      expect(saveCalls).toBe(0);
+      expect((screen.getByTestId("publish-title-input") as HTMLInputElement).value).toBe("我的本地草稿标题");
+    } finally {
+      vi.useRealTimers();
+    }
 
     // 2. 点「放弃手改并加载新版」加载外部新版，恢复干净态
     fireEvent.click(screen.getByTestId("external-change-discard-reload"));

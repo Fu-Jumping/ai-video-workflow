@@ -430,7 +430,7 @@ function incomingMessageToBoundedResponse(
 
 async function performPinnedHttpRequest(
   target: URL,
-  input: RequestInfo | URL,
+  input: string | Request | URL,
   init: RequestInit | undefined,
   pinnedRecords: ReadonlyArray<{ address: string; family: number }>,
   maxBytes: number,
@@ -537,7 +537,7 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
   const maxBytes = options.maxResponseBytes ?? MAX_PROVIDER_RESPONSE_BYTES;
   const underlyingFetch = options.fetchImpl;
 
-  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  return async (input: string | Request | URL, init?: RequestInit): Promise<Response> => {
     const rawTarget = input instanceof Request ? input.url : input.toString();
     const target = assertAllowedProviderUrl(rawTarget, {
       allowInsecureLan: options.allowInsecureLan,

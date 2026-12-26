@@ -1,5 +1,9 @@
 import { defineConfig } from "vitest/config";
 
+const workerExecArgv = process.allowedNodeEnvironmentFlags?.has("--no-experimental-webstorage")
+  ? ["--no-experimental-webstorage"]
+  : [];
+
 export default defineConfig({
   test: {
     environment: "node",
@@ -11,5 +15,13 @@ export default defineConfig({
     teardownTimeout: 30000,
     maxWorkers: process.platform === "win32" ? 1 : 2,
     minWorkers: 1,
+    ...(workerExecArgv.length > 0
+      ? {
+          poolOptions: {
+            forks: { execArgv: workerExecArgv },
+            threads: { execArgv: workerExecArgv },
+          },
+        }
+      : {}),
   },
 });

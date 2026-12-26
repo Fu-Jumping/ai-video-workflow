@@ -4,8 +4,12 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.19.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "build": "pnpm --filter ./apps/cli build && pnpm docs:build",
+    "typecheck": "pnpm --filter cranefilm exec tsc --noEmit && pnpm --filter cranefilm-desktop run typecheck && pnpm exec tsc -p docs/tsconfig.json --noEmit",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:check-bilingual": "node scripts/check-bilingual-docs.mjs",
@@ -26,10 +30,8 @@
     "verify:v0.2": "pnpm build && pnpm test && pnpm example:verify"
   },
   "devDependencies": {
-    "@types/fs-extra": "^11.0.4",
     "@types/node": "^24.6.0",
     "typescript": "^5.9.3",
-    "vitepress": "^1.6.4",
-    "vitest": "^3.2.4"
+    "vitepress": "^1.6.4"
   }
 }

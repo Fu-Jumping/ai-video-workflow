@@ -32,9 +32,13 @@ describe("Q5 方式B：workspace 依赖按 exports 子路径普通 import", () =
 
   it("依赖 CLI npm 依赖（fs-extra）的模块运行正常且保持 write-if-missing 语义", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "q5-exp-b-"));
-    const target = path.join(tempDir, "nested", "demo.txt");
-    await writeFileIfMissing(target, "first");
-    await writeFileIfMissing(target, "second");
-    await expect(fs.readFile(target, "utf8")).resolves.toBe("first");
+    try {
+      const target = path.join(tempDir, "nested", "demo.txt");
+      await writeFileIfMissing(target, "first");
+      await writeFileIfMissing(target, "second");
+      await expect(fs.readFile(target, "utf8")).resolves.toBe("first");
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
   });
 });

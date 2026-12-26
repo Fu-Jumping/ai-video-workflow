@@ -5,16 +5,20 @@
   "author": "AVW",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "main": "out/main/main.js",
   "scripts": {
     "postinstall": "node ./scripts/install-electron.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "vitest run",
     "desktop:dev": "node --import ./scripts/dev-exit-guard.mjs ./node_modules/electron-vite/bin/electron-vite.js dev",
     "desktop:build": "electron-vite build",
     "desktop:audit-package": "node ./scripts/run-packaging-audit.mjs --require-ffmpeg-binaries",
-    "desktop:dist": "electron-vite build && electron-builder --win --dir --x64 && node ./scripts/run-packaging-audit.mjs --require-ffmpeg-binaries && electron-builder --win nsis --x64 --prepackaged release/win-unpacked",
-    "desktop:dist:dir": "electron-vite build && electron-builder --win --dir --x64 && node ./scripts/run-packaging-audit.mjs --require-ffmpeg-binaries",
-    "desktop:dist:dev-no-ffmpeg": "electron-vite build && electron-builder --win --dir --x64 && node ./scripts/run-packaging-audit.mjs"
+    "desktop:dist": "electron-vite build && electron-builder --win --dir --x64 --publish never && node ./scripts/run-packaging-audit.mjs --require-ffmpeg-binaries && electron-builder --win nsis --x64 --prepackaged release/win-unpacked --publish never",
+    "desktop:dist:dir": "electron-vite build && electron-builder --win --dir --x64 --publish never && node ./scripts/run-packaging-audit.mjs --require-ffmpeg-binaries",
+    "desktop:dist:dev-no-ffmpeg": "electron-vite build && electron-builder --win --dir --x64 --publish never && node ./scripts/run-packaging-audit.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
@@ -45,7 +49,6 @@
     "electron-vite": "^6.0.0",
     "jsdom": "^30.1.3",
     "tailwindcss": "^4.3.3",
-    "tsup": "^8.5.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   }

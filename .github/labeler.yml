@@ -2,17 +2,21 @@ cli:
   - changed-files:
       - any-glob-to-any-file:
           - "apps/cli/**"
+          - "schemas/**"
 
 desktop:
   - changed-files:
       - any-glob-to-any-file:
           - "apps/desktop/**"
+          - "test-projects/**"
 
 packs:
   - changed-files:
       - any-glob-to-any-file:
           - "packs/**"
           - "examples/**"
+          - "scaffolds/**"
+          - "schemas/**"
 
 docs:
   - changed-files:
@@ -27,7 +31,8 @@ mcp:
   - changed-files:
       - any-glob-to-any-file:
           - "apps/cli/src/lib/mcp/**"
-          - "apps/cli/tests/mcp-*.test.ts"
+          - "apps/cli/tests/*mcp*.test.ts"
+          - "apps/cli/tests/fixtures/agent-adapters/mcp.contract.json"
           - "apps/desktop/electron/mcp-*.ts"
           - "apps/desktop/src/service/project/collab-service.ts"
 
@@ -36,6 +41,13 @@ ci:
       - any-glob-to-any-file:
           - ".github/workflows/**"
           - "scripts/**"
+          - "package.json"
+          - "pnpm-lock.yaml"
+          - "pnpm-workspace.yaml"
+          - "tsconfig.base.json"
+          - "docs/tsconfig.json"
+          - ".gitattributes"
+          - ".gitignore"
 
 opensource:
   - changed-files:
@@ -46,6 +58,8 @@ opensource:
           - "CODE_OF_CONDUCT.md"
           - "SECURITY.md"
           - "THIRD-PARTY-NOTICES.md"
+          - "AGENTS.md"
+          - "CLAUDE.md"
           - ".github/ISSUE_TEMPLATE/**"
           - ".github/PULL_REQUEST_TEMPLATE.md"
           - ".github/CODEOWNERS"

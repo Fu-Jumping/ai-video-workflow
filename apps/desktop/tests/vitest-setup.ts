@@ -2,6 +2,8 @@
 // 1. Provide a compliant in-memory WebStorage shim when Node 25+/26+ experimental webstorage overrides jsdom's localStorage.
 // 2. Default jsdom navigator.language to "zh-CN" (configurable) so legacy Chinese UI suites stay deterministic
 //    while bilingual i18n tests can freely mock navigator.language to any OS locale ("en-US", "ja-JP", etc.).
+// 3. Stub jsdom's unimplemented HTMLMediaElement.prototype.{pause,load,play} as configurable/writable no-ops
+//    so UI media tests avoid stderr noise while preserving vi.spyOn overrides and mockRestore.
 if (typeof window !== "undefined") {
   const needsStorageShim =
     typeof window.localStorage === "undefined" ||
@@ -49,6 +51,31 @@ if (typeof window !== "undefined") {
     });
     Object.defineProperty(navigator, "languages", {
       value: ["zh-CN", "zh", "en"],
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  if (typeof HTMLMediaElement !== "undefined") {
+    const proto = HTMLMediaElement.prototype;
+    Object.defineProperty(proto, "pause", {
+      value: function pause() {
+        // jsdom does not implement media playback.
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(proto, "load", {
+      value: function load() {
+        // jsdom does not implement media loading.
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(proto, "play", {
+      value: function play() {
+        return Promise.resolve();
+      },
       configurable: true,
       writable: true,
     });

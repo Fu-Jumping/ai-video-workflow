@@ -19,7 +19,7 @@ export const ROOT_OPENSOURCE_FILES = [
   "CHANGELOG.md",
 ];
 
-const IGNORED_FILE_NAMES = new Set([".DS_Store", "Thumbs.db"]);
+const IGNORED_FILE_NAMES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 
 export const DOCS_PARITY_EXTENSIONS = new Set([
   ".md",
@@ -30,9 +30,23 @@ export const DOCS_PARITY_EXTENSIONS = new Set([
   ".webp",
 ]);
 
-const SYMLINK_SCAN_ROOTS = ["docs", ".github", "packs", "apps", "scripts", "scaffolds", "schemas", "examples"];
+const SYMLINK_SCAN_ROOTS = [
+  "docs",
+  ".github",
+  "packs",
+  "apps",
+  "scripts",
+  "scaffolds",
+  "schemas",
+  "examples",
+  "test-projects",
+];
+const SYMLINK_SCAN_ROOT_SET = new Set(SYMLINK_SCAN_ROOTS);
+const ROOT_SYMLINK_SKIP_NAMES = new Set([".git", "node_modules", ".tmp", "tmp", ...IGNORED_FILE_NAMES]);
 const SYMLINK_SKIP_DIR_NAMES = new Set(["node_modules"]);
 const MIN_SUBSTANTIVE_DOC_CHARS = 60;
+const MIN_SINGLE_FILE_SECTION_CHARS = 20;
+const SINGLE_FILE_BILINGUAL_DOCS = ["CODE_OF_CONDUCT.md", "SECURITY.md"];
 
 function toPosix(relPath) {
   return relPath.split(path.sep).join("/");
@@ -53,15 +67,63 @@ function lstatOrNull(targetPath) {
   }
 }
 
+function stripUnquotedYamlInlineComment(text) {
+  const match = text.match(/^([\s\S]*?)[ \t]+#[\s\S]*$/);
+  return match ? match[1].trimEnd() : text;
+}
+
 function unquoteYamlScalar(rawValue) {
   const trimmed = rawValue.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
-  ) {
-    return trimmed.slice(1, -1).trim();
+  if (!trimmed) return "";
+
+  if (trimmed.startsWith('"')) {
+    let escaped = false;
+    let out = "";
+    for (let i = 1; i < trimmed.length; i += 1) {
+      const ch = trimmed[i];
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        const tail = trimmed.slice(i + 1).trim();
+        if (tail === "" || tail.startsWith("#")) {
+          return out.trim();
+        }
+        break;
+      }
+      out += ch;
+    }
+    return stripUnquotedYamlInlineComment(trimmed).trim();
   }
-  return trimmed;
+
+  if (trimmed.startsWith("'")) {
+    let out = "";
+    for (let i = 1; i < trimmed.length; i += 1) {
+      const ch = trimmed[i];
+      if (ch === "'") {
+        if (trimmed[i + 1] === "'") {
+          out += "'";
+          i += 1;
+          continue;
+        }
+        const tail = trimmed.slice(i + 1).trim();
+        if (tail === "" || tail.startsWith("#")) {
+          return out.trim();
+        }
+        break;
+      }
+      out += ch;
+    }
+    return stripUnquotedYamlInlineComment(trimmed).trim();
+  }
+
+  return stripUnquotedYamlInlineComment(trimmed).trim();
 }
 
 export function stripFrontmatter(markdown) {
@@ -126,7 +188,7 @@ export function parseFrontmatter(markdown) {
     const key = kvMatch[1];
     const rest = kvMatch[2].trim();
 
-    if (/^[|>][+-]?$/.test(rest)) {
+    if (/^[|>][+-]?(?:[ \t]+#.*)?$/.test(rest)) {
       const blockLines = [];
       idx += 1;
       while (idx < lines.length) {
@@ -197,7 +259,8 @@ export function parseFrontmatter(markdown) {
     while (idx < lines.length) {
       const nextLine = lines[idx];
       if (/^[ \t]+/.test(nextLine) && nextLine.trim() && !nextLine.trim().startsWith("#")) {
-        valueParts.push(nextLine.trim());
+        const cleaned = stripUnquotedYamlInlineComment(nextLine.trim()).trim();
+        if (cleaned) valueParts.push(cleaned);
         idx += 1;
         continue;
       }
@@ -209,8 +272,170 @@ export function parseFrontmatter(markdown) {
   return { valid: true, data };
 }
 
-function hasRealCrossLink(markdown, targetFile) {
+function stripInlineCodeSpansLine(line) {
+  let result = "";
+  let segStart = 0;
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "\\" && i + 1 < line.length && (line[i + 1] === "\\" || line[i + 1] === "`")) {
+      i += 2;
+      continue;
+    }
+    if (line[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    const openStart = i;
+    while (i < line.length && line[i] === "`") {
+      i += 1;
+    }
+    const runLen = i - openStart;
+    let search = i;
+    let closeEnd = -1;
+    while (search < line.length) {
+      if (line[search] !== "`") {
+        search += 1;
+        continue;
+      }
+      const closeStart = search;
+      while (search < line.length && line[search] === "`") {
+        search += 1;
+      }
+      if (search - closeStart === runLen) {
+        closeEnd = search;
+        break;
+      }
+    }
+    if (closeEnd !== -1) {
+      if (openStart > segStart) {
+        result += line.slice(segStart, openStart);
+      }
+      i = closeEnd;
+      segStart = closeEnd;
+    }
+  }
+  if (segStart < line.length) {
+    result += line.slice(segStart);
+  }
+  return result;
+}
+
+function normalizeLinkTarget(rawTarget) {
+  let target = rawTarget.trim();
+  if (target.startsWith("<") && target.endsWith(">")) {
+    target = target.slice(1, -1).trim();
+  } else {
+    target = target.replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, "").trim();
+  }
+  return target.split("#")[0].split("?")[0].replace(/^\.\//, "");
+}
+
+function extractInlineMarkdownTargets(line) {
+  const targets = [];
+  let sawOpenBracket = false;
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "\\" && i + 1 < line.length) {
+      i += 2;
+      continue;
+    }
+    if (line[i] === "[") {
+      sawOpenBracket = true;
+      i += 1;
+      continue;
+    }
+    if (line[i] !== "]" || !sawOpenBracket) {
+      i += 1;
+      continue;
+    }
+    if (line[i + 1] !== "(") {
+      i += 1;
+      continue;
+    }
+    let cursor = i + 2;
+    while (cursor < line.length && (line[cursor] === " " || line[cursor] === "\t")) {
+      cursor += 1;
+    }
+    if (cursor >= line.length) break;
+    let target = "";
+    if (line[cursor] === "<") {
+      cursor += 1;
+      const destStart = cursor;
+      while (cursor < line.length) {
+        if (line[cursor] === "\\" && cursor + 1 < line.length) {
+          cursor += 2;
+          continue;
+        }
+        if (line[cursor] === ">") {
+          target = line.slice(destStart, cursor).trim();
+          cursor += 1;
+          break;
+        }
+        cursor += 1;
+      }
+      if (target) targets.push(target);
+      i = cursor;
+      continue;
+    }
+    const destStart = cursor;
+    let parenDepth = 0;
+    let destEnd = -1;
+    while (cursor < line.length) {
+      const ch = line[cursor];
+      if (ch === "\\" && cursor + 1 < line.length) {
+        cursor += 2;
+        continue;
+      }
+      if (ch === "(") {
+        parenDepth += 1;
+        cursor += 1;
+        continue;
+      }
+      if (ch === ")") {
+        if (parenDepth === 0) {
+          destEnd = cursor;
+          cursor += 1;
+          break;
+        }
+        parenDepth -= 1;
+        cursor += 1;
+        continue;
+      }
+      if (ch === " " || ch === "\t") {
+        destEnd = cursor;
+        cursor += 1;
+        break;
+      }
+      cursor += 1;
+    }
+    if (destEnd > destStart) {
+      target = line.slice(destStart, destEnd).trim();
+      if (target) targets.push(target);
+    }
+    i = Math.max(cursor, i + 1);
+  }
+  return targets;
+}
+
+function normalizeRefLabel(label) {
+  return label.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function extractAnchorHrefTargets(tagText) {
+  const targets = [];
+  for (const match of tagText.matchAll(
+    /(?:^|\s)href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi
+  )) {
+    const rawHref = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+    if (rawHref) targets.push(rawHref);
+  }
+  return targets;
+}
+
+export function hasRealCrossLink(markdown, targetFile) {
   const lines = stripFrontmatter(markdown).split(/\r?\n/);
+  const nonFenceLines = [];
+  const refDefs = new Map();
   let inFence = false;
   let fenceMarker = "";
   let fenceLength = 0;
@@ -238,24 +463,73 @@ function hasRealCrossLink(markdown, targetFile) {
       }
     }
 
-    // Strip inline code spans so mentions like `README.zh-CN.md` do not count as links
-    const sanitized = line.replace(/`[^`]*`/g, "");
-
-    for (const match of sanitized.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-      let target = match[1].trim();
-      if (target.startsWith("<") && target.endsWith(">")) {
-        target = target.slice(1, -1).trim();
-      } else {
-        target = target.replace(/\s+["'][^"']*["']\s*$/, "").trim();
+    const refDefMatch = line.match(/^[ ]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\r\n]+)>|([^\s\r\n]+))/);
+    if (refDefMatch) {
+      const label = normalizeRefLabel(refDefMatch[1]);
+      const dest = (refDefMatch[2] ?? refDefMatch[3] ?? "").trim();
+      if (label && dest && !refDefs.has(label)) {
+        refDefs.set(label, dest);
       }
-      const normalized = target.split("#")[0].split("?")[0].replace(/^\.\//, "");
-      if (normalized === targetFile) return true;
+      continue;
     }
 
-    for (const match of sanitized.matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
-      const rawHref = (match[1] ?? match[2] ?? "").trim();
-      const normalized = rawHref.split("#")[0].split("?")[0].replace(/^\.\//, "");
-      if (normalized === targetFile) return true;
+    nonFenceLines.push(line);
+  }
+
+  let anchorTagBuf = null;
+  for (const line of nonFenceLines) {
+    const sanitized = stripInlineCodeSpansLine(line);
+
+    for (const rawTarget of extractInlineMarkdownTargets(sanitized)) {
+      if (normalizeLinkTarget(rawTarget) === targetFile) return true;
+    }
+
+    if (refDefs.size > 0) {
+      // Full & collapsed reference links: [text][ref] or [ref][]
+      for (const match of sanitized.matchAll(/\[([^\]\r\n]+)\]\[([^\]\r\n]*)\]/g)) {
+        const refKey = normalizeRefLabel(match[2] ? match[2] : match[1]);
+        const dest = refDefs.get(refKey);
+        if (dest && normalizeLinkTarget(dest) === targetFile) return true;
+      }
+      // Shortcut reference links: [ref] (not immediately followed by `(`, `[`, or `:`)
+      for (const match of sanitized.matchAll(/\[([^\]\r\n]+)\](?![(\[:])/g)) {
+        const refKey = normalizeRefLabel(match[1]);
+        const dest = refDefs.get(refKey);
+        if (dest && normalizeLinkTarget(dest) === targetFile) return true;
+      }
+    }
+
+    let cursor = 0;
+    while (cursor < sanitized.length) {
+      if (anchorTagBuf !== null) {
+        const closeIdx = sanitized.indexOf(">", cursor);
+        if (closeIdx === -1) {
+          anchorTagBuf += " " + sanitized.slice(cursor);
+          break;
+        }
+        anchorTagBuf += " " + sanitized.slice(cursor, closeIdx + 1);
+        for (const rawHref of extractAnchorHrefTargets(anchorTagBuf)) {
+          if (normalizeLinkTarget(rawHref) === targetFile) return true;
+        }
+        anchorTagBuf = null;
+        cursor = closeIdx + 1;
+        continue;
+      }
+
+      const tail = sanitized.slice(cursor);
+      const openMatch = tail.match(/<a(?=\s|>|$)/i);
+      if (!openMatch || openMatch.index === undefined) break;
+      const openIdx = cursor + openMatch.index;
+      const closeIdx = sanitized.indexOf(">", openIdx);
+      if (closeIdx === -1) {
+        anchorTagBuf = sanitized.slice(openIdx);
+        break;
+      }
+      const tagText = sanitized.slice(openIdx, closeIdx + 1);
+      for (const rawHref of extractAnchorHrefTargets(tagText)) {
+        if (normalizeLinkTarget(rawHref) === targetFile) return true;
+      }
+      cursor = closeIdx + 1;
     }
   }
 
@@ -434,13 +708,16 @@ function checkDocsParity(errors, rootDir) {
 
 function isSkippedBuildOutputDir(relPath) {
   return (
-    /^apps\/[^/]+\/(?:dist|out)(?:\/|$)/.test(relPath) ||
+    /^apps\/[^/]+\/(?:dist|out|release)(?:\/|$)/.test(relPath) ||
     relPath === "docs/.vitepress/cache" ||
     relPath === "docs/.vitepress/dist" ||
+    relPath === "docs/.vitepress/.temp" ||
     relPath === ".vitepress/cache" ||
     relPath === ".vitepress/dist" ||
+    relPath === ".vitepress/.temp" ||
     relPath.endsWith("/.vitepress/cache") ||
-    relPath.endsWith("/.vitepress/dist")
+    relPath.endsWith("/.vitepress/dist") ||
+    relPath.endsWith("/.vitepress/.temp")
   );
 }
 
@@ -483,6 +760,8 @@ function scanSymlinksInTree(errors, rootDir, startDir) {
 }
 
 function checkRootGovernanceAndSymlinks(errors, rootDir) {
+  const reportedRootSymlinks = new Set();
+
   for (const rootFile of ROOT_OPENSOURCE_FILES) {
     const fullPath = path.join(rootDir, rootFile);
     const stat = lstatOrNull(fullPath);
@@ -495,6 +774,7 @@ function checkRootGovernanceAndSymlinks(errors, rootDir) {
       continue;
     }
     if (stat.isSymbolicLink()) {
+      reportedRootSymlinks.add(rootFile);
       addError(errors, {
         rule: "ZERO-SYMLINK",
         file: rootFile,
@@ -519,8 +799,342 @@ function checkRootGovernanceAndSymlinks(errors, rootDir) {
     }
   }
 
+  const rootDirStat = lstatOrNull(rootDir);
+  if (rootDirStat && !rootDirStat.isSymbolicLink() && rootDirStat.isDirectory()) {
+    for (const entryName of fs.readdirSync(rootDir)) {
+      if (
+        ROOT_SYMLINK_SKIP_NAMES.has(entryName) ||
+        SYMLINK_SCAN_ROOT_SET.has(entryName) ||
+        reportedRootSymlinks.has(entryName)
+      ) {
+        continue;
+      }
+      const stat = lstatOrNull(path.join(rootDir, entryName));
+      if (stat && stat.isSymbolicLink()) {
+        addError(errors, {
+          rule: "ZERO-SYMLINK",
+          file: entryName,
+          message: "检测到禁止的符号链接（Windows 克隆与打包红线）",
+        });
+      }
+    }
+  }
+
   for (const scanRoot of SYMLINK_SCAN_ROOTS) {
     scanSymlinksInTree(errors, rootDir, path.join(rootDir, scanRoot));
+  }
+}
+
+function extractH2SectionsOutsideFences(markdown) {
+  const lines = stripFrontmatter(markdown).split(/\r?\n/);
+  const sections = new Map();
+  let currentKey = null;
+  let currentLines = [];
+  let inFence = false;
+  let fenceMarker = "";
+  let fenceLength = 0;
+
+  const flush = () => {
+    if (currentKey !== null) {
+      sections.set(currentKey, currentLines.join("\n"));
+    }
+  };
+
+  for (const line of lines) {
+    if (inFence) {
+      const closeMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (closeMatch && closeMatch[1][0] === fenceMarker && closeMatch[1].length >= fenceLength) {
+        inFence = false;
+        fenceMarker = "";
+        fenceLength = 0;
+      }
+      if (currentKey !== null) currentLines.push(line);
+      continue;
+    }
+    const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/);
+    if (openMatch) {
+      const markerChar = openMatch[1][0];
+      const info = openMatch[2] ?? "";
+      if (markerChar === "~" || !info.includes("`")) {
+        inFence = true;
+        fenceMarker = markerChar;
+        fenceLength = openMatch[1].length;
+        if (currentKey !== null) currentLines.push(line);
+        continue;
+      }
+    }
+    const h2Match = line.match(/^##[ \t]+(.+?)[ \t]*#*[ \t]*$/);
+    if (h2Match) {
+      flush();
+      currentKey = h2Match[1].trim();
+      currentLines = [];
+      continue;
+    }
+    if (currentKey !== null) {
+      currentLines.push(line);
+    }
+  }
+  flush();
+  return sections;
+}
+
+function checkSingleFileBilingualSections(errors, rootDir) {
+  for (const relFile of SINGLE_FILE_BILINGUAL_DOCS) {
+    const fullPath = path.join(rootDir, relFile);
+    const stat = lstatOrNull(fullPath);
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
+
+    const raw = fs.readFileSync(fullPath, "utf8");
+    const sections = extractH2SectionsOutsideFences(raw);
+    const enBody = [...sections.entries()].find(([heading]) => /^english$/i.test(heading))?.[1];
+    const zhBody = sections.get("简体中文");
+
+    if (enBody === undefined) {
+      addError(errors, {
+        rule: "BILINGUAL-SINGLE-FILE",
+        file: relFile,
+        message: "单文件双语规范缺少 `## English` 章节",
+      });
+    } else if (extractSubstantiveBody(enBody).length <= MIN_SINGLE_FILE_SECTION_CHARS) {
+      addError(errors, {
+        rule: "BILINGUAL-SINGLE-FILE",
+        file: relFile,
+        message: `单文件双语规范的 \`## English\` 章节实质内容过短（要求 > ${MIN_SINGLE_FILE_SECTION_CHARS} 字符）`,
+      });
+    }
+
+    if (zhBody === undefined) {
+      addError(errors, {
+        rule: "BILINGUAL-SINGLE-FILE",
+        file: relFile,
+        message: "单文件双语规范缺少 `## 简体中文` 章节",
+      });
+    } else if (extractSubstantiveBody(zhBody).length <= MIN_SINGLE_FILE_SECTION_CHARS) {
+      addError(errors, {
+        rule: "BILINGUAL-SINGLE-FILE",
+        file: relFile,
+        message: `单文件双语规范的 \`## 简体中文\` 章节实质内容过短（要求 > ${MIN_SINGLE_FILE_SECTION_CHARS} 字符）`,
+      });
+    }
+  }
+}
+
+function extractBalancedArrayBlock(source, declPattern) {
+  const match = source.match(declPattern);
+  if (!match || match.index === undefined) return null;
+  const openBracketIdx = source.indexOf("[", match.index);
+  if (openBracketIdx === -1) return null;
+
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = openBracketIdx; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (inLineComment) {
+      if (ch === "\n") inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (quote !== null) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "[") {
+      depth += 1;
+    } else if (ch === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(openBracketIdx, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+function stripJsCommentsPreserveStrings(source) {
+  let out = "";
+  let quote = null;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (inLineComment) {
+      if (ch === "\n") {
+        inLineComment = false;
+        out += ch;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (quote !== null) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractSidebarLinks(arrayBlock) {
+  const cleaned = stripJsCommentsPreserveStrings(arrayBlock);
+  const links = [];
+  for (const match of cleaned.matchAll(/\blink\s*:\s*(?:"([^"]+)"|'([^']+)')/g)) {
+    const link = (match[1] ?? match[2] ?? "").trim();
+    if (link) links.push(link);
+  }
+  return links;
+}
+
+function checkVitePressSidebarParity(errors, rootDir) {
+  const configRel = "docs/.vitepress/config.ts";
+  const configPath = path.join(rootDir, "docs", ".vitepress", "config.ts");
+  const stat = lstatOrNull(configPath);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) return;
+
+  const source = fs.readFileSync(configPath, "utf8");
+  const enBlock = extractBalancedArrayBlock(source, /\bconst\s+enSidebar\s*=/);
+  const zhBlock = extractBalancedArrayBlock(source, /\bconst\s+zhSidebar\s*=/);
+
+  if (!enBlock || !zhBlock) {
+    addError(errors, {
+      rule: "BILINGUAL-SIDEBAR",
+      file: configRel,
+      message: "未能从 docs/.vitepress/config.ts 同时解析 enSidebar 与 zhSidebar 定义",
+    });
+    return;
+  }
+
+  const enLinks = extractSidebarLinks(enBlock);
+  const zhLinks = extractSidebarLinks(zhBlock);
+  if (enLinks.length === 0 || zhLinks.length === 0) {
+    addError(errors, {
+      rule: "BILINGUAL-SIDEBAR",
+      file: configRel,
+      message: `VitePress 侧边栏链接不能为空（enSidebar=${enLinks.length}, zhSidebar=${zhLinks.length}）`,
+    });
+    return;
+  }
+
+  for (const link of enLinks) {
+    if (!link.startsWith("/en/")) {
+      addError(errors, {
+        rule: "BILINGUAL-SIDEBAR",
+        file: configRel,
+        message: `enSidebar 包含非 /en/ 前缀链接: ${link}`,
+      });
+    }
+  }
+  for (const link of zhLinks) {
+    if (!link.startsWith("/zh/")) {
+      addError(errors, {
+        rule: "BILINGUAL-SIDEBAR",
+        file: configRel,
+        message: `zhSidebar 包含非 /zh/ 前缀链接: ${link}`,
+      });
+    }
+  }
+
+  const normEn = enLinks.map((l) => l.replace(/^\/en\//, "/"));
+  const normZh = zhLinks.map((l) => l.replace(/^\/zh\//, "/"));
+  const enSet = new Set(normEn);
+  const zhSet = new Set(normZh);
+
+  for (const rel of normEn) {
+    if (!zhSet.has(rel)) {
+      addError(errors, {
+        rule: "BILINGUAL-SIDEBAR",
+        file: configRel,
+        message: `enSidebar 包含 /en${rel}，但 zhSidebar 缺少对应 /zh${rel}`,
+      });
+    }
+  }
+  for (const rel of normZh) {
+    if (!enSet.has(rel)) {
+      addError(errors, {
+        rule: "BILINGUAL-SIDEBAR",
+        file: configRel,
+        message: `zhSidebar 包含 /zh${rel}，但 enSidebar 缺少对应 /en${rel}`,
+      });
+    }
+  }
+  if (enSet.size === zhSet.size && normEn.length === normZh.length) {
+    for (let i = 0; i < normEn.length; i += 1) {
+      if (normEn[i] !== normZh[i]) {
+        addError(errors, {
+          rule: "BILINGUAL-SIDEBAR",
+          file: configRel,
+          message: `enSidebar 与 zhSidebar 第 ${i + 1} 项顺序不一致（en: /en${normEn[i]} vs zh: /zh${normZh[i]}）`,
+        });
+        break;
+      }
+    }
   }
 }
 
@@ -663,6 +1277,7 @@ export function checkBilingualDocs(rootDirOrOptions = DEFAULT_ROOT_DIR) {
   const errors = [];
 
   checkRootGovernanceAndSymlinks(errors, rootDir);
+  checkSingleFileBilingualSections(errors, rootDir);
 
   checkRootPair(errors, rootDir, {
     enFile: "README.md",
@@ -679,6 +1294,7 @@ export function checkBilingualDocs(rootDirOrOptions = DEFAULT_ROOT_DIR) {
   });
 
   const docsSummary = checkDocsParity(errors, rootDir);
+  checkVitePressSidebarParity(errors, rootDir);
   const skillsSummary = checkGithubSkills(errors, rootDir);
 
   return {

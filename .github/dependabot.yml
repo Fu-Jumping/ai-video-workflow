@@ -1,7 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: "npm"
-    directory: "/"
+    directories:
+      - "/"
+      - "/apps/cli"
+      - "/apps/desktop"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 5
@@ -9,44 +12,12 @@ updates:
       prefix: "chore"
       include: "scope"
     groups:
-      root-tooling:
+      monorepo-dependencies:
         patterns:
           - "*"
     labels:
       - "dependencies"
       - "ci"
-
-  - package-ecosystem: "npm"
-    directory: "/apps/cli"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore"
-      include: "scope"
-    groups:
-      cli-dependencies:
-        patterns:
-          - "*"
-    labels:
-      - "dependencies"
-      - "cli"
-
-  - package-ecosystem: "npm"
-    directory: "/apps/desktop"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore"
-      include: "scope"
-    groups:
-      desktop-dependencies:
-        patterns:
-          - "*"
-    labels:
-      - "dependencies"
-      - "desktop"
 
   - package-ecosystem: "github-actions"
     directory: "/"

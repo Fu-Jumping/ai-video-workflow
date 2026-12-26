@@ -1,12 +1,36 @@
-# Normalize line endings across the repository. Markdown and config files are checked in with
-# LF even on Windows; binary and platform-specific files keep their own endings.
+# Normalize line endings across the repository. Source, Markdown, scripts, and config files
+# are checked in with LF even on Windows; binary media and font files are never converted.
 * text=auto
 *.md text eol=lf
 *.json text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
 *.ts text eol=lf
+*.tsx text eol=lf
+*.mts text eol=lf
+*.d.mts text eol=lf
 *.js text eol=lf
 *.mjs text eol=lf
+*.cjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
 *.svg text eol=lf
+*.sh text eol=lf
+*.txt text eol=lf
+*.cpp text eol=lf
 LICENSE text eol=lf
+CODEOWNERS text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Binary visual and font assets
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.otf binary
+*.ttf binary
+*.woff binary
+*.woff2 binary

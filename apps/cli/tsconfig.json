@@ -5,5 +5,5 @@
     "declaration": false,
     "rootDir": "."
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "vitest.config.ts"]
 }

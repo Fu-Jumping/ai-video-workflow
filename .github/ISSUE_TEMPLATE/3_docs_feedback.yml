@@ -1,7 +1,7 @@
 name: "Docs Feedback / 文档反馈"
 description: "Report missing documentation, factual errors, broken links, or EN/ZH translation drift. / 反馈文档缺失、事实错误、断链或中英翻译不一致。"
 title: "[Docs]: "
-labels: ["documentation", "triage"]
+labels: ["docs", "triage"]
 body:
   - type: markdown
     attributes:

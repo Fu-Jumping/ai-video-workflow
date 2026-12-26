@@ -33,10 +33,16 @@ jobs:
         run: pnpm test:scripts
       - name: CLI TypeScript check
         run: pnpm --filter cranefilm exec tsc --noEmit
+      - name: Docs TypeScript check
+        run: pnpm exec tsc -p docs/tsconfig.json --noEmit
       - name: CLI build, docs build, CLI Vitest & example verify
         run: pnpm verify:v0.2
-      - name: Desktop TypeScript check
-        run: pnpm --filter cranefilm-desktop exec tsc --noEmit
+      - name: Desktop TypeScript check (unified + Node/Web/Tests environment boundaries)
+        run: |
+          pnpm --filter cranefilm-desktop exec tsc --noEmit
+          pnpm --filter cranefilm-desktop exec tsc -p tsconfig.node.json --noEmit
+          pnpm --filter cranefilm-desktop exec tsc -p tsconfig.web.json --noEmit
+          pnpm --filter cranefilm-desktop exec tsc -p tsconfig.tests.json --noEmit
       - name: Desktop Vite build
         run: pnpm desktop:build
       - name: Desktop full non-GUI test suite (incl. security-* & v6-*)

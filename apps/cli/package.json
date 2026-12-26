@@ -1,7 +1,11 @@
 {
   "name": "cranefilm",
   "version": "0.1.0",
+  "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "exports": {
     ".": "./dist/index.js",
     "./lib/*": "./src/lib/*.ts"

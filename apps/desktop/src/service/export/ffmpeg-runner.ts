@@ -37,14 +37,15 @@ export interface FfmpegProbeResult {
 
 function defaultBundledSearchRoots(): string[] {
   const roots: string[] = [];
-  if (process.resourcesPath) {
-    roots.push(process.resourcesPath);
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    roots.push(resourcesPath);
   }
   roots.push(
     path.resolve(import.meta.dirname, "..", "..", ".."),
     path.resolve(import.meta.dirname, "..", "..", "..", ".."),
   );
-  if (!process.resourcesPath) {
+  if (!resourcesPath) {
     roots.push(process.cwd());
   }
   return roots;

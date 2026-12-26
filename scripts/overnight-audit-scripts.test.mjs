@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { auditPublicRelease, resolveGitBinary } from "./audit-public-release.mjs";
+import { auditPublicRelease, REGISTERED_ASSETS, resolveGitBinary } from "./audit-public-release.mjs";
 import { checkBilingualDocs, extractSubstantiveBody } from "./check-bilingual-docs.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -49,8 +49,8 @@ function createBilingualFixture(overrides = {}) {
     "README.zh-CN.md": `<a href="README.md">English</a>\n\n# CraneFilm\n\n${LONG_ZH_PROSE}\n`,
     "CONTRIBUTING.md": `[简体中文](CONTRIBUTING.zh-CN.md)\n\n${LONG_EN_PROSE}\n`,
     "CONTRIBUTING.zh-CN.md": `[English](./CONTRIBUTING.md)\n\n${LONG_ZH_PROSE}\n`,
-    "CODE_OF_CONDUCT.md": "# CoC\n\nBe respectful.\n",
-    "SECURITY.md": "# Security\n\nReport responsibly.\n",
+    "CODE_OF_CONDUCT.md": "# CoC\n\n## English\n\nBe welcoming, respectful, and constructive in community spaces.\n\n## 简体中文\n\n请保持友善、尊重与建设性的开源社区协作方式。\n",
+    "SECURITY.md": "# Security\n\n## English\n\nReport security vulnerabilities privately to repository maintainers.\n\n## 简体中文\n\n请通过私密安全通道向仓库维护者报告安全漏洞。\n",
     "THIRD-PARTY-NOTICES.md": "# Notices\n\nMIT.\n",
     "CHANGELOG.md": "# Changelog\n\n- Init.\n",
     "docs/en/index.md": `# Docs\n\n${LONG_EN_PROSE}\n`,
@@ -283,6 +283,155 @@ describe("Stage 2 S2-2 regression: CI workflow pinning & test wiring (U-021, U-1
     for (const wfName of ["ci.yml", "docs-pages.yml", "labeler.yml", "build-ffmpeg-lgpl.yml"]) {
       const text = fs.readFileSync(path.join(workflowsDir, wfName), "utf8");
       assert.match(text, /timeout-minutes:\s*\d+/, `${wfName} must declare timeout-minutes`);
+    }
+  });
+});
+
+describe("Stage 3 Wave A1 regression: .gitattributes, dependabot & labeler hygiene (U-189, U-191)", () => {
+  test("U-189: .gitattributes is LF-only and covers shell, React/CSS/CJS/MTS, config, and binary rules", () => {
+    const raw = fs.readFileSync(path.join(REPO_ROOT, ".gitattributes"), "utf8");
+    assert.equal(raw.includes("\r\n"), false, ".gitattributes must use LF line endings");
+    for (const pattern of [
+      "*.sh text eol=lf",
+      "*.tsx text eol=lf",
+      "*.css text eol=lf",
+      "*.html text eol=lf",
+      "*.cjs text eol=lf",
+      "*.mts text eol=lf",
+      "*.d.mts text eol=lf",
+      "*.txt text eol=lf",
+      "*.cpp text eol=lf",
+      ".gitignore text eol=lf",
+      ".gitattributes text eol=lf",
+      "CODEOWNERS text eol=lf",
+      "*.png binary",
+      "*.ico binary",
+      "*.otf binary",
+      "*.ttf binary",
+      "*.woff2 binary",
+    ]) {
+      assert.equal(raw.includes(pattern), true, `.gitattributes missing rule: ${pattern}`);
+    }
+  });
+
+  test("U-191: dependabot aggregates pnpm monorepo directories and labeler aligns with issue templates & repo paths", () => {
+    const dependabot = fs.readFileSync(path.join(REPO_ROOT, ".github", "dependabot.yml"), "utf8");
+    const npmEntries = [...dependabot.matchAll(/package-ecosystem:\s*["']?npm["']?/g)];
+    assert.equal(npmEntries.length, 1, "dependabot.yml must aggregate pnpm monorepo into one npm entry");
+    assert.match(dependabot, /directories:\s*\r?\n\s*-\s*["']\/["']\s*\r?\n\s*-\s*["']\/apps\/cli["']\s*\r?\n\s*-\s*["']\/apps\/desktop["']/);
+    assert.match(dependabot, /package-ecosystem:\s*["']?github-actions["']?/);
+
+    const docsIssue = fs.readFileSync(
+      path.join(REPO_ROOT, ".github", "ISSUE_TEMPLATE", "3_docs_feedback.yml"),
+      "utf8"
+    );
+    assert.match(docsIssue, /labels:\s*\["docs",\s*"triage"\]/);
+    assert.equal(docsIssue.includes('"documentation"'), false);
+
+    const labeler = fs.readFileSync(path.join(REPO_ROOT, ".github", "labeler.yml"), "utf8");
+    for (const glob of [
+      "scaffolds/**",
+      "schemas/**",
+      "test-projects/**",
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "tsconfig.base.json",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "apps/cli/tests/*mcp*.test.ts",
+      "apps/cli/tests/fixtures/agent-adapters/mcp.contract.json",
+    ]) {
+      assert.equal(labeler.includes(`"${glob}"`), true, `.github/labeler.yml missing glob: ${glob}`);
+    }
+  });
+});
+
+describe("Stage 3 Wave D1c regression: bilingual docs, LibTV CLI parity & asset notices (U-182, U-183, U-185, U-186)", () => {
+  test("U-182: adapter-boundaries docs align syncDirection enum with agent-adapter-contract schema", () => {
+    for (const rel of [
+      "docs/en/contributors/adapter-boundaries.md",
+      "docs/zh/contributors/adapter-boundaries.md",
+    ]) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      assert.equal(content.includes("one-way-project-to-adapter"), true, `${rel} missing one-way-project-to-adapter`);
+      assert.equal(content.includes("one-way-view"), false, `${rel} still contains stale one-way-view`);
+    }
+  });
+
+  test("U-183: libtv-asset-adapter docs cover all registered top-level LibTV subcommands and clarify model mapping", () => {
+    const registerSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "apps", "cli", "src", "lib", "libtv", "register.ts"),
+      "utf8"
+    );
+    const registeredCommands = [...registerSrc.matchAll(/libtv\s*\.command\(\s*"([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(registeredCommands.length >= 20, true, "expected at least 20 registered libtv subcommands");
+
+    for (const rel of [
+      "docs/en/contributors/libtv-asset-adapter.md",
+      "docs/zh/contributors/libtv-asset-adapter.md",
+    ]) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      for (const cmd of registeredCommands) {
+        assert.match(
+          content,
+          new RegExp(`cranefilm\\s+libtv\\s+${cmd}(?:\\b|\\s|$)`),
+          `${rel} missing top-level command: cranefilm libtv ${cmd}`
+        );
+      }
+      assert.equal(content.includes("lib-image-2.6-s"), true, `${rel} missing lib-image-2.6-s`);
+      assert.equal(content.includes("lib-image-2"), true, `${rel} missing lib-image-2`);
+      assert.equal(content.includes("&#123;&#123;"), true, `${rel} lost VitePress Mustache escaping`);
+    }
+  });
+
+  test("U-185: THIRD-PARTY-NOTICES files stay in lockstep with every REGISTERED_ASSETS entry", () => {
+    const registeredPaths = Object.keys(REGISTERED_ASSETS);
+    assert.equal(registeredPaths.length >= 11, true, "expected at least 11 REGISTERED_ASSETS entries");
+
+    for (const rel of [
+      "THIRD-PARTY-NOTICES.md",
+      "apps/desktop/resources/LICENSES/THIRD_PARTY_NOTICES.md",
+    ]) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      assert.equal(/\bFfmpeg\b/.test(content), false, `${rel} contains Ffmpeg casing typo`);
+      for (const assetPath of registeredPaths) {
+        assert.equal(content.includes(assetPath), true, `${rel} missing registered asset: ${assetPath}`);
+      }
+    }
+  });
+
+  test("U-186: Step 7 public manual and 03-step-contracts align with Desktop publish workspace outputs", () => {
+    const stepContracts = fs.readFileSync(
+      path.join(REPO_ROOT, "docs", "context-engineering", "03-step-contracts.md"),
+      "utf8"
+    );
+    assert.equal(stepContracts.includes("master-16x9.png"), true);
+    assert.equal(stepContracts.includes("master-3x4.png"), true);
+    assert.equal(stepContracts.includes("cover-{16x9,3x4,4x3,6x7}.png"), true);
+    assert.equal(stepContracts.includes("cover-16x9-master.png"), false);
+    assert.equal(stepContracts.includes("cover-crop.json"), false);
+
+    for (const rel of [
+      "docs/en/workflow/step-07-publish-materials.md",
+      "docs/zh/workflow/step-07-publish-materials.md",
+    ]) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      for (const token of [
+        "sameAsDouyin",
+        "master-16x9.png",
+        "master-3x4.png",
+        "cover-16x9.png",
+        "cover-3x4.png",
+        "cover-4x3.png",
+        "cover-6x7.png",
+        "720px",
+        "5000 UTF-8",
+        "&#123;&#123;Image n&#125;&#125;",
+      ]) {
+        assert.equal(content.includes(token), true, `${rel} missing publish manual token: ${token}`);
+      }
+      assert.equal(content.includes("{{Image"), false, `${rel} contains unescaped Vue Mustache {{Image`);
     }
   });
 });

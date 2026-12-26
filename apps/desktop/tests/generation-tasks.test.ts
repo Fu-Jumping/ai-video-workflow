@@ -29,7 +29,7 @@ import {
 import { createTaskManager, type TaskManager } from "../src/service/tasks/manager.js";
 import { createConcurrencyPolicy } from "../src/service/tasks/concurrency-policy.js";
 import { resumeInterruptedGeneration, type GenerationRequest } from "../src/service/tasks/generation.js";
-import { createMockGenerationPlatform } from "../src/service/tasks/mock-platform.js";
+import { createMockGenerationPlatform, type MockGenerationPlatform } from "../src/service/tasks/mock-platform.js";
 import { readTaskRecords } from "../src/service/tasks/jsonl.js";
 import type { TaskRecordLine, TaskView } from "../src/service/tasks/types.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";
@@ -443,11 +443,39 @@ describe("并行队列：快慢两个生成任务并行推进，快的不等慢�
   }, 60000);
 
   it("慢任务（slow）仍在等平台时，快任务（success）已完成", async () => {
+    const slowPollGate = createGate();
+    let slowPlatformTaskId: string | null = null;
+    let slowSubmittedAt = "";
+    let slowReleased = false;
+    const innerPlatform = createMockGenerationPlatform({
+      timings: { queueDelayMs: 0, generateDelayMs: 0, slowGenerateDelayMs: 0, paymentFailDelayMs: 0 },
+    });
+    const generationPlatform: MockGenerationPlatform = {
+      ...innerPlatform,
+      async submit(input, signal) {
+        const snapshot = await innerPlatform.submit(input, signal);
+        if (input.scenario === "slow") {
+          slowPlatformTaskId = snapshot.platformTaskId;
+          slowSubmittedAt = snapshot.submittedAt;
+        }
+        return snapshot;
+      },
+      async poll(platformTaskId, signal) {
+        if (platformTaskId === slowPlatformTaskId && !slowReleased) {
+          slowPollGate.enter();
+          return {
+            platformTaskId,
+            status: "generating",
+            scenario: "slow",
+            submittedAt: slowSubmittedAt,
+          };
+        }
+        return innerPlatform.poll(platformTaskId, signal);
+      },
+    };
     const manager = await createTaskManager({
       projectRoot,
-      generationPlatform: createMockGenerationPlatform({
-        timings: { queueDelayMs: 0, generateDelayMs: 30, slowGenerateDelayMs: 2_000, paymentFailDelayMs: 0 },
-      }),
+      generationPlatform,
       generationPollIntervalMs: 10,
       concurrencyPolicy: createConcurrencyPolicy({
         platformLimits: { mock: 4 },
@@ -466,11 +494,16 @@ describe("并行队列：快慢两个生成任务并行推进，快的不等慢�
     expect(fast.ok).toBe(true);
     if (!slow.ok || !fast.ok) return;
 
-    await waitFinished(manager, fast.data.id);
-    // 快任务完结时慢任务仍在跑（互不阻塞的铁证）。
-    const slowView = manager.getTask(slow.data.id)!;
-    expect(slowView.state).toBe("running");
-    expect(slowView.stages.some((stage) => stage.name === "await-platform" && stage.status === "running")).toBe(true);
+    try {
+      await slowPollGate.entered;
+      await waitFinished(manager, fast.data.id);
+      // 快任务完结时慢任务仍确定性地停在 await-platform（互不阻塞的铁证）。
+      const slowView = manager.getTask(slow.data.id)!;
+      expect(slowView.state).toBe("running");
+      expect(slowView.stages.some((stage) => stage.name === "await-platform" && stage.status === "running")).toBe(true);
+    } finally {
+      slowReleased = true;
+    }
 
     await waitFinished(manager, slow.data.id);
     expect(manager.getTask(slow.data.id)?.result?.ok).toBe(true);
