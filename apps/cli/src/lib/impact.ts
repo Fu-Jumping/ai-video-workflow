@@ -1,14 +1,19 @@
 import fs from "fs-extra";
 import path from "node:path";
 
-import { CONTENT_ROOT_DIRECTORY, WORKFLOW_STEPS } from "./constants.js";
+import { CONTENT_ROOT_DIRECTORY, STEP_DIR_BY_NUMBER, WORKFLOW_STEPS } from "./constants.js";
 import {
   collectLockedPromptOverrides,
   readShotOverridesForAssemble,
   type LockedShotOverrideSummary
 } from "./content-assemble.js";
 import { buildContentTree, hasMigrationSnapshot, resolveContentMode } from "./content-tree.js";
-import { extractReferenceAssets } from "./reference-assets.js";
+import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
+import {
+  declaredReferenceAssetTokens,
+  extractDeclaredTokenFileLinks,
+  extractReferenceAssets
+} from "./reference-assets.js";
 import { parseSettingDocument } from "./setting-models.js";
 import {
   buildShotGraph,
@@ -142,16 +147,41 @@ const IGNORED_IMPACT_DIRS = new Set([
   "_inbox"
 ]);
 
-async function walkMarkdownFiles(root: string, current = root): Promise<string[]> {
+async function safeReadTextInsideRoot(projectRoot: string, absPath: string): Promise<string | null> {
+  try {
+    await assertNoSymlinkInsideRoot(projectRoot, absPath, "Impact scan target");
+  } catch {
+    return null;
+  }
+  const stat = await fs.lstat(absPath).catch(() => null);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+    return null;
+  }
+  return fs.readFile(absPath, "utf8");
+}
+
+async function walkMarkdownFiles(projectRoot: string, root: string, current = root): Promise<string[]> {
+  try {
+    await assertNoSymlinkInsideRoot(projectRoot, current, "Impact scan directory");
+  } catch {
+    return [];
+  }
+  const dirStat = await fs.lstat(current).catch(() => null);
+  if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return [];
+  }
   const entries = await fs.readdir(current, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of entries) {
+    if (entry.isSymbolicLink()) {
+      continue;
+    }
     if (entry.isDirectory() && IGNORED_IMPACT_DIRS.has(entry.name)) {
       continue;
     }
     const fullPath = path.join(current, entry.name);
     if (entry.isDirectory()) {
-      files.push(...(await walkMarkdownFiles(root, fullPath)));
+      files.push(...(await walkMarkdownFiles(projectRoot, root, fullPath)));
     } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
       files.push(normalizeRelPath(path.relative(root, fullPath)));
     }
@@ -264,6 +294,9 @@ function collectShotDownstream(
 ): void {
   for (const shotId of shotIdsForPath(graph, relPath, contentTree)) {
     for (const shot of graph.shots.filter((candidate) => candidate.id === shotId)) {
+      if (sourceStep === 3 && shot.storyboard && shot.storyboard.relPath !== relPath) {
+        seen.add(shot.storyboard.relPath);
+      }
       if (sourceStep <= 3) {
         for (const file of shot.imagePrompts) {
           seen.add(file.relPath);
@@ -308,7 +341,7 @@ async function collectFilesContainingAny(
     if (!(await fs.pathExists(stepRoot))) {
       continue;
     }
-    const relFiles = await walkMarkdownFiles(stepRoot);
+    const relFiles = await walkMarkdownFiles(projectRoot, stepRoot);
     for (const withinStep of relFiles) {
       const relPath = normalizeRelPath(path.posix.join(item.directory, withinStep));
       if (directPaths.has(relPath) || seenScanned.has(relPath)) {
@@ -318,7 +351,10 @@ async function collectFilesContainingAny(
       if (await hasMigrationSnapshot(projectRoot, relPath)) {
         continue;
       }
-      const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
+      const content = await safeReadTextInsideRoot(projectRoot, path.join(projectRoot, ...relPath.split("/")));
+      if (content === null) {
+        continue;
+      }
       const lower = content.toLocaleLowerCase();
       if (normalizedNeedles.some((needle) => lower.includes(needle))) {
         result.add(relPath);
@@ -330,11 +366,11 @@ async function collectFilesContainingAny(
       continue;
     }
     seenScanned.add(relPath);
-    const absPath = path.join(projectRoot, ...relPath.split("/"));
-    if (!(await fs.pathExists(absPath))) {
+    const content = await safeReadTextInsideRoot(projectRoot, path.join(projectRoot, ...relPath.split("/")));
+    if (content === null) {
       continue;
     }
-    const lower = (await fs.readFile(absPath, "utf8")).toLocaleLowerCase();
+    const lower = content.toLocaleLowerCase();
     if (normalizedNeedles.some((needle) => lower.includes(needle))) {
       result.add(relPath);
     }
@@ -347,6 +383,60 @@ function matchedReferenceTokens(content: string, keyword: string): string[] {
   return extractReferenceAssets(content)
     .map((asset) => asset.token)
     .filter((token) => token.toLocaleLowerCase().includes(keywordLower));
+}
+
+function matchedStep2EntityTokens(relPath: string, content: string, keyword: string): string[] {
+  const tokens = new Set<string>(matchedReferenceTokens(content, keyword));
+  const keywordLower = keyword.toLocaleLowerCase();
+  const parsed = parseSettingDocument(content, relPath);
+  let matchedAnyItem = false;
+
+  for (const item of parsed.items) {
+    const itemMatches =
+      item.name.toLocaleLowerCase().includes(keywordLower) ||
+      item.raw.toLocaleLowerCase().includes(keywordLower) ||
+      item.id.toLocaleLowerCase().includes(keywordLower);
+    const matchingChildren = item.children.filter(
+      (child) =>
+        itemMatches ||
+        child.name.toLocaleLowerCase().includes(keywordLower) ||
+        child.raw.toLocaleLowerCase().includes(keywordLower) ||
+        child.id.toLocaleLowerCase().includes(keywordLower)
+    );
+    if (itemMatches || matchingChildren.length > 0) {
+      matchedAnyItem = true;
+      for (const asset of declaredReferenceAssetTokens(item.raw, { relPath })) {
+        tokens.add(asset.token);
+      }
+      for (const asset of extractReferenceAssets(item.raw)) {
+        tokens.add(asset.token);
+      }
+      for (const token of extractDeclaredTokenFileLinks(item.raw, relPath).keys()) {
+        tokens.add(token);
+      }
+      for (const child of matchingChildren) {
+        for (const asset of extractReferenceAssets(child.raw)) {
+          tokens.add(asset.token);
+        }
+        for (const token of extractDeclaredTokenFileLinks(child.raw, relPath).keys()) {
+          tokens.add(token);
+        }
+      }
+    }
+  }
+
+  // Single-entity Step 2 file: propagate all tokens declared by this entity document
+  // (e.g. `@林小满三视图` declared in header or `## 参考资产` when body detail changed).
+  if (parsed.items.length <= 1 && (matchedAnyItem || content.toLocaleLowerCase().includes(keywordLower))) {
+    for (const asset of declaredReferenceAssetTokens(content, { relPath })) {
+      tokens.add(asset.token);
+    }
+    for (const token of extractDeclaredTokenFileLinks(content, relPath).keys()) {
+      tokens.add(token);
+    }
+  }
+
+  return [...tokens];
 }
 
 function matchedSettingRefNeedles(relPath: string, content: string, keyword: string): string[] {
@@ -394,13 +484,16 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
     if (!(await fs.pathExists(stepRoot))) {
       continue;
     }
-    const relFiles = await walkMarkdownFiles(stepRoot);
+    const relFiles = await walkMarkdownFiles(projectRoot, stepRoot);
     for (const withinStep of relFiles) {
       const relPath = normalizeRelPath(path.posix.join(item.directory, withinStep));
       if (await hasMigrationSnapshot(projectRoot, relPath)) {
         continue;
       }
-      const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
+      const content = await safeReadTextInsideRoot(projectRoot, path.join(projectRoot, ...relPath.split("/")));
+      if (content === null) {
+        continue;
+      }
       const count = countOccurrences(content, trimmed);
       if (count > 0) {
         matches.set(relPath, toHit(relPath, item.directory, count, contentTree));
@@ -409,11 +502,11 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
   }
   // 内容树（03_分镜与镜头/）是正文唯一事实源，携带精确的镜头与分镜身份。
   for (const relPath of contentTree?.files ?? []) {
-    const absPath = path.join(projectRoot, ...relPath.split("/"));
-    if (!(await fs.pathExists(absPath))) {
+    const content = await safeReadTextInsideRoot(projectRoot, path.join(projectRoot, ...relPath.split("/")));
+    if (content === null) {
       continue;
     }
-    const count = countOccurrences(await fs.readFile(absPath, "utf8"), trimmed);
+    const count = countOccurrences(content, trimmed);
     if (count > 0) {
       matches.set(relPath, toHit(relPath, CONTENT_ROOT_DIRECTORY, count, contentTree));
     }
@@ -431,17 +524,25 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
   }
 
   // Reference-token & V6 setting ref propagation: if the keyword corresponds to a declared Step 2 asset
-  // (`@角色三视图` / `@场景场景图`) or V6 setting entity (`ref:<settingId>`), find downstream files that carry it.
+  // (`@角色三视图` / `@场景场景图`) or Step 2 entity body attribute / V6 setting entity (`ref:<settingId>`),
+  // find downstream files that carry it.
   const matchedTokens = new Set<string>();
   for (const hit of matches.values()) {
     if (hit.step <= 2) {
-      const content = await fs.readFile(path.join(projectRoot, ...hit.relPath.split("/")), "utf8");
-      for (const token of matchedReferenceTokens(content, trimmed)) {
-        matchedTokens.add(token);
+      const content = await safeReadTextInsideRoot(projectRoot, path.join(projectRoot, ...hit.relPath.split("/")));
+      if (content === null) {
+        continue;
       }
       if (hit.step === 2) {
+        for (const token of matchedStep2EntityTokens(hit.relPath, content, trimmed)) {
+          matchedTokens.add(token);
+        }
         for (const refNeedle of matchedSettingRefNeedles(hit.relPath, content, trimmed)) {
           matchedTokens.add(refNeedle);
+        }
+      } else {
+        for (const token of matchedReferenceTokens(content, trimmed)) {
+          matchedTokens.add(token);
         }
       }
     }
@@ -450,8 +551,10 @@ export async function analyzeImpact(projectRoot: string, keyword: string): Promi
   for (const relPath of tokenFiles) {
     reviewPaths.add(relPath);
     const stepDir = relPath.split("/")[0] ?? "";
-    if (stepDir === CONTENT_ROOT_DIRECTORY) {
+    if (stepDir === CONTENT_ROOT_DIRECTORY || stepDir === STEP_DIR_BY_NUMBER[3]) {
       collectShotDownstream(graph, relPath, 3, reviewPaths, contentTree);
+    } else if (stepDir === STEP_DIR_BY_NUMBER[4] || relPath.startsWith("04_")) {
+      collectShotDownstream(graph, relPath, 4, reviewPaths, contentTree);
     }
   }
 
@@ -511,12 +614,14 @@ export async function analyzeImageNodeImpact(projectRoot: string, imageNode: str
   const reviewPaths = new Set<string>();
   const affectedShots = new Set<string>();
 
+  let matchedNode = false;
   const keyframe = state?.keyframes.find((item) =>
     item.nodeId === imageNode ||
     item.finalNodeId === imageNode ||
     item.refineRounds?.some((round) => round.refineNodeId === imageNode)
   );
   if (keyframe) {
+    matchedNode = true;
     affectedShots.add(keyframe.shotId);
     const video = plan.videos.find((candidate) =>
       candidate.groupId === keyframe.groupId && candidate.shotId === keyframe.shotId
@@ -537,6 +642,7 @@ export async function analyzeImageNodeImpact(projectRoot: string, imageNode: str
       item.refineRounds?.some((round) => round.refineNodeId === imageNode)
     );
     if (anchor) {
+      matchedNode = true;
       for (const keyframe of plan.keyframes.filter((candidate) => candidate.referenceTokens.includes(anchor.token))) {
         reviewPaths.add(keyframe.sourcePath);
         affectedShots.add(keyframe.shotId);
@@ -559,6 +665,11 @@ export async function analyzeImageNodeImpact(projectRoot: string, imageNode: str
     "`reviewCandidates` 是会受该首版/精修图影响的 Step 4/5 源文件，需人工复核。",
     "这是执行层节点关联辅助，不代替语义影响分析。"
   ];
+  if (!state) {
+    notes.push("告警：项目尚未生成 .libtv/state.json，无法确认该图片节点的下游影响，请勿误判为无影响。");
+  } else if (!matchedNode) {
+    notes.push(`告警：未在 .libtv/state.json 中找到图片节点 ${imageNode}，请核对节点编号是否拼写正确，切勿误判为无下游影响。`);
+  }
 
   const [contentTree, graph] = await Promise.all([
     readContentTreeIndex(projectRoot),

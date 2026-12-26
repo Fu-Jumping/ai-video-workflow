@@ -85,9 +85,9 @@ function vaultFsPath(outRoot: string, vaultPath: string): string {
   return path.join(outRoot, ...vaultPath.split("/"));
 }
 
-/** 05_素材审阅/_素材/关键帧/镜头-001/<文件名> */
+/** 05_素材审阅/_素材/关键帧/镜头-001/关键帧-01/<文件名> */
 function expectedAssetVaultPath(fileName: string): string {
-  return [mediaReviewDirectory, "_素材", "关键帧", "镜头-001", fileName].join("/");
+  return [mediaReviewDirectory, "_素材", "关键帧", "镜头-001", "关键帧-01", fileName].join("/");
 }
 
 async function exportVault(projectRoot: string): Promise<{ outRoot: string; files: { vaultPath: string; content: string }[] }> {
@@ -114,7 +114,7 @@ describe("素材副本复制进 vault", () => {
     // 2) 页面嵌入指向 vault 内副本，不再写项目相对路径
     const pagePath = mediaReviewPagePath("keyframe", "镜头-001", "关键帧-01");
     const page = files.find((file) => file.vaultPath === pagePath)!.content;
-    expect(page).toContain("![[05_素材审阅/_素材/关键帧/镜头-001/" + selected.fileName + "]]");
+    expect(page).toContain("![[05_素材审阅/_素材/关键帧/镜头-001/关键帧-01/" + selected.fileName + "]]");
     expect(page).not.toContain("![[" + projectRelativeFile + "]]");
     expect(page).not.toContain("文件缺失");
 

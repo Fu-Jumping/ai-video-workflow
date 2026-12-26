@@ -18,8 +18,8 @@ import {
   type MediaCategory,
   type MediaRecord
 } from "../media-records.js";
+import { assertExistingNonSymlinkDirectory } from "../fs-utils.js";
 import { readProjectConfig } from "../project-config.js";
-import { assertExistingDirectory } from "../project-root.js";
 import { lintProjectPrompts, PROMPT_LINT_SUGGESTIONS } from "../prompt-linter.js";
 import {
   readReferencesIndexReadOnly,
@@ -617,7 +617,7 @@ export async function buildMcpReviewQueueStatus(
   } = {}
 ): Promise<McpReviewQueueStatusResult> {
   const resolvedRoot = path.resolve(projectRoot);
-  await assertExistingDirectory(resolvedRoot, "Project root");
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
   const sanitizer = createMcpPathSanitizer(resolvedRoot);
   const includeChecks = options.includeChecks === true;
   const includeDiffs = options.includeDiffs === true;
@@ -835,7 +835,7 @@ export async function buildMcpMediaStatus(
   options: { includeReferences?: boolean; includeSettings?: boolean } = {}
 ): Promise<McpMediaStatusResult> {
   const resolvedRoot = path.resolve(projectRoot);
-  await assertExistingDirectory(resolvedRoot, "Project root");
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
   const sanitizer = createMcpPathSanitizer(resolvedRoot);
   const includeReferences = options.includeReferences !== false;
   const includeSettings = options.includeSettings !== false;
@@ -1003,7 +1003,7 @@ export async function buildMcpMediaStatus(
  */
 export async function buildMcpDreaminaStatus(projectRoot: string): Promise<McpDreaminaStatusResult> {
   const resolvedRoot = path.resolve(projectRoot);
-  await assertExistingDirectory(resolvedRoot, "Project root");
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
   const sanitizer = createMcpPathSanitizer(resolvedRoot);
   const readRes = await readDreaminaBindingsReadOnly(resolvedRoot);
 
@@ -1145,8 +1145,10 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       inputSchema: runProjectVerifyInputSchema,
       handler: async (input) => {
         const parsed = z.object(runProjectVerifyInputSchema).parse(input ?? {});
+        const resolvedRoot = path.resolve(options.projectRoot);
+        await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
         const result = await verifyProject({
-          projectRoot: options.projectRoot,
+          projectRoot: resolvedRoot,
           ide: options.ide,
           pack: options.pack,
           ...(parsed.step !== undefined ? { step: parsed.step } : {}),
@@ -1198,7 +1200,9 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       inputSchema: listOpenAnnotationsInputSchema,
       handler: async (input) => {
         const parsed = z.object(listOpenAnnotationsInputSchema).parse(input ?? {});
-        const listed = await listReviewAnnotations(options.projectRoot, {
+        const resolvedRoot = path.resolve(options.projectRoot);
+        await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
+        const listed = await listReviewAnnotations(resolvedRoot, {
           includeResolved: parsed.includeResolved === true
         });
         if (!listed.ok) {
@@ -1232,7 +1236,7 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
           throw new Error("keyword 与 imageNode 不能同时传入，请二选一。");
         }
         const resolvedRoot = path.resolve(options.projectRoot);
-        await assertExistingDirectory(resolvedRoot, "Project root");
+        await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
         const sanitizer = createMcpPathSanitizer(resolvedRoot);
         const result = parsed.imageNode
           ? await analyzeImageNodeImpact(resolvedRoot, parsed.imageNode)
@@ -1249,7 +1253,7 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       handler: async (input) => {
         const parsed = z.object(checkProjectFreshnessInputSchema).parse(input ?? {});
         const resolvedRoot = path.resolve(options.projectRoot);
-        await assertExistingDirectory(resolvedRoot, "Project root");
+        await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
         const sanitizer = createMcpPathSanitizer(resolvedRoot);
         const report = await checkProjectFreshness(
           resolvedRoot,
@@ -1267,7 +1271,7 @@ export function buildMcpTools(options: BuildMcpToolsOptions): McpToolDefinition[
       handler: async (input): Promise<McpLintProjectPromptsResult> => {
         const parsed = z.object(lintProjectPromptsInputSchema).parse(input ?? {});
         const resolvedRoot = path.resolve(options.projectRoot);
-        await assertExistingDirectory(resolvedRoot, "Project root");
+        await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
         const sanitizer = createMcpPathSanitizer(resolvedRoot);
 
         let config: ProjectConfig | null = null;

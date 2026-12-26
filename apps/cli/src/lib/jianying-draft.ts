@@ -2,9 +2,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "fs-extra";
 import { open } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 
-import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
+import { assertNonSymlinkDirectoryIfExists, assertNoSymlinkInsideRoot } from "./fs-utils.js";
 
 import { mp4VideoTrackSize } from "./media-duration.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
@@ -206,6 +207,8 @@ export interface DraftResult {
   draftDir: string | null;
   draftId: string | null;
   timelineId: string | null;
+  /** 草稿是否已成功注册到剪映 root_meta_info.json 索引。 */
+  indexRegistered?: boolean;
   issues: VerificationIssue[];
 }
 
@@ -240,16 +243,8 @@ export async function buildDraftPlan(projectRoot: string, draftName?: string): P
       skipped.push({ shotKey: row.shotKey, reason: "缺素材（顺序表已标占位）" });
       continue;
     }
-    if (row.durationSeconds === undefined) {
-      skipped.push({ shotKey: row.shotKey, reason: "视频时长探测失败（容器缺 moov/mvhd？）" });
-      issues.push({
-        code: "jianying-draft-skip",
-        message: "镜头「" + row.shotKey + "」的视频「" + row.videoFile + "」时长无法探测，本轮跳过；请检查文件是否为有效 mp4。",
-        path: row.videoFile
-      });
-      continue;
-    }
-    // 与素材记录自检同源：优先用行上携带的记录身份与候选冻结目录取径；缺失时按默认输出目录回退。
+    // 先校验项目内物理文件是否存在，再判断时长探测，避免缺文件误报为「容器缺 moov/mvhd」；
+    // 符号链接与越界防护仍由 copyDraftVideosDedup 在实际复制阶段严格拦截。
     const fallbackObjectId = row.shotKey.split("/")[2] ?? row.shotKey;
     const identity =
       row.videoIdentity ?? { category: "video" as const, objectId: fallbackObjectId, purpose: videoPurpose };
@@ -258,12 +253,30 @@ export async function buildDraftPlan(projectRoot: string, draftName?: string): P
     const absPath = candidate
       ? await resolveMediaFilePath(projectRoot, identity, candidate, record?.candidates ?? [])
       : path.join(projectRoot, mediaOutputDirectory(identity), row.videoFile);
-    if (!absPath || !(await fs.pathExists(absPath))) {
+    let sourceExists = false;
+    if (absPath) {
+      try {
+        const st = await fs.stat(absPath);
+        sourceExists = st.isFile();
+      } catch {
+        sourceExists = false;
+      }
+    }
+    if (!absPath || !sourceExists) {
       const expectedDir = candidate ? candidateMediaDirectory(identity, candidate) : mediaOutputDirectory(identity);
       skipped.push({ shotKey: row.shotKey, reason: "选用文件在项目里不存在（" + expectedDir + "）" });
       issues.push({
         code: "jianying-draft-skip",
         message: "镜头「" + row.shotKey + "」的选用文件「" + row.videoFile + "」不存在，本轮跳过。",
+        path: row.videoFile
+      });
+      continue;
+    }
+    if (row.durationSeconds === undefined) {
+      skipped.push({ shotKey: row.shotKey, reason: "视频时长探测失败（容器缺 moov/mvhd？）" });
+      issues.push({
+        code: "jianying-draft-skip",
+        message: "镜头「" + row.shotKey + "」的视频「" + row.videoFile + "」时长无法探测，本轮跳过；请检查文件是否为有效 mp4。",
         path: row.videoFile
       });
       continue;
@@ -689,13 +702,133 @@ export async function copyDraftVideosDedup(
   return copiedFiles;
 }
 
+function isProcessAliveForLock(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return code === "EPERM";
+  }
+}
+
+async function withJianyingIndexLock<T>(indexFilePath: string, fn: () => Promise<T>): Promise<T> {
+  const indexDir = path.dirname(path.resolve(indexFilePath));
+  const lockPath = path.join(indexDir, ".root_meta_info.cranefilm.lock");
+  const timeoutMs = 10_000;
+  const staleMs = 60_000;
+  const deadline = Date.now() + timeoutMs;
+  const localHost = os.hostname();
+  const payload = JSON.stringify({
+    pid: process.pid,
+    hostname: localHost,
+    createdAt: new Date().toISOString()
+  });
+
+  let acquired = false;
+  let attempt = 0;
+  while (!acquired) {
+    const existingLockStat = await fs.lstat(lockPath).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      throw err;
+    });
+    if (existingLockStat && (existingLockStat.isSymbolicLink() || !existingLockStat.isFile())) {
+      throw new Error(`剪映索引锁文件不是普通非符号链接文件，已拒绝写入：${lockPath}`);
+    }
+    try {
+      const handle = await open(lockPath, "wx", 0o666);
+      try {
+        await handle.writeFile(payload, "utf8");
+      } finally {
+        await handle.close();
+      }
+      acquired = true;
+      break;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "EEXIST") {
+        throw error;
+      }
+      // 仅在持锁进程已退出或锁陈旧时回收，防止并发生成草稿互相覆盖 root_meta_info.json。
+      const lockStat = await fs.lstat(lockPath).catch(() => null);
+      if (lockStat) {
+        if (lockStat.isSymbolicLink() || !lockStat.isFile()) {
+          throw new Error(`剪映索引锁文件不是普通非符号链接文件，已拒绝写入：${lockPath}`);
+        }
+        let stale = Date.now() - lockStat.mtimeMs > staleMs;
+        try {
+          const raw = await fs.readFile(lockPath, "utf8");
+          const parsed = JSON.parse(raw) as { pid?: unknown; hostname?: unknown };
+          if (
+            typeof parsed.pid === "number" &&
+            (typeof parsed.hostname !== "string" || parsed.hostname === localHost) &&
+            !isProcessAliveForLock(parsed.pid)
+          ) {
+            stale = true;
+          }
+        } catch {
+          // 锁文件正在写入或内容不完整时等待下一次重试。
+        }
+        if (stale) {
+          const recoverPath = `${lockPath}.recover-${process.pid}-${randomUUID().slice(0, 8)}`;
+          const recoverStat = await fs.lstat(recoverPath).catch(() => null);
+          if (!recoverStat) {
+            const moved = await fs.rename(lockPath, recoverPath).then(() => true, () => false);
+            if (moved) {
+              await fs.unlink(recoverPath).catch(() => undefined);
+              continue;
+            }
+          }
+        }
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`等待剪映索引锁超时（${lockPath}）；请确认没有另一个草稿生成任务正在运行。`);
+      }
+      attempt += 1;
+      await sleepMs(Math.min(80, 20 * attempt));
+    }
+  }
+
+  try {
+    return await fn();
+  } finally {
+    await fs.unlink(lockPath).catch(() => undefined);
+  }
+}
+
+async function verifyEncryptedDraftOutput(filePath: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const stat = await fs.lstat(filePath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat) {
+    return { ok: false, reason: "加密后未生成目标密文文件" };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return { ok: false, reason: "目标密文输出不是普通非符号链接文件" };
+  }
+  if (stat.size <= 0) {
+    return { ok: false, reason: "目标密文输出为空文件（0 字节）" };
+  }
+  return { ok: true };
+}
+
 /**
  * 生成剪映原生草稿（D3）：明文构造 → jycrypto 加密 → 全新目录落盘 → 注册索引。
  * 落盘前拒绝覆盖任何已存在内容；索引改动前把原文件备份进草稿目录的 .cranefilm/。
  */
 export async function generateJianyingDraft(options: GenerateDraftOptions): Promise<DraftResult> {
   const issues: VerificationIssue[] = [];
-  const fail = (plan: DraftPlan | null): DraftResult => ({ ok: false, plan, draftDir: null, draftId: null, timelineId: null, issues });
+  const fail = (plan: DraftPlan | null): DraftResult => ({
+    ok: false,
+    plan,
+    draftDir: null,
+    draftId: null,
+    timelineId: null,
+    indexRegistered: false,
+    issues
+  });
 
   // 最先拦截非法草稿名与目录越界（无副作用，即使没有匹配的剪映 DLL 也立即报错）。
   if (options.draftName !== undefined) {
@@ -748,15 +881,41 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     return fail(plan);
   }
   const { draftDir, resolvedDraftsRoot } = targetCheck;
+  try {
+    await assertNonSymlinkDirectoryIfExists(resolvedDraftsRoot, "剪映草稿根目录");
+  } catch (error) {
+    issues.push({
+      code: "jianying-draft-error",
+      message: error instanceof Error ? error.message : String(error),
+      path: resolvedDraftsRoot
+    });
+    return fail(plan);
+  }
   const safeRemoveDraftDir = async (): Promise<void> => {
     if (isStrictlyInsideDir(draftDir, resolvedDraftsRoot)) {
       await fs.remove(draftDir).catch(() => undefined);
     }
   };
-  if (await fs.pathExists(draftDir)) {
+  const draftDirStat = await fs.lstat(draftDir).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (draftDirStat !== null) {
     issues.push({
       code: "jianying-draft-error",
-      message: "草稿目录已存在：" + draftDir + "；为不覆盖任何已有内容，本次未生成。请换 --name 或先在剪映里删掉旧草稿。",
+      message: draftDirStat.isSymbolicLink()
+        ? "草稿目标路径是符号链接（含悬空软链），已拒绝写入：" + draftDir
+        : "草稿目录已存在：" + draftDir + "；为不覆盖任何已有内容，本次未生成。请换 --name 或先在剪映里删掉旧草稿。",
+      path: draftDir
+    });
+    return fail(plan);
+  }
+  try {
+    await assertNoSymlinkInsideRoot(resolvedDraftsRoot, draftDir, "剪映草稿目录");
+  } catch (error) {
+    issues.push({
+      code: "jianying-draft-error",
+      message: error instanceof Error ? error.message : String(error),
       path: draftDir
     });
     return fail(plan);
@@ -847,15 +1006,37 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     await fs.writeFile(plainContentPath, contentText, "utf8");
     await fs.writeFile(plainMetaPath, metaText, "utf8");
 
-    const encContent = runJycrypto(options.jycryptoPath, options.jianyingDir, ["enc", plainContentPath, path.join(draftDir, "draft_content.json")]);
+    const draftContentPath = path.join(draftDir, "draft_content.json");
+    const encContent = runJycrypto(options.jycryptoPath, options.jianyingDir, ["enc", plainContentPath, draftContentPath]);
     if (!encContent.ok || !encContent.output.includes("roundtrip=1")) {
       issues.push({ code: "jianying-draft-error", message: "草稿正文加密失败：" + encContent.output, path: draftDir });
       await safeRemoveDraftDir();
       return fail(plan);
     }
-    const encMeta = runJycrypto(options.jycryptoPath, options.jianyingDir, ["enc", plainMetaPath, path.join(draftDir, "draft_meta_info.json")]);
+    const contentCheck = await verifyEncryptedDraftOutput(draftContentPath);
+    if (!contentCheck.ok) {
+      issues.push({
+        code: "jianying-draft-error",
+        message: "草稿正文加密校验失败（" + contentCheck.reason + "）：" + draftContentPath,
+        path: draftContentPath
+      });
+      await safeRemoveDraftDir();
+      return fail(plan);
+    }
+    const draftMetaPath = path.join(draftDir, "draft_meta_info.json");
+    const encMeta = runJycrypto(options.jycryptoPath, options.jianyingDir, ["enc", plainMetaPath, draftMetaPath]);
     if (!encMeta.ok || !encMeta.output.includes("roundtrip=1")) {
       issues.push({ code: "jianying-draft-error", message: "草稿元信息加密失败：" + encMeta.output, path: draftDir });
+      await safeRemoveDraftDir();
+      return fail(plan);
+    }
+    const metaCheck = await verifyEncryptedDraftOutput(draftMetaPath);
+    if (!metaCheck.ok) {
+      issues.push({
+        code: "jianying-draft-error",
+        message: "草稿元信息加密校验失败（" + metaCheck.reason + "）：" + draftMetaPath,
+        path: draftMetaPath
+      });
       await safeRemoveDraftDir();
       return fail(plan);
     }
@@ -913,9 +1094,8 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     return fail(plan);
   }
 
-  // 索引注册：原索引已在上面备份到草稿目录 .cranefilm/，此处原子替换。
-  const entries = Array.isArray(rootIndex.all_draft_store) ? rootIndex.all_draft_store as Record<string, unknown>[] : [];
-  entries.unshift({
+  // 索引注册：在跨进程索引锁内重读最新 root_meta_info.json、更新备份并单调递增 draft_ids 后原子替换。
+  const newStoreEntry: Record<string, unknown> = {
     cloud_draft_cover: false,
     cloud_draft_sync: false,
     draft_cloud_last_action_download: false,
@@ -951,24 +1131,48 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     tm_draft_modified: ctx.nowMicros,
     tm_draft_removed: 0,
     tm_duration: ctx.totalDurationMicros
-  });
-  rootIndex.all_draft_store = entries;
-  rootIndex.draft_ids = entries.length;
+  };
   try {
-    await atomicWriteFileWithRetry(options.indexFilePath, JSON.stringify(rootIndex), "tmp-root_meta");
+    await withJianyingIndexLock(options.indexFilePath, async () => {
+      const latestStat = await fs.lstat(options.indexFilePath);
+      if (latestStat.isSymbolicLink() || !latestStat.isFile()) {
+        throw new Error(`剪映草稿索引不是普通非符号链接文件（${options.indexFilePath}）；已拒绝读写。`);
+      }
+      const latestIndexRaw = await fs.readFile(options.indexFilePath, "utf8");
+      const latestRootIndex = parseJianyingRootIndex(latestIndexRaw);
+      if (latestRootIndex.all_draft_store !== undefined && !Array.isArray(latestRootIndex.all_draft_store)) {
+        throw new Error("all_draft_store must be an array");
+      }
+      await fs.writeFile(path.join(plainDir, "root_meta_info.backup.json"), latestIndexRaw, "utf8");
+      const entries = Array.isArray(latestRootIndex.all_draft_store)
+        ? (latestRootIndex.all_draft_store as Record<string, unknown>[])
+        : [];
+      entries.unshift(newStoreEntry);
+      const prevDraftIds =
+        typeof latestRootIndex.draft_ids === "number" && Number.isFinite(latestRootIndex.draft_ids)
+          ? Math.trunc(latestRootIndex.draft_ids)
+          : 0;
+      latestRootIndex.all_draft_store = entries;
+      latestRootIndex.draft_ids = Math.max(prevDraftIds, entries.length);
+      try {
+        await atomicWriteFileWithRetry(options.indexFilePath, JSON.stringify(latestRootIndex), "tmp-root_meta");
+      } catch (writeError) {
+        await atomicWriteFileWithRetry(options.indexFilePath, latestIndexRaw, "restore-root_meta").catch(() => undefined);
+        throw writeError;
+      }
+    });
   } catch (error) {
-    await atomicWriteFileWithRetry(options.indexFilePath, indexRaw, "restore-root_meta").catch(() => undefined);
     issues.push({
       code: "jianying-draft-error",
       message: "剪映草稿索引写入失败（已尝试恢复原索引）：" + (error instanceof Error ? error.message : String(error)),
       path: options.indexFilePath
     });
-    return { ok: false, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, issues };
+    return { ok: false, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, indexRegistered: false, issues };
   }
 
   // 缺素材/跳过是信息性提示（交付物里如实标注），不算失败；其余 issue 一律压低 ok。
   const failed = issues.some((issue) => issue.code !== "roughcut-missing-material" && issue.code !== "jianying-draft-skip");
-  return { ok: !failed, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, issues };
+  return { ok: !failed, plan, draftDir, draftId: ctx.ids.draftId, timelineId: ctx.ids.timelineId, indexRegistered: true, issues };
 }
 
 /** 命令行摘要；结尾固定提示人工终审（文件写成功不等于结论）。 */
@@ -993,9 +1197,14 @@ export function renderJianyingDraftSummary(result: DraftResult): string {
     }
   }
   if (result.draftDir !== null) {
+    const isRegistered = result.indexRegistered ?? result.ok;
     lines.push("草稿目录：" + result.draftDir);
-    lines.push("已注册剪映索引（原索引备份在草稿目录 .cranefilm/ 下）。");
-    lines.push("下一步（必做）：打开剪映 → 首页应出现「" + (result.plan?.draftName ?? "") + "」→ 打开核对顺序、时长与素材；这一步人工确认之前，产物按未验证对待。");
+    if (isRegistered) {
+      lines.push("已注册剪映索引（原索引备份在草稿目录 .cranefilm/ 下）。");
+      lines.push("下一步（必做）：打开剪映 → 首页应出现「" + (result.plan?.draftName ?? "") + "」→ 打开核对顺序、时长与素材；这一步人工确认之前，产物按未验证对待。");
+    } else {
+      lines.push("草稿目录已写入但未注册到剪映索引（root_meta_info.json 写入失败）；请排查原因后清理半成品目录再重试。");
+    }
   }
   if (result.issues.length > 0) {
     lines.push("需要注意 " + String(result.issues.length) + " 条：");

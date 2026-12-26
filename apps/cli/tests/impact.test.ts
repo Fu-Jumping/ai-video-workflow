@@ -198,6 +198,7 @@ describe("impact analysis", () => {
       "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"
     ]);
     expect(result.reviewCandidates.map((hit) => hit.relPath)).toEqual([
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md",
       "04_关键帧生成/00_图片发片提示词总单.md#shot-001-keyframe-01",
       "05_视频生成/00_视频发片提示词总单.md#shot-001"
     ]);
@@ -265,7 +266,7 @@ describe("impact analysis", () => {
     const output = renderImpactResult(result);
     expect(output).toContain("Impact analysis for \"荆轲\"");
     expect(output).toContain("Direct matches (3)");
-    expect(output).toContain("Additional review candidates (2)");
+    expect(output).toContain("Additional review candidates (3)");
     expect(output).toContain("Affected shots (1)");
   });
 

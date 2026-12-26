@@ -3,6 +3,7 @@ import fsp from "node:fs/promises";
 import fs from "fs-extra";
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
 import {
   CONTENT_BLOCK_NAMES,
   CONTENT_INDEX_FILE,
@@ -40,7 +41,14 @@ import {
   type ContentTreeScene,
   type ContentTreeShot
 } from "./content-tree.js";
+import { assertNoSymlinkInsideRoot, isSameOrInsidePath } from "./fs-utils.js";
 import { extractEdlEntries, renderJianyingEdlMarkdown, step6EdlRelPath } from "./jianying-edl.js";
+import {
+  extractCopyablePromptFromMarkdown,
+  renderFencedCodeBlock,
+  renderFencedCodeBlockLines,
+  updateCodeFenceState
+} from "./markdown-fence.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
 import {
   deriveProcessMediaDirectory,
@@ -93,7 +101,6 @@ import { parseYaml } from "./yaml.js";
  * - 生成结果不含时间戳与随机量，同样输入重复整理结果逐字相同（幂等）。
  * ------------------------------------------------------------------ */
 
-const FENCE = "```";
 const BLOCK = CONTENT_BLOCK_NAMES;
 const SELECTED_LABEL = "已选用";
 
@@ -118,12 +125,48 @@ function stripTrailingNewlines(value: string): string {
   return normalizeLf(value).replace(/\n+$/u, "");
 }
 
-async function atomicWriteUtf8WithRetry(targetPath: string, content: string): Promise<void> {
+async function assertSafeInteriorProjectPath(
+  projectRoot: string,
+  targetPath: string,
+  label: string
+): Promise<string> {
+  const resolvedRoot = path.resolve(projectRoot);
   const resolvedTarget = path.resolve(targetPath);
-  const dir = path.dirname(resolvedTarget);
+  const rootStat = await fs.stat(resolvedRoot).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!rootStat || !rootStat.isDirectory()) {
+    throw new CliUserError(`${label}所在根目录不是有效目录：${resolvedRoot}`);
+  }
+  const realRoot = await fs.realpath(resolvedRoot);
+  let realTarget: string;
+  if (isSameOrInsidePath(resolvedRoot, resolvedTarget)) {
+    const rel = path.relative(resolvedRoot, resolvedTarget);
+    realTarget = rel ? path.resolve(realRoot, rel) : realRoot;
+  } else if (isSameOrInsidePath(realRoot, resolvedTarget)) {
+    realTarget = resolvedTarget;
+  } else {
+    throw new CliUserError(`${label}超出允许根目录：${resolvedTarget}`);
+  }
+  await assertNoSymlinkInsideRoot(realRoot, realTarget, label);
+  return realTarget;
+}
+
+async function atomicWriteUtf8WithRetry(projectRoot: string, targetPath: string, content: string): Promise<void> {
+  const safeTarget = await assertSafeInteriorProjectPath(projectRoot, targetPath, "内容整理写入路径");
+  const existingStat = await fsp.lstat(safeTarget).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
+    throw new CliUserError(`内容整理拒绝写入符号链接或非普通文件：${targetPath}`);
+  }
+  const dir = path.dirname(safeTarget);
   await fs.ensureDir(dir);
+  await assertSafeInteriorProjectPath(projectRoot, targetPath, "内容整理写入路径");
   const buf = Buffer.from(content, "utf8");
-  const tmpPath = path.join(dir, `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  const tmpPath = path.join(dir, `.${path.basename(safeTarget)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
   let handle: fsp.FileHandle | null = null;
   try {
     handle = await fsp.open(tmpPath, "wx", 0o666);
@@ -135,10 +178,11 @@ async function atomicWriteUtf8WithRetry(targetPath: string, content: string): Pr
     await handle.sync();
     await handle.close();
     handle = null;
+    await assertSafeInteriorProjectPath(projectRoot, targetPath, "内容整理写入路径");
     const retryDelays = [15, 45, 100, 200];
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await fsp.rename(tmpPath, resolvedTarget);
+        await fsp.rename(tmpPath, safeTarget);
         break;
       } catch (err: unknown) {
         const code = (err as NodeJS.ErrnoException | undefined)?.code;
@@ -291,9 +335,27 @@ export function inspectAutoBlockDrift(body: string): AutoBlockDriftState {
   return sha256(stripTrailingNewlines(stripBlockHash(body))) === recorded ? "clean" : "drifted";
 }
 
-/** 判断已有自动区块是否被人手改过：存在哈希且与正文不符才视为改过（缺哈希由刷新补写）。 */
+const UNHASHED_AUTO_BLOCK_PLACEHOLDER_PATTERN =
+  /^[（(](?:待刷新|待拼装|待整理|自动生成|分镜视频提示词片段还没写齐[^）)\n]*|暂无分镜[^）)\n]*)[）)]$/u;
+
+function isUnhashedAutoBlockPlaceholder(body: string): boolean {
+  const trimmed = stripTrailingNewlines(body).trim();
+  return trimmed.length === 0 || UNHASHED_AUTO_BLOCK_PLACEHOLDER_PATTERN.test(trimmed);
+}
+
+/**
+ * 判断已有自动区块是否被人手改过或被删去防篡改哈希：
+ * - 哈希与正文不符 -> 视为漂移；
+ * - 缺失防篡改哈希且包含非空/非占位正文 -> 视为漂移（防止静默覆盖用户手改内容，并激活 verify 缺哈希告警）；
+ * - 空占位块或系统初始占位文字（如「（待刷新）」「（待拼装）」）允许首次填充并补写哈希。
+ */
 export function autoBlockDrifted(body: string): boolean {
-  return inspectAutoBlockDrift(body) === "drifted";
+  const state = inspectAutoBlockDrift(body);
+  if (state === "drifted") return true;
+  if (state === "missing-hash") {
+    return !isUnhashedAutoBlockPlaceholder(body);
+  }
+  return false;
 }
 
 /* ------------------------------ 素材状态 ------------------------------ */
@@ -1443,9 +1505,7 @@ export function renderShotImagePrompts(shot: ContentTreeShot): string {
       parts.push("### " + keyframe.id + "（对应分镜 " + String(keyframe.mappedSegment ?? "?") + "）");
       if (keyframe.moment) parts.push("> 关键时刻：" + stripEntityRefSyntax(keyframe.moment));
       parts.push("");
-      parts.push(FENCE + "text");
-      parts.push(stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? "（本段关键帧提示词尚未写）")));
-      parts.push(FENCE);
+      parts.push(...renderFencedCodeBlockLines(stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? "（本段关键帧提示词尚未写）"))));
       parts.push("");
     }
   }
@@ -1468,7 +1528,7 @@ export function renderShotVideoPromptPreview(shot: ContentTreeShot): string {
   if (!shot.assembly.text || shot.assembly.text.trim().length === 0) {
     return "（暂无分镜，补齐分镜后会自动拼装完整视频提示词预览。）";
   }
-  return [FENCE + "text", stripTrailingNewlines(shot.assembly.text), FENCE].join("\n");
+  return renderFencedCodeBlock(stripTrailingNewlines(shot.assembly.text));
 }
 
 /* ------------------------------ 参考资产 ------------------------------ */
@@ -2439,7 +2499,7 @@ function platformExecutionBlock(
       stylize !== undefined
         ? `--v 8.2 --ar ${normalizedAspect} --style raw --stylize ${String(stylize)}`
         : `--v 8.2 --ar ${normalizedAspect} --style raw`;
-    return [...rows, "", FENCE + "text", paramLine, FENCE];
+    return [...rows, "", ...renderFencedCodeBlockLines(paramLine)];
   }
   if (platform === "nanobanana") {
     return [
@@ -2450,9 +2510,7 @@ function platformExecutionBlock(
       "| 画幅 | " + normalizedAspect + " |",
       "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
       "",
-      FENCE + "text",
-      "model=nanobanana; aspect=" + normalizedAspect,
-      FENCE
+      ...renderFencedCodeBlockLines("model=nanobanana; aspect=" + normalizedAspect)
     ];
   }
   if (platform === "gpt-image") {
@@ -2464,9 +2522,7 @@ function platformExecutionBlock(
       "| 画幅 | " + normalizedAspect + " |",
       "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
       "",
-      FENCE + "text",
-      "model=gpt-image; aspect=" + normalizedAspect,
-      FENCE
+      ...renderFencedCodeBlockLines("model=gpt-image; aspect=" + normalizedAspect)
     ];
   }
   if (platform === "libtv") {
@@ -2478,9 +2534,7 @@ function platformExecutionBlock(
       "| 画幅 | " + normalizedAspect + " |",
       "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
       "",
-      FENCE + "text",
-      "model=lib-image-2; aspect=" + normalizedAspect,
-      FENCE
+      ...renderFencedCodeBlockLines("model=lib-image-2; aspect=" + normalizedAspect)
     ];
   }
   if (platform === "dreamina") {
@@ -2496,9 +2550,34 @@ function platformExecutionBlock(
       "| 画幅 | " + normalizedAspect + " |",
       "| 参考图 | 依「参考资产」一栏的上传顺序关联 |",
       "",
-      FENCE + "text",
-      `platform=dreamina; ${modelSnippet}aspect=${normalizedAspect}`,
-      FENCE
+      ...renderFencedCodeBlockLines(`platform=dreamina; ${modelSnippet}aspect=${normalizedAspect}`)
+    ];
+  }
+  if (platform === "openai") {
+    const resolvedModel = options?.imageModel?.trim() || "gpt-image-1（OpenAI 原生生图）";
+    const modelSnippet = options?.imageModel?.trim() ? `model=${options.imageModel.trim()}; ` : "";
+    return [
+      "| 项目 | 值 |",
+      "| --- | --- |",
+      "| 图片平台 | openai |",
+      "| 平台显示名 | " + PLATFORM_DISPLAY_NAMES.openai + " |",
+      "| 模型 | " + resolvedModel + " |",
+      "| 画幅 | " + normalizedAspect + " |",
+      "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
+      "",
+      ...renderFencedCodeBlockLines(`platform=openai; ${modelSnippet}aspect=${normalizedAspect}`)
+    ];
+  }
+  if (platform === "gpt-image-2") {
+    return [
+      "| 项目 | 值 |",
+      "| --- | --- |",
+      "| 图片平台 | " + PLATFORM_DISPLAY_NAMES["gpt-image-2"] + " |",
+      "| 执行模型 | gpt-image-2（LibTV 接口名 lib-image-2） |",
+      "| 画幅 | " + normalizedAspect + " |",
+      "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
+      "",
+      ...renderFencedCodeBlockLines("model=gpt-image-2; lib-image-2; aspect=" + normalizedAspect)
     ];
   }
   if (platform === "none") {
@@ -2509,17 +2588,16 @@ function platformExecutionBlock(
       "| 画幅 | " + normalizedAspect + " |"
     ];
   }
+  const resolvedModel = options?.imageModel?.trim() || platform;
   return [
     "| 项目 | 值 |",
     "| --- | --- |",
-    "| 图片平台 | " + PLATFORM_DISPLAY_NAMES["gpt-image-2"] + " |",
-    "| 执行模型 | gpt-image-2（LibTV 接口名 lib-image-2） |",
+    "| 图片平台 | " + (PLATFORM_DISPLAY_NAMES[platform] ?? platform) + "（" + platform + "） |",
+    "| 模型 | " + resolvedModel + " |",
     "| 画幅 | " + normalizedAspect + " |",
     "| 参考图 | 按「参考资产」一栏的上传顺序使用 |",
     "",
-    FENCE + "text",
-    "model=gpt-image-2; lib-image-2; aspect=" + normalizedAspect,
-    FENCE
+    ...renderFencedCodeBlockLines(`platform=${platform}; model=${resolvedModel}; aspect=${normalizedAspect}`)
   ];
 }
 
@@ -2725,15 +2803,11 @@ export function renderStep4Section(
     "",
     "#### 中文完整版本",
     "",
-    FENCE + "text",
-    chinese.length > 0 ? chinese : placeholderText,
-    FENCE,
+    ...renderFencedCodeBlockLines(chinese.length > 0 ? chinese : placeholderText),
     "",
     "#### 可复制提示词",
     "",
-    FENCE + "text",
-    useManualOverride ? copyable : copyable.length > 0 ? copyable : copyablePlaceholder,
-    FENCE,
+    ...renderFencedCodeBlockLines(useManualOverride ? copyable : copyable.length > 0 ? copyable : copyablePlaceholder),
     "",
     "#### 负面约束",
     "",
@@ -2825,15 +2899,11 @@ export function renderStep4File(
     "",
     "## 中文完整版本",
     "",
-    FENCE + "text",
-    chinese.length > 0 ? chinese : placeholderText,
-    FENCE,
+    ...renderFencedCodeBlockLines(chinese.length > 0 ? chinese : placeholderText),
     "",
     "## 可复制提示词",
     "",
-    FENCE + "text",
-    copyable.length > 0 ? copyable : copyablePlaceholder,
-    FENCE,
+    ...renderFencedCodeBlockLines(copyable.length > 0 ? copyable : copyablePlaceholder),
     "",
     "## 负面约束",
     "",
@@ -3060,9 +3130,7 @@ export function renderStep5Section(
     "",
     "#### 可复制提示词",
     "",
-    FENCE + "text",
-    copyablePromptText,
-    FENCE,
+    ...renderFencedCodeBlockLines(copyablePromptText),
     "",
     "#### 负面约束",
     "",
@@ -3377,9 +3445,7 @@ export function renderStep5File(
     "",
     "## 可复制提示词",
     "",
-    FENCE + "text",
-    stripTrailingNewlines(shot.assembly.text ?? "（分镜视频提示词片段还没写齐，暂不能生成整镜正文。）"),
-    FENCE,
+    ...renderFencedCodeBlockLines(stripTrailingNewlines(shot.assembly.text ?? "（分镜视频提示词片段还没写齐，暂不能生成整镜正文。）")),
     "",
     "## 负面约束",
     "",
@@ -3553,13 +3619,16 @@ function mergeAutoBlocks(
   for (const spec of specs) {
     const existingBody = getContentBlockBody(next, spec.name, "auto");
     if (existingBody === null) {
-      const trimmed = next.replace(/\n+$/u, "");
-      const rendered = renderHashedAutoBlock(spec.name, spec.body);
-      next = trimmed.length > 0 ? trimmed + "\n\n" + rendered + "\n" : rendered + "\n";
+      const eol = next.includes("\r\n") ? "\r\n" : "\n";
+      const trimmed = next.replace(/[\r\n]+$/u, "");
+      const rendered = renderHashedAutoBlock(spec.name, spec.body).replace(/\r\n/gu, "\n").replace(/\n/gu, eol);
+      next = trimmed.length > 0 ? trimmed + eol + eol + rendered + eol : rendered + eol;
       changedBlocks.push(spec.name);
       continue;
     }
     const driftState = inspectAutoBlockDrift(existingBody);
+    const normalizedExisting = stripTrailingNewlines(stripBlockHash(existingBody));
+    const normalizedExpected = stripTrailingNewlines(spec.body);
     if (driftState === "drifted" && !force) {
       skippedBlocks.push(spec.name);
       issues.push({
@@ -3570,7 +3639,22 @@ function mergeAutoBlocks(
       });
       continue;
     }
-    if (driftState === "clean" && stripTrailingNewlines(stripBlockHash(existingBody)) === stripTrailingNewlines(spec.body)) {
+    if (
+      driftState === "missing-hash" &&
+      !force &&
+      !isUnhashedAutoBlockPlaceholder(existingBody) &&
+      normalizedExisting !== normalizedExpected
+    ) {
+      skippedBlocks.push(spec.name);
+      issues.push({
+        code: "content-summary-manual-drift",
+        message:
+          "「" + relPath + "」的自动区块「" + spec.name + "」缺少防篡改哈希且正文与当前拼装结果不一致；刷新默认不覆盖。要覆盖请显式加 --force（覆盖前会备份到 .tmp/）。",
+        path: relPath
+      });
+      continue;
+    }
+    if (driftState === "clean" && normalizedExisting === normalizedExpected) {
       continue;
     }
     const replaced = replaceContentBlockBody(next, spec.name, spec.body, "auto");
@@ -3599,31 +3683,57 @@ function ensureTrailingNewline(value: string): string {
   return value.endsWith("\n") ? value : value + "\n";
 }
 
-async function readIfExists(absPath: string): Promise<string | null> {
-  return (await fs.pathExists(absPath)) ? await fs.readFile(absPath, "utf8") : null;
+async function readIfExists(projectRoot: string, absPath: string, label = "内容整理读取路径"): Promise<string | null> {
+  const safePath = await assertSafeInteriorProjectPath(projectRoot, absPath, label);
+  const stat = await fs.lstat(safePath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat) return null;
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new CliUserError(`${label}不是普通非符号链接文件，已拒绝读取：${absPath}`);
+  }
+  return await fs.readFile(safePath, "utf8");
 }
 
 /**
  * 清掉文件的只读位（Windows 的只读属性表现为无写位），让覆盖与重试可行。
- * 只在缺写位时补写位，不动其他权限；清理失败不在这里报——后续写入会带着真实错误逐项上报。
+ * 只在缺写位时补写位，不动其他权限；绝不跟随符号链接修改外部文件权限。
  */
-async function ensureWritable(absPath: string): Promise<void> {
-  if (!(await fs.pathExists(absPath))) return;
-  const stat = await fs.stat(absPath);
+async function ensureWritable(projectRoot: string, absPath: string): Promise<void> {
+  const safePath = await assertSafeInteriorProjectPath(projectRoot, absPath, "内容整理写入路径");
+  const stat = await fs.lstat(safePath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat) return;
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new CliUserError(`内容整理拒绝修改符号链接或非普通文件权限：${absPath}`);
+  }
   if (stat.mode & 0o200) return;
-  await fs.chmod(absPath, stat.mode | 0o200);
+  await fs.chmod(safePath, stat.mode | 0o200);
 }
 
 async function backupFile(projectRoot: string, relPath: string, backupRoot: string): Promise<void> {
   const absPath = path.join(projectRoot, relPath);
-  if (!(await fs.pathExists(absPath))) return;
+  const safeSource = await assertSafeInteriorProjectPath(projectRoot, absPath, "内容整理备份源文件");
+  const sourceStat = await fs.lstat(safeSource).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!sourceStat) return;
+  if (sourceStat.isSymbolicLink() || !sourceStat.isFile()) {
+    throw new CliUserError(`内容整理拒绝备份符号链接或非普通文件：${absPath}`);
+  }
   const target = path.join(projectRoot, backupRoot, relPath);
-  await fs.ensureDir(path.dirname(target));
+  const safeTarget = await assertSafeInteriorProjectPath(projectRoot, target, "内容整理备份目标路径");
+  await fs.ensureDir(path.dirname(safeTarget));
+  await assertSafeInteriorProjectPath(projectRoot, target, "内容整理备份目标路径");
   // 旧备份可能带着只读位（上一轮失败的遗留），先清掉再覆盖；
   // 源文件只读时 copyFile 的产物也会只读，备份完成后同样清掉，保证失败后可直接重试。
-  await ensureWritable(target);
-  await fs.copyFile(absPath, target);
-  await ensureWritable(target);
+  await ensureWritable(projectRoot, target);
+  await fs.copyFile(safeSource, safeTarget);
+  await ensureWritable(projectRoot, target);
 }
 
 /* ------------------------------ 骨架（仅在文件不存在时使用） ------------------------------ */
@@ -4008,7 +4118,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
       continue;
     }
     const absPath = path.join(projectRoot, plan.relPath);
-    const existing = await readIfExists(absPath);
+    const existing = await readIfExists(projectRoot, absPath);
     if (existing === null) {
       if (plan.skeleton.length === 0) {
         issues.push({
@@ -4107,7 +4217,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
   for (const plan of plans) {
     if (plan.generated) {
       const absPath = path.join(projectRoot, plan.relPath);
-      const existing = await readIfExists(absPath);
+      const existing = await readIfExists(projectRoot, absPath);
       if (existing === null) {
         changes.push({ relPath: plan.relPath, kind: "create", blocks: ["（整份文件）"] });
         continue;
@@ -4170,15 +4280,19 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
       const change = changes.find((entry) => entry.relPath === plan.relPath);
       return change !== undefined && change.kind !== "unchanged";
     });
+    if (changedPlans.length > 0 && !options.skipBackup) {
+      await assertSafeInteriorProjectPath(projectRoot, path.join(projectRoot, backupDir), "内容整理备份目录");
+    }
     for (const plan of changedPlans) {
       const absPath = path.join(projectRoot, plan.relPath);
       try {
         if (!options.skipBackup) {
           await backupFile(projectRoot, plan.relPath, backupDir);
         }
+        await assertSafeInteriorProjectPath(projectRoot, absPath, "内容整理写入路径");
         await fs.ensureDir(path.dirname(absPath));
-        await ensureWritable(absPath);
-        await atomicWriteUtf8WithRetry(absPath, plan.content);
+        await ensureWritable(projectRoot, absPath);
+        await atomicWriteUtf8WithRetry(projectRoot, absPath, plan.content);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         writeFailures.push({ relPath: plan.relPath, message });
@@ -4200,18 +4314,19 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     }
   }
 
+  const isBlockingAssemblyIssue = (issue: VerificationIssue): boolean =>
+    issue.code === "content-tree-incomplete" ||
+    issue.code === "content-block-marker-invalid" ||
+    issue.code === "content-segment-prefix-mismatch" ||
+    issue.code === "invalid-storyboard-segment-count" ||
+    (issue.code === "invalid-keyframe-mapping" && issue.message.includes("重复使用")) ||
+    (issue.code === "content-identity-invalid" && issue.message.includes("关键帧声明争用")) ||
+    issue.code === "shot-duration-exceeded" ||
+    isVideoPromptAssemblyIssue(issue) ||
+    isDuplicateIdentityIssue(issue);
+
   return {
-    ok:
-      issues.every(
-        (issue) =>
-          issue.code !== "content-tree-incomplete" &&
-          issue.code !== "content-block-marker-invalid" &&
-          issue.code !== "content-segment-prefix-mismatch" &&
-          issue.code !== "invalid-storyboard-segment-count" &&
-          !isVideoPromptAssemblyIssue(issue) &&
-          !isDuplicateIdentityIssue(issue)
-      ) &&
-      writeFailures.length === 0,
+    ok: issues.every((issue) => !isBlockingAssemblyIssue(issue)) && writeFailures.length === 0,
     mode: resolution.mode,
     changes: [...merged.values()].sort((left, right) => compareDeterministic(left.relPath, right.relPath)),
     issues,
@@ -4227,11 +4342,7 @@ export interface ConsistencyCheckResult {
 }
 
 function extractCopyablePrompt(content: string): string | null {
-  const normalized = normalizeLf(content);
-  const section = normalized.match(/^#{2,4}\s*可复制提示词\s*$([\s\S]*?)(?=^#{2,4}\s|$(?![\s\S]))/mu);
-  if (!section) return null;
-  const fenced = section[1].match(new RegExp("\u0060{3,}[^\\n]*\\n([\\s\\S]*?)\u0060{3,}", "u"));
-  return fenced ? stripTrailingNewlines(fenced[1]) : null;
+  return extractCopyablePromptFromMarkdown(content);
 }
 
 /**
@@ -4288,8 +4399,8 @@ export async function checkExecutionFileFreshness(
 
   for (const plan of rendered) {
     const absPath = path.join(projectRoot, plan.relPath);
-    if (!(await fs.pathExists(absPath))) continue;
-    const existing = await fs.readFile(absPath, "utf8");
+    const existing = await readIfExists(projectRoot, absPath, "发片总单新鲜度检查路径");
+    if (existing === null) continue;
     const recorded = readGeneratedFileHash(existing);
     if (recorded === null) continue;
     const body = stripGeneratedFileHash(existing);
@@ -4321,19 +4432,9 @@ function parseDispatchSectionsFromSheet(sheetContent: string): Map<string, strin
       fence = null;
       continue;
     }
-    const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
-    if (fenceMatch) {
-      const marker = fenceMatch[1]!;
-      const char = marker[0] as "`" | "~";
-      const len = marker.length;
-      const rest = fenceMatch[2] ?? "";
-      if (!fence) {
-        if (!(char === "`" && rest.includes("`"))) {
-          fence = { char, len };
-        }
-      } else if (char === fence.char && len >= fence.len && rest.trim().length === 0) {
-        fence = null;
-      }
+    const updated = updateCodeFenceState(line, fence);
+    fence = updated.next;
+    if (updated.isFenceLine) {
       buffer.push(line);
       continue;
     }
@@ -4431,8 +4532,8 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
   const shotRelPaths = new Set(tree.shots.map((shot) => shot.relPath));
   for (const spec of overviewSpecs) {
     const absPath = path.join(projectRoot, spec.relPath);
-    if (!(await fs.pathExists(absPath))) continue;
-    const content = await fs.readFile(absPath, "utf8");
+    const content = await readIfExists(projectRoot, absPath, "内容一致性检查路径");
+    if (content === null) continue;
     if (!shotRelPaths.has(spec.relPath) && !checkedMarkerPaths.has(spec.relPath)) {
       checkedMarkerPaths.add(spec.relPath);
       const parsedBlocks = parseContentBlocks(content, spec.relPath);
@@ -4456,14 +4557,14 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
   if (shotsWithStoryboards.length > 0) {
     const sheetRelPath = step5PromptSheetRelPath();
     const sheetAbsPath = path.join(projectRoot, ...sheetRelPath.split("/"));
-    if (!(await fs.pathExists(sheetAbsPath))) {
+    const sheetContent = await readIfExists(projectRoot, sheetAbsPath, "视频发片总单检查路径");
+    if (sheetContent === null) {
       issues.push({
         code: "content-execution-stale",
         message: "缺少视频发片提示词总单「" + sheetRelPath + "」；请重新整理（content assemble）。",
         path: sheetRelPath
       });
     } else {
-      const sheetContent = await fs.readFile(sheetAbsPath, "utf8");
       const sectionsByShot = parseDispatchSectionsFromSheet(sheetContent);
       for (const shot of shotsWithStoryboards) {
         const section = sectionsByShot.get(shot.shotId);

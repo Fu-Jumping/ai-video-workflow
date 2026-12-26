@@ -16,6 +16,7 @@ import {
   readShotOverridesForAssemble
 } from "./content-assemble.js";
 import { buildContentTree, hasMigrationSnapshot, resolveContentMode, unwrapFencedBlock } from "./content-tree.js";
+import { extractFirstFencedBlock, updateCodeFenceState } from "./markdown-fence.js";
 import {
   extractBoundReferenceAssets,
   extractBoundReferenceAssetsWithEntityRefs,
@@ -123,10 +124,32 @@ const BODY_DRIFT_CONFLICT_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["左后方", "右后方"]
 ];
 
-const FENCED_BLOCK_PATTERN = /\u0060{3,}[^\n]*\n([\s\S]*?)\u0060{3,}/u;
 const AT_TOKEN_STRIP_PATTERN = /@[^\s，。、；;：:（）()【】\[\]<>《》"'`]+/gu;
-const PLACEHOLDER_MARKER = "尚未写";
-const STEP4_PLACEHOLDER_PATTERN = /(?:尚未写|画布.*自生|画布对话(?:直接)?生成|画面锚点|按需)/u;
+const PARENTHETICAL_UNWRITTEN_PLACEHOLDER_PATTERN =
+  /^[（(][^）)\n]*(?:本段(?:关键帧|视频)?(?:图片)?(?:可复制)?提示词|本镜(?:视频)?提示词)?尚未写[^）)\n]*[）)]$/u;
+const CANVAS_SELF_GEN_PLACEHOLDER_PATTERN =
+  /^[（(]?(?:交由)?画布(?:上传对话|对话)?(?:自行)?(?:直接)?(?:自生|生成)(?:[：:][^）)\n]*)?[）)。.]*$/u;
+const GENERIC_STUB_PLACEHOLDER_PATTERN =
+  /^[（(]?(?:待补充|按需生成|按需占位|分镜视频提示词片段还没写齐[^）)\n]*|暂无分镜[^）)\n]*)[）)。.]*$/u;
+
+/**
+ * 仅当整段提示词正文完全匹配系统占位模板句时跳过规则检查；
+ * 真实提示词正文中自然出现“按需”“画面锚点”“尚未写完”等正常中文词汇绝不跳过硬门禁。
+ */
+function isPlaceholderPromptBody(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return true;
+  }
+  if (trimmed.includes("\n")) {
+    return false;
+  }
+  return (
+    PARENTHETICAL_UNWRITTEN_PLACEHOLDER_PATTERN.test(trimmed) ||
+    CANVAS_SELF_GEN_PLACEHOLDER_PATTERN.test(trimmed) ||
+    GENERIC_STUB_PLACEHOLDER_PATTERN.test(trimmed)
+  );
+}
 const SPEECH_VERB_PREFIX_PATTERN =
   /(?:说道?|喊道?|问道?|答道?|应道?|开口|笑着说|接着说|画外音|人声|低声唤|轻声说|应声|补了一句)[^。\n“「]{0,24}[：:]?\s*$/u;
 const NON_DIALOGUE_QUOTE_BEFORE_PATTERN = /(?:写着|贴着|印着|刻着|标着|字样|提示音|声响|响起)\s*$/u;
@@ -139,30 +162,6 @@ function normalizeRelPath(value: string): string {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function updateCodeFenceState(
-  line: string,
-  current: { char: "`" | "~"; len: number } | null
-): { next: { char: "`" | "~"; len: number } | null; isFenceLine: boolean } {
-  const matched = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
-  if (!matched) {
-    return { next: current, isFenceLine: false };
-  }
-  const marker = matched[1]!;
-  const char = marker[0] as "`" | "~";
-  const len = marker.length;
-  const rest = matched[2] ?? "";
-  if (!current) {
-    if (char === "`" && rest.includes("`")) {
-      return { next: null, isFenceLine: false };
-    }
-    return { next: { char, len }, isFenceLine: true };
-  }
-  if (char === current.char && len >= current.len && rest.trim().length === 0) {
-    return { next: null, isFenceLine: true };
-  }
-  return { next: current, isFenceLine: false };
 }
 
 function sectionAfterHeading(content: string, headingText: string): string {
@@ -211,8 +210,8 @@ function extractFencedOrPlainSection(content: string, headingText: string): stri
   if (!section.trim()) {
     return "";
   }
-  const fenced = section.match(FENCED_BLOCK_PATTERN);
-  const body = fenced ? (fenced[1] ?? "") : section;
+  const fenced = extractFirstFencedBlock(section);
+  const body = fenced !== null ? fenced : section;
   return stripAvoidSuffix(body);
 }
 
@@ -562,6 +561,16 @@ function extractSpokenDialogueSpans(promptText: string): SpokenQuoteSpan[] {
   return spans;
 }
 
+function extractManualPromptSegment(shotPrompt: string, storyboardNumber: number): string {
+  const normalized = shotPrompt.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const pattern = new RegExp(
+    `(?:^|\\n)\\s*镜头\\s*${String(storyboardNumber)}\\s*[：:]([\\s\\S]*?)(?=\\n\\s*镜头\\s*\\d+\\s*[：:]|$)`,
+    "u"
+  );
+  const matched = normalized.match(pattern);
+  return matched ? matched[0].trim() : shotPrompt;
+}
+
 function findBodyPromptConflicts(bodyText: string, promptText: string): string[] {
   const conflicts: string[] = [];
   for (const [left, right] of BODY_DRIFT_CONFLICT_PAIRS) {
@@ -632,14 +641,16 @@ export async function lintProjectPrompts({
             if (keyframeMode === "skip" && !keyframe.prompt && !keyframe.copyablePrompt) continue;
             const override = kfOverrides.get(keyframe.id);
             const overrideActive = isManualPromptOverrideActive(override);
-            const chineseBody = overrideActive
+            const rawChineseBody = overrideActive
               ? ""
               : stripAvoidSuffix(stripEntityRefSyntax(unwrapFencedBlock(keyframe.prompt)));
-            const copyableBody = overrideActive
+            const rawCopyableBody = overrideActive
               ? stripAvoidSuffix(override!.manualPrompt!.trim())
               : stripAvoidSuffix(stripEntityRefSyntax(unwrapFencedBlock(keyframe.copyablePrompt ?? keyframe.prompt)));
+            const chineseBody = isPlaceholderPromptBody(rawChineseBody) ? "" : rawChineseBody;
+            const copyableBody = isPlaceholderPromptBody(rawCopyableBody) ? "" : rawCopyableBody;
             const combined = [chineseBody, copyableBody].filter((item) => item.length > 0).join("\n");
-            if (!combined || STEP4_PLACEHOLDER_PATTERN.test(combined)) {
+            if (!combined) {
               continue;
             }
             const sourceRelPath = normalizeRelPath(storyboard.relPath);
@@ -671,11 +682,10 @@ export async function lintProjectPrompts({
       const step4Files = await listStepMarkdownRelPaths(projectRoot, STEP_DIR_BY_NUMBER[4]);
       for (const relPath of step4Files) {
         const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
-        if (STEP4_PLACEHOLDER_PATTERN.test(content)) {
-          continue;
-        }
-        const chineseBody = extractFencedOrPlainSection(content, "## 中文完整版本");
-        const copyableBody = extractFencedOrPlainSection(content, "## 可复制提示词");
+        const rawChineseBody = extractFencedOrPlainSection(content, "## 中文完整版本");
+        const rawCopyableBody = extractFencedOrPlainSection(content, "## 可复制提示词");
+        const chineseBody = isPlaceholderPromptBody(rawChineseBody) ? "" : rawChineseBody;
+        const copyableBody = isPlaceholderPromptBody(rawCopyableBody) ? "" : rawCopyableBody;
         const combined = [chineseBody, copyableBody].filter((item) => item.length > 0).join("\n");
         if (!combined) {
           continue;
@@ -717,7 +727,7 @@ export async function lintProjectPrompts({
         const copyPrompt = isManualPromptOverrideActive(videoOverride)
           ? videoOverride!.manualPrompt!.trim()
           : (shot.assembly.text ?? "").trim();
-        if (!copyPrompt || copyPrompt.includes(PLACEHOLDER_MARKER)) {
+        if (isPlaceholderPromptBody(copyPrompt)) {
           continue;
         }
         const sourceRelPath = normalizeRelPath(shot.relPath);
@@ -781,7 +791,7 @@ export async function lintProjectPrompts({
       for (const relPath of step5Files) {
         const content = await fs.readFile(path.join(projectRoot, ...relPath.split("/")), "utf8");
         const copyPrompt = extractFencedOrPlainSection(content, "## 可复制提示词");
-        if (!copyPrompt || copyPrompt.includes(PLACEHOLDER_MARKER)) {
+        if (isPlaceholderPromptBody(copyPrompt)) {
           continue;
         }
         step5PromptCorpus.push(copyPrompt);
@@ -848,23 +858,31 @@ export async function lintProjectPrompts({
     if (tree) {
       for (const shot of tree.shots) {
         const shotPrompt = step5CopyPromptByShot.get(shot.shotId);
+        const videoOverrideActive = isManualPromptOverrideActive(overrides?.shots?.[shot.shotId]?.video);
         const activeBodies: string[] = [];
         for (const storyboard of shot.storyboards) {
           const segmentPrompt = unwrapFencedBlock(storyboard.document.videoPromptSegment);
-          if (segmentPrompt) {
+          if (!videoOverrideActive && segmentPrompt) {
             storyboardPromptCorpus.push(segmentPrompt);
           }
-          if (ruleLevel(config, "prompt-body-drift") !== "off" && storyboard.document.bodySection && segmentPrompt) {
-            const conflicts = findBodyPromptConflicts(storyboard.document.bodySection, segmentPrompt);
-            if (conflicts.length > 0) {
-              emitRuleFinding(
-                config,
-                "prompt-body-drift",
-                `分镜正文与视频提示词片段存在方位/席位冲突（${conflicts.join("；")}）`,
-                storyboard.relPath,
-                issues,
-                warnings
-              );
+          if (ruleLevel(config, "prompt-body-drift") !== "off" && storyboard.document.bodySection) {
+            const promptToCompare = videoOverrideActive
+              ? (shotPrompt ? extractManualPromptSegment(shotPrompt, storyboard.document.storyboardNumber) : "")
+              : segmentPrompt;
+            if (promptToCompare) {
+              const conflicts = findBodyPromptConflicts(storyboard.document.bodySection, promptToCompare);
+              if (conflicts.length > 0) {
+                emitRuleFinding(
+                  config,
+                  "prompt-body-drift",
+                  videoOverrideActive
+                    ? `分镜正文与手工锁定视频提示词存在方位/席位冲突（${conflicts.join("；")}）`
+                    : `分镜正文与视频提示词片段存在方位/席位冲突（${conflicts.join("；")}）`,
+                  storyboard.relPath,
+                  issues,
+                  warnings
+                );
+              }
             }
           }
           if (storyboard.document.bodySection) {

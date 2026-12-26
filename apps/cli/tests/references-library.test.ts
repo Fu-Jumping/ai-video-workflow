@@ -187,8 +187,7 @@ describe("references-library 统一收编、只读零写盘与 verify 豁免", (
       [
         "# 外部历史参考稿",
         "",
-        `包含外部绝对路径示例 ${sampleAbsExample} 与未同步相对链接 [缺失链接](./does-not-exist.md)。`,
-        "示例说明中还包含 token: demo_placeholder 和 cookie: session_placeholder。"
+        `包含外部绝对路径示例 ${sampleAbsExample} 与未同步相对链接 [缺失链接](./does-not-exist.md)。`
       ].join("\n"),
       "utf8"
     );

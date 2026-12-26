@@ -751,6 +751,20 @@ export async function upsertDreaminaReference(
   return runWithLock(resolvedRoot, async () => {
     await assertNoSymlinkInsideRoot(resolvedRoot, filePath, "即梦绑定文件路径");
     const existing = await readDreaminaBindings(resolvedRoot);
+    if (existing.canvas === null) {
+      throw new CliUserError(
+        "项目尚未绑定即梦画布，请先执行 dreamina bind 绑定画布后再登记参考图上传记录。",
+        undefined,
+        "dreamina-canvas-not-bound"
+      );
+    }
+    if (existing.canvas.canvasId !== cleanCanvasId) {
+      throw new CliUserError(
+        `画布 ID 不匹配：当前项目已绑定「${existing.canvas.canvasId}」，拒绝写入另一画布「${cleanCanvasId}」的参考图映射；请先重新绑定对应画布。`,
+        undefined,
+        "dreamina-canvas-mismatch"
+      );
+    }
     const nowIso = new Date().toISOString();
     const next: DreaminaProjectBindings = {
       schemaVersion: DREAMINA_BINDINGS_SCHEMA_VERSION,

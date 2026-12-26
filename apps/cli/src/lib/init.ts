@@ -30,7 +30,7 @@ import {
 } from "./constants.js";
 import { assembleContentTree } from "./content-assemble.js";
 import { CliUserError } from "./cli-errors.js";
-import { copyDirectory } from "./fs-utils.js";
+import { copyDirectory, copyFileAtomic } from "./fs-utils.js";
 import {
   mediaProjectDirectories,
   mediaRecordGuideFileName,
@@ -46,8 +46,13 @@ import { packRootExists, resolvePackRoot, resolveRepoRoot, validatePackName } fr
 import { readProjectConfig } from "./project-config.js";
 import { assertCanInitializeProject } from "./project-root.js";
 import { initOrReadReviewBaseline } from "./review-queue.js";
-import { sharedAgentDocsReadmePath } from "./agent-workspace.js";
-import { syncProject } from "./sync.js";
+import {
+  EXTRA_HOST_POINTER_SPECS,
+  MANAGED_HOST_POINTER_MARKER,
+  sharedAgentDocsDir,
+  sharedAgentDocsReadmePath
+} from "./agent-workspace.js";
+import { ensureProjectGitignore, syncProject } from "./sync.js";
 import type { CreateProjectOptions, KeyframeMode, ProjectConfig, StartFromMode, WorkflowProfile } from "./types.js";
 import { stringifyYaml } from "./yaml.js";
 
@@ -324,6 +329,98 @@ export function renderInitNextSteps({
   ].join("\n");
 }
 
+const RENAME_TRANSIENT_RETRY_DELAYS_MS = [15, 30, 60, 120, 200] as const;
+
+async function renameWithRetry(srcPath: string, destPath: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.rename(srcPath, destPath);
+      return;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const isTransient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+      if (!isTransient || attempt >= RENAME_TRANSIENT_RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RENAME_TRANSIENT_RETRY_DELAYS_MS[attempt]!));
+    }
+  }
+}
+
+async function moveStagedEntriesIntoEmptyDir(stagedDir: string, targetDir: string): Promise<void> {
+  const entries = await fs.readdir(stagedDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcEntry = path.join(stagedDir, entry.name);
+    const destEntry = path.join(targetDir, entry.name);
+    try {
+      await renameWithRetry(srcEntry, destEntry);
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "EXDEV" && code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") {
+        throw error;
+      }
+      if (entry.isDirectory()) {
+        await copyDirectory(srcEntry, destEntry, targetDir);
+      } else {
+        await copyFileAtomic(srcEntry, destEntry);
+      }
+      await fs.remove(srcEntry).catch(() => undefined);
+    }
+  }
+}
+
+function normalizeRelForCompare(relPosix: string): string {
+  return process.platform === "win32" ? relPosix.toLowerCase() : relPosix;
+}
+
+const FORCE_INIT_USER_OWNED_FILES = new Set(
+  ["README.md", "AGENTS.md", "CLAUDE.md"].map(normalizeRelForCompare)
+);
+const FORCE_INIT_EXTRA_HOST_POINTER_SET = new Set(
+  EXTRA_HOST_POINTER_SPECS.map((spec) => normalizeRelForCompare(spec.relPath))
+);
+const FORCE_INIT_SHARED_DOCS_PREFIX = `${normalizeRelForCompare(sharedAgentDocsDir)}/`;
+
+function shouldCopyFileDuringForceInit(projectRoot: string, destPath: string, hasExistingGitignore: boolean): boolean {
+  const relPosix = path.relative(projectRoot, destPath).split(path.sep).join("/");
+  const normalized = normalizeRelForCompare(relPosix);
+
+  if (normalized === ".gitignore" && hasExistingGitignore) {
+    return false;
+  }
+  if (normalized === ".cranefilm" || normalized.startsWith(".cranefilm/")) {
+    return false;
+  }
+
+  let existingStat: fs.Stats | null = null;
+  try {
+    existingStat = fs.lstatSync(destPath);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+      throw err;
+    }
+    return true;
+  }
+
+  if (existingStat.isSymbolicLink()) {
+    throw new CliUserError(`目标路径包含符号链接，已拒绝覆盖：${destPath}`);
+  }
+  if (FORCE_INIT_USER_OWNED_FILES.has(normalized) || normalized.startsWith(FORCE_INIT_SHARED_DOCS_PREFIX)) {
+    return false;
+  }
+  if (FORCE_INIT_EXTRA_HOST_POINTER_SET.has(normalized)) {
+    if (!existingStat.isFile()) {
+      throw new CliUserError(`目标引导文件必须是普通非软链文件：${destPath}`);
+    }
+    const existingContent = fs.readFileSync(destPath, "utf8");
+    const trimmed = existingContent.replace(/^\uFEFF/u, "").trimStart();
+    if (!trimmed.startsWith(MANAGED_HOST_POINTER_MARKER)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function createProject(options: ExtendedCreateProjectOptions): Promise<string> {
   const startFrom = normalizeStartFrom(options.startFrom);
   const profile = options.profile ?? DEFAULT_WORKFLOW_PROFILE;
@@ -363,24 +460,40 @@ export async function createProject(options: ExtendedCreateProjectOptions): Prom
     if (!config || issues.length > 0) {
       throw new CliUserError(issues[0]?.message ?? "Initialized project configuration failed validation.");
     }
-    await initOrReadReviewBaseline(stagedProjectRoot);
 
     const existingTargetStat = await fs.lstat(projectRoot).catch((err: unknown) => {
       if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
       throw err;
     });
     if (!existingTargetStat) {
-      await fs.rename(stagedProjectRoot, projectRoot);
+      await initOrReadReviewBaseline(stagedProjectRoot);
+      await renameWithRetry(stagedProjectRoot, projectRoot);
     } else {
       if (existingTargetStat.isSymbolicLink() || !existingTargetStat.isDirectory()) {
         throw new CliUserError(`Project target must be a non-symlink directory: ${projectRoot}`);
       }
       const existingEntries = await fs.readdir(projectRoot);
       if (existingEntries.length === 0) {
-        await fs.rmdir(projectRoot);
-        await fs.rename(stagedProjectRoot, projectRoot);
+        await initOrReadReviewBaseline(stagedProjectRoot);
+        await moveStagedEntriesIntoEmptyDir(stagedProjectRoot, projectRoot);
       } else {
-        await copyDirectory(stagedProjectRoot, projectRoot, projectRoot);
+        const existingGitignorePath = path.join(projectRoot, ".gitignore");
+        const existingGitignoreStat = await fs.lstat(existingGitignorePath).catch((err: unknown) => {
+          if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+          throw err;
+        });
+        if (existingGitignoreStat && (existingGitignoreStat.isSymbolicLink() || !existingGitignoreStat.isFile())) {
+          throw new CliUserError(`.gitignore must be a regular non-symlink file: ${existingGitignorePath}`);
+        }
+        const hasExistingGitignore = existingGitignoreStat !== null;
+        await copyDirectory(stagedProjectRoot, projectRoot, projectRoot, {
+          shouldCopyFile: (_srcPath, destPath) =>
+            shouldCopyFileDuringForceInit(projectRoot, destPath, hasExistingGitignore)
+        });
+        if (hasExistingGitignore) {
+          await ensureProjectGitignore(projectRoot);
+        }
+        await initOrReadReviewBaseline(projectRoot);
       }
     }
     return projectRoot;

@@ -84,9 +84,9 @@ function vaultFsPath(outRoot: string, vaultPath: string): string {
   return path.join(outRoot, ...vaultPath.split("/"));
 }
 
-/** 05_素材审阅/_素材/关键帧/镜头-001/<文件名> */
+/** 05_素材审阅/_素材/关键帧/镜头-001/关键帧-01/<文件名> */
 function expectedAssetVaultPath(fileName: string): string {
-  return [mediaReviewDirectory, "_素材", "关键帧", "镜头-001", fileName].join("/");
+  return [mediaReviewDirectory, "_素材", "关键帧", "镜头-001", "关键帧-01", fileName].join("/");
 }
 
 /** 首次导出用 force（干净起点）；后续导出不加 force，才能观察清理效果。 */

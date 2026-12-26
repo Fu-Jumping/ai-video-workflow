@@ -133,7 +133,12 @@ async function ensureSharedAgentWorkspace(projectRoot: string): Promise<void> {
   }
 }
 
-async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Promise<void> {
+async function syncManagedSkillsDirectory(
+  projectRoot: string,
+  packRoot: string,
+  targetSkillsRoot: string,
+  label: string
+): Promise<void> {
   const officialSkillsRoot = path.resolve(packRoot, "..", DEFAULT_PACK, "skills");
   const packSkillsRoot = path.resolve(packRoot, "skills");
   const isSameRoot =
@@ -170,16 +175,13 @@ async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Pr
     return;
   }
 
-  const agentsRoot = path.join(projectRoot, ".agents");
-  const targetSkillsRoot = path.join(agentsRoot, "skills");
-  await assertNoSymlinkInsideRoot(projectRoot, agentsRoot, ".agents");
-  await assertNoSymlinkInsideRoot(projectRoot, targetSkillsRoot, OPEN_STANDARD_SKILLS_DIR);
+  await assertNoSymlinkInsideRoot(projectRoot, targetSkillsRoot, label);
   await fs.ensureDir(targetSkillsRoot);
-  await assertNoSymlinkInsideRoot(projectRoot, targetSkillsRoot, OPEN_STANDARD_SKILLS_DIR);
+  await assertNoSymlinkInsideRoot(projectRoot, targetSkillsRoot, label);
 
   for (const [skillName, srcSkillPath] of selectedSkills.entries()) {
     const destSkillPath = path.join(targetSkillsRoot, skillName);
-    await assertNoSymlinkInsideRoot(projectRoot, destSkillPath, `${OPEN_STANDARD_SKILLS_DIR}/${skillName}`);
+    await assertNoSymlinkInsideRoot(projectRoot, destSkillPath, `${label}/${skillName}`);
     const existingDestStat = await fs.lstat(destSkillPath).catch((err: unknown) => {
       if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
       throw err;
@@ -193,6 +195,13 @@ async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Pr
     }
     await copyDirectory(srcSkillPath, destSkillPath, projectRoot);
   }
+}
+
+async function syncOpenStandardSkills(projectRoot: string, packRoot: string): Promise<void> {
+  const agentsRoot = path.join(projectRoot, ".agents");
+  const targetSkillsRoot = path.join(agentsRoot, "skills");
+  await assertNoSymlinkInsideRoot(projectRoot, agentsRoot, ".agents");
+  await syncManagedSkillsDirectory(projectRoot, packRoot, targetSkillsRoot, OPEN_STANDARD_SKILLS_DIR);
 }
 
 async function syncExtraHostPointers(projectRoot: string): Promise<string[]> {
@@ -249,7 +258,7 @@ export async function ensureProjectGitignore(projectRoot: string): Promise<void>
     throw err;
   });
   if (!gitignoreStat) {
-    await fs.writeFile(gitignorePath, `${generatedLocalSurfaceIgnoreBlock}\n`, "utf8");
+    await writeTextAtomic(gitignorePath, `${generatedLocalSurfaceIgnoreBlock}\n`);
     return;
   }
   if (gitignoreStat.isSymbolicLink() || !gitignoreStat.isFile()) {
@@ -275,7 +284,7 @@ export async function ensureProjectGitignore(projectRoot: string): Promise<void>
       return;
     }
     const separator = content.length === 0 || content.endsWith("\n") ? "" : eol;
-    await fs.writeFile(gitignorePath, `${content}${separator}${missingEntries.join(eol)}${eol}`, "utf8");
+    await writeTextAtomic(gitignorePath, `${content}${separator}${missingEntries.join(eol)}${eol}`);
     return;
   }
 
@@ -289,14 +298,21 @@ export async function ensureProjectGitignore(projectRoot: string): Promise<void>
         : content.endsWith("\n")
           ? eol
           : `${eol}${eol}`;
-  await fs.writeFile(gitignorePath, `${content}${separator}${normalizedBlock}${eol}`, "utf8");
+  await writeTextAtomic(gitignorePath, `${content}${separator}${normalizedBlock}${eol}`);
 }
 
 async function writeGeneratedRuntimeFile(projectRoot: string, filePath: string, content: string): Promise<void> {
   await assertNoSymlinkInsideRoot(projectRoot, filePath);
+  const existingStat = await fs.lstat(filePath).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
+    throw new CliUserError(`运行镜像目标必须是普通非软链文件：${filePath}`);
+  }
   await fs.ensureDir(path.dirname(filePath));
   await assertNoSymlinkInsideRoot(projectRoot, filePath);
-  await fs.writeFile(filePath, content, "utf8");
+  await writeTextAtomic(filePath, content);
 }
 
 async function copyPackDirectoryIfExists(
@@ -312,13 +328,30 @@ async function copyPackDirectoryIfExists(
     process.platform === "win32"
       ? officialSource.toLowerCase() === source.toLowerCase()
       : officialSource === source;
+  const hasOfficial = !isSameSource && (await fs.pathExists(officialSource));
+  const hasCustom = await fs.pathExists(source);
+  if (!hasOfficial && !hasCustom) {
+    return;
+  }
+  await assertNoSymlinkInsideRoot(projectRoot, dest);
+  const existingDestStat = await fs.lstat(dest).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (existingDestStat) {
+    if (existingDestStat.isSymbolicLink() || !existingDestStat.isDirectory()) {
+      throw new CliUserError(`托管运行镜像目录必须是普通非软链目录：${dest}`);
+    }
+    // 清理上一版本残留在托管镜像子目录中的已删除旧文件，避免旧模板/旧规则长期误导外部 AI。
+    await fs.rm(dest, { recursive: true, force: true });
+  }
   // A partial custom pack may override only a subset of runtime surfaces (e.g. Step 6/7 templates);
   // mirror the official pack baseline first and overlay custom pack files on top so relative links
   // across IDE runtime mirrors remain complete and verify cleanly.
-  if (!isSameSource && (await fs.pathExists(officialSource))) {
+  if (hasOfficial) {
     await copyDirectory(officialSource, dest, projectRoot);
   }
-  if (await fs.pathExists(source)) {
+  if (hasCustom) {
     await copyDirectory(source, dest, projectRoot);
   }
 }
@@ -327,7 +360,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
   const codexRoot = path.join(projectRoot, ".codex");
   await assertNoSymlinkInsideRoot(projectRoot, codexRoot);
   await fs.ensureDir(codexRoot);
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(codexRoot, "skills"));
+  await syncManagedSkillsDirectory(projectRoot, packRoot, path.join(codexRoot, "skills"), ".codex/skills");
   await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(codexRoot, "cranefilm", "workflow"));
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(codexRoot, "cranefilm", "skills"));
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(codexRoot, "cranefilm", "skill-bundles"));
@@ -386,7 +419,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
 }
 
 async function syncCursor(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".cursor", "skills"));
+  await syncManagedSkillsDirectory(projectRoot, packRoot, path.join(projectRoot, ".cursor", "skills"), ".cursor/skills");
   await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".cursor", "cranefilm", "workflow"));
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".cursor", "cranefilm", "skills"));
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".cursor", "cranefilm", "skill-bundles"));
@@ -425,7 +458,7 @@ async function syncCursor(repoRoot: string, projectRoot: string, packRoot: strin
 }
 
 async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".claude", "skills"));
+  await syncManagedSkillsDirectory(projectRoot, packRoot, path.join(projectRoot, ".claude", "skills"), ".claude/skills");
   await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".claude", "cranefilm", "workflow"));
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".claude", "cranefilm", "skills"));
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".claude", "cranefilm", "skill-bundles"));
@@ -494,7 +527,7 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
 }
 
 async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
-  await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".trae", "skills"));
+  await syncManagedSkillsDirectory(projectRoot, packRoot, path.join(projectRoot, ".trae", "skills"), ".trae/skills");
   await copyPackDirectoryIfExists(projectRoot, packRoot, "workflow", path.join(projectRoot, ".trae", "specs", "cranefilm"));
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills-longform", path.join(projectRoot, ".trae", "documents", "cranefilm", "skills"));
   await copyPackDirectoryIfExists(projectRoot, packRoot, "skills", path.join(projectRoot, ".trae", "documents", "cranefilm", "skill-bundles"));

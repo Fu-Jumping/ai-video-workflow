@@ -415,4 +415,56 @@ describe("createProject", () => {
     expect(config).toContain("research_step:");
     expect(config).toContain("enabled: false");
   });
+
+  test("U-022: force init on non-empty dir preserves user-owned files and merges .gitignore; empty dir avoids rmdir", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-u022-"));
+    tempRoots.push(root);
+    const projectRoot = path.join(root, "existing-repo");
+    await fs.ensureDir(path.join(projectRoot, ".git"));
+    await fs.writeFile(path.join(projectRoot, ".git", "config"), "[core]\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "README.md"), "# User Repo README\n\nKeep my docs.\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "AGENTS.md"), "# User Custom AGENTS\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "CLAUDE.md"), "# User Custom CLAUDE\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, "GEMINI.md"), "# User Custom GEMINI\n", "utf8");
+    await fs.writeFile(path.join(projectRoot, ".gitignore"), "dist-user/\n*.local\n", "utf8");
+
+    await createProject({
+      targetRoot: root,
+      projectName: "existing-repo",
+      pack: "official-ai-video",
+      ide: "claude-code",
+      imagePlatform: "openai",
+      videoPlatform: "seedance",
+      force: true
+    });
+
+    await expect(fs.readFile(path.join(projectRoot, "README.md"), "utf8")).resolves.toBe("# User Repo README\n\nKeep my docs.\n");
+    await expect(fs.readFile(path.join(projectRoot, "AGENTS.md"), "utf8")).resolves.toBe("# User Custom AGENTS\n");
+    await expect(fs.readFile(path.join(projectRoot, "CLAUDE.md"), "utf8")).resolves.toBe("# User Custom CLAUDE\n");
+    await expect(fs.readFile(path.join(projectRoot, "GEMINI.md"), "utf8")).resolves.toBe("# User Custom GEMINI\n");
+    const mergedGitignore = await fs.readFile(path.join(projectRoot, ".gitignore"), "utf8");
+    expect(mergedGitignore).toContain("dist-user/");
+    expect(mergedGitignore).toContain("*.local");
+    expect(mergedGitignore).toContain("cranefilm generated and local surfaces");
+    expect(mergedGitignore).toContain(".cranefilm/");
+    await expect(fs.pathExists(path.join(projectRoot, "project.config.yaml"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(projectRoot, ".cranefilm", "review-baseline", "manifest.json"))).resolves.toBe(true);
+
+    // Existing empty directory: directory itself is preserved in-place (not rmdir'd) and populated cleanly.
+    const emptyTarget = path.join(root, "precreated-empty");
+    await fs.ensureDir(emptyTarget);
+    const statBefore = await fs.stat(emptyTarget);
+    await createProject({
+      targetRoot: root,
+      projectName: "precreated-empty",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "openai",
+      videoPlatform: "seedance"
+    });
+    const statAfter = await fs.stat(emptyTarget);
+    expect(statAfter.ino).toBe(statBefore.ino);
+    await expect(fs.pathExists(path.join(emptyTarget, "project.config.yaml"))).resolves.toBe(true);
+    await expect(fs.pathExists(path.join(emptyTarget, "README.md"))).resolves.toBe(true);
+  });
 });

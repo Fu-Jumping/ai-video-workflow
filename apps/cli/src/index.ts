@@ -47,7 +47,7 @@ import {
   renderRebuildViewSummary
 } from "./lib/maintenance.js";
 import { buildMcpContext } from "./lib/mcp/context.js";
-import { startMcpServer } from "./lib/mcp/server.js";
+import { assertMcpProjectRoot, startMcpServer } from "./lib/mcp/server.js";
 import { createPackScaffold, assertCanCreatePackScaffold } from "./lib/new-pack.js";
 import { exportObsidianVault } from "./lib/obsidian/export.js";
 import type { ObsidianExportOperationStatus } from "./lib/obsidian/types.js";
@@ -718,14 +718,18 @@ deviation
   .description("Remove a previously accepted deviation")
   .requiredOption("--project <path>")
   .requiredOption("--rule <code>")
-  .option("--scope <path>", "Must match the scope used when adding")
+  .option("--scope <path>", "Must match the scope used when adding (omit to remove only the global/unscoped entry)")
+  .option("--all-scopes", "Remove all deviations for this rule across every scope", false)
   .action((options, command) => runCliAction(async () => {
     const projectRoot = path.resolve(options.project);
     await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+    const allScopes = options.allScopes === true;
     const deviations = await withProjectFileLock(projectRoot, "project-write", () =>
-      removeDeviation(projectRoot, options.rule, options.scope)
+      removeDeviation(projectRoot, options.rule, options.scope, { allScopes })
     );
-    console.log(`Removed deviation: ${options.rule}${options.scope ? ` [${options.scope}]` : ""}`);
+    console.log(
+      `Removed deviation: ${options.rule}${options.scope ? ` [${options.scope}]` : allScopes ? " [all scopes]" : ""}`
+    );
     console.log(renderDeviations(deviations));
   }, cliActionOptions(command)));
 
@@ -831,7 +835,7 @@ program
   .requiredOption("--project <path>")
   .option("--ide <ide>", "AI IDE target (defaults to project.config.yaml)")
   .action((options, command) => runCliAction(async () => {
-    const projectRoot = path.resolve(options.project);
+    const projectRoot = await assertMcpProjectRoot(options.project);
     const { config } = await readProjectConfig(projectRoot);
     const ide = parseIde(options.ide) ?? config?.ide ?? "codex";
     await startMcpServer({
@@ -990,15 +994,27 @@ program
     });
     const projectRoot = path.resolve(options.project);
     const outRoot = options.inProjectView ? resolveInProjectObsidianView(projectRoot) : path.resolve(options.out);
-    const result = await exportObsidianVault({
-      projectRoot,
-      outRoot,
-      force: options.force,
-      includePluginRecipes: options.pluginRecipes === true,
-      includeObsidianUi: options.includeObsidianUi,
-      dryRun: options.dryRun,
-      inProjectView: options.inProjectView
-    });
+    const dryRun = options.dryRun === true;
+    const runExport = () =>
+      exportObsidianVault({
+        projectRoot,
+        outRoot,
+        force: options.force,
+        includePluginRecipes: options.pluginRecipes === true,
+        includeObsidianUi: options.includeObsidianUi,
+        dryRun: options.dryRun,
+        inProjectView: options.inProjectView
+      });
+    let result;
+    if (!dryRun && options.inProjectView === true) {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runExport);
+    } else if (!dryRun) {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await runExport();
+    } else {
+      result = await runExport();
+    }
     console.log(formatObsidianExportSummary(result));
     if (options.dryRun) {
       console.log(`Dry run complete for Obsidian vault projection at ${result.vaultRoot}; no files were written.`);
@@ -1053,11 +1069,21 @@ program
       dirs: options.dir,
       properties: options.property
     });
-    const result = await cleanInProjectObsidianView({
-      projectRoot: path.resolve(options.project),
-      dryRun: options.dryRun,
-      filter
-    });
+    const projectRoot = path.resolve(options.project);
+    const dryRun = options.dryRun === true;
+    const runClean = () =>
+      cleanInProjectObsidianView({
+        projectRoot,
+        dryRun: options.dryRun,
+        filter
+      });
+    let result;
+    if (dryRun) {
+      result = await runClean();
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runClean);
+    }
     console.log(renderCleanViewSummary(result));
     if (options.dryRun) {
       console.log("Dry run complete for in-project Obsidian view cleanup; no files were deleted.");
@@ -1449,6 +1475,8 @@ dreaminaCommand
   .description("按 sha256 或本地文件指纹只读查询已上传参考图映射（零写盘、不联网）")
   .option("--sha256 <hash>", "64 位小写十六进制 SHA-256 指纹（与 --file 二选一）")
   .option("--file <path>", "本地参考文件路径（与 --sha256 二选一）")
+  .option("--canvas-id <id>", "限定查询的目标即梦画布 ID（默认按当前已绑定画布过滤）")
+  .option("--require-node", "仅当已挂载画布节点 nodeId 时视为命中（未挂节点返回未命中）", false)
   .option("--project <dir>", "项目根目录（默认当前工作目录）", ".")
   .option("--json", "以 JSON 格式输出结果", false)
   .action((options, command) => runCliAction(async () => {
@@ -1467,7 +1495,17 @@ dreaminaCommand
     if (!readRes.ok) {
       throw new CliUserError(readRes.error, undefined, "dreamina-bindings-corrupt");
     }
-    const reference = readRes.bindings?.references[sha256] ?? null;
+    const requestedCanvasId =
+      typeof options.canvasId === "string" && options.canvasId.trim().length > 0 ? options.canvasId.trim() : null;
+    const expectedCanvasId = requestedCanvasId ?? readRes.bindings?.canvas?.canvasId ?? null;
+    const requireNode = options.requireNode === true;
+    const rawReference = readRes.bindings?.references[sha256] ?? null;
+    const canvasMismatch =
+      rawReference !== null && expectedCanvasId !== null && rawReference.canvasId !== expectedCanvasId;
+    const canvasMatchedRef = canvasMismatch ? null : rawReference;
+    const nodeReady = Boolean(canvasMatchedRef && canvasMatchedRef.nodeId.length > 0);
+    const nodeMissing = canvasMatchedRef !== null && requireNode && !nodeReady;
+    const reference = nodeMissing ? null : canvasMatchedRef;
     const payload = {
       ok: true as const,
       projectRoot,
@@ -1475,10 +1513,31 @@ dreaminaCommand
       sha256,
       found: reference !== null,
       reference,
+      nodeReady,
+      ...(canvasMismatch
+        ? {
+            canvasMismatch: true as const,
+            mismatchedCanvasId: rawReference.canvasId,
+            expectedCanvasId
+          }
+        : {}),
+      ...(nodeMissing ? { nodeMissing: true as const } : {}),
       canvas: readRes.bindings?.canvas ?? null
     };
     if (jsonMode) {
       console.log(JSON.stringify(payload, null, 2));
+      return;
+    }
+    if (canvasMismatch) {
+      console.log(
+        `未命中当前画布上传记录：${sha256}（历史记录属于画布 ${rawReference.canvasId}，与目标画布 ${expectedCanvasId} 不一致）`
+      );
+      return;
+    }
+    if (nodeMissing) {
+      console.log(
+        `未命中可用画布节点：${sha256}（已上传 resourceId=${canvasMatchedRef.resourceId}，但尚未挂载画布节点 nodeId）`
+      );
       return;
     }
     if (!reference) {
@@ -1486,7 +1545,9 @@ dreaminaCommand
       return;
     }
     console.log(
-      `命中上传记录：sha256=${reference.sha256} canvasId=${reference.canvasId} resourceId=${reference.resourceId}${reference.nodeId ? ` nodeId=${reference.nodeId}` : ""}`
+      `命中上传记录：sha256=${reference.sha256} canvasId=${reference.canvasId} resourceId=${reference.resourceId}${
+        reference.nodeId ? ` nodeId=${reference.nodeId}` : "（未挂画布节点 nodeId）"
+      }`
     );
   }, cliActionOptions(command)));
 
@@ -1566,8 +1627,11 @@ program
   .description("Copy a project's media library, outputs and media records into a backup directory with a per-file hash manifest")
   .requiredOption("--project <path>")
   .requiredOption("--out <path>", "Backup directory; must be outside the project")
+  .option("--allow-non-empty", "Allow writing backup into a non-empty target directory", false)
   .action((options, command) => runCliAction(async () => {
-    const result = await createMediaBackup(path.resolve(options.project), path.resolve(options.out));
+    const result = await createMediaBackup(path.resolve(options.project), path.resolve(options.out), {
+      allowNonEmpty: options.allowNonEmpty === true
+    });
     console.log("备份目录：" + result.backupRoot);
     console.log("清单文件：" + result.manifestPath);
     console.log("备份文件：" + result.manifest.entries.length + " 个，共 " + result.manifest.totalBytes + " 字节");

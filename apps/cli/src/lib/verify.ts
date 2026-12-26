@@ -134,26 +134,97 @@ function normalizeNegativeLine(line: string): string {
     .toLowerCase();
 }
 
-/** Returns the body of the markdown section matching `headingText` (accepts H2–H4 when prefixed with `## `), or "". */
+interface MarkdownFenceState {
+  char: "`" | "~";
+  len: number;
+}
+
+function updateMarkdownFenceState(
+  line: string,
+  active: MarkdownFenceState | null
+): { next: MarkdownFenceState | null; isFenceLine: boolean } {
+  if (active) {
+    const closeMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/u);
+    if (closeMatch && closeMatch[1]![0] === active.char && closeMatch[1]!.length >= active.len) {
+      return { next: null, isFenceLine: true };
+    }
+    return { next: active, isFenceLine: false };
+  }
+  const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/u);
+  if (openMatch) {
+    const marker = openMatch[1]!;
+    const char = marker[0] as "`" | "~";
+    const info = openMatch[2] ?? "";
+    if (char === "~" || !info.includes("`")) {
+      return { next: { char, len: marker.length }, isFenceLine: true };
+    }
+  }
+  return { next: null, isFenceLine: false };
+}
+
+function extractFirstFencedBlock(markdown: string): string | null {
+  const lines = markdown.split(/\r?\n/u);
+  let activeFence: MarkdownFenceState | null = null;
+  let captured: string[] = [];
+  for (const line of lines) {
+    if (!activeFence) {
+      const { next, isFenceLine } = updateMarkdownFenceState(line, null);
+      if (isFenceLine && next) {
+        activeFence = next;
+        captured = [];
+      }
+      continue;
+    }
+    const { next, isFenceLine } = updateMarkdownFenceState(line, activeFence);
+    if (isFenceLine && next === null) {
+      return captured.join("\n").replace(/\n+$/u, "");
+    }
+    captured.push(line);
+  }
+  return null;
+}
+
+/** Returns the body of the markdown section matching `headingText` (accepts H2–H4 when prefixed with `## `), ignoring headings inside fenced code blocks, or "". */
 function sectionAfterHeading(content: string, headingText: string): string {
-  const lines = content.split(/\r?\n/);
+  const lines = content.split(/\r?\n/u);
   const normalizedTarget = headingText.replace(/^##\s+/u, "").trim();
   const isFlexibleH2 = headingText.startsWith("## ");
-  const headingIndex = lines.findIndex((line) => {
+
+  let activeFence: MarkdownFenceState | null = null;
+  let headingIndex = -1;
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx]!;
+    const { next, isFenceLine } = updateMarkdownFenceState(line, activeFence);
+    if (isFenceLine || activeFence !== null) {
+      activeFence = next;
+      continue;
+    }
+    activeFence = next;
     const trimmed = line.trim().replace(/#+\s*$/u, "").trim();
-    if (trimmed === headingText) return true;
-    if (!isFlexibleH2) return false;
-    const match = trimmed.match(/^#{2,4}\s+(.+)$/u);
-    return match !== null && (match[1] ?? "").trim() === normalizedTarget;
-  });
+    if (trimmed === headingText) {
+      headingIndex = idx;
+      break;
+    }
+    if (isFlexibleH2) {
+      const match = trimmed.match(/^#{2,4}\s+(.+)$/u);
+      if (match !== null && (match[1] ?? "").trim() === normalizedTarget) {
+        headingIndex = idx;
+        break;
+      }
+    }
+  }
   if (headingIndex === -1) {
     return "";
   }
+
   const body: string[] = [];
+  let bodyFence: MarkdownFenceState | null = null;
   for (const line of lines.slice(headingIndex + 1)) {
-    if (/^#{1,6}\s/u.test(line)) {
+    const { next, isFenceLine } = updateMarkdownFenceState(line, bodyFence);
+    if (!isFenceLine && bodyFence === null && /^#{1,6}\s/u.test(line)) {
       break;
     }
+    bodyFence = next;
     body.push(line);
   }
   return body.join("\n");
@@ -161,7 +232,20 @@ function sectionAfterHeading(content: string, headingText: string): string {
 
 function hasFlexibleSectionHeading(content: string, title: string): boolean {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  return new RegExp(`^#{2,4}\\s*${escaped}\\s*$`, "mu").test(content);
+  const pattern = new RegExp(`^#{2,4}\\s*${escaped}\\s*$`, "u");
+  let activeFence: MarkdownFenceState | null = null;
+  for (const line of content.split(/\r?\n/u)) {
+    const { next, isFenceLine } = updateMarkdownFenceState(line, activeFence);
+    if (isFenceLine || activeFence !== null) {
+      activeFence = next;
+      continue;
+    }
+    activeFence = next;
+    if (pattern.test(line)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** 逐字比对前统一剥离 UTF-8 BOM 与行尾：小节提取经 split/join 已是 LF，拼装正文保留分镜文件原样（可能是 CRLF/BOM，J8）。 */
@@ -178,8 +262,9 @@ const ignoredGeneratedViewRootDirs = ["_views", ".obsidian", ".cranefilm", ".age
 // 显式注为 Set<string>：字面量元组展开会让 Set 推断成字面量联合，has(任意文件名) 过不了类型检查。
 const ignoredRootMarkdownDirs: Set<string> = new Set([...cherryHostSurfaceDirs, ...ignoredGeneratedViewRootDirs]);
 const ignoredRootMarkdownFiles: Set<string> = new Set(cherryHostSurfaceFiles);
-// 盘符分支带负向后行：https:// 里的 s:/ 不再误判为绝对路径（K1）；file:/ 和 vscode:/ 忽略大小写且允许尖括号根路径链接。
-const absoluteLinkPattern = /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?<![A-Za-z0-9+.-])(?:file|vscode):\/|\]\(\s*<?\/(?!\/))/i;
+// 盘符分支带负向后行：https:// 里的 s:/ 不再误判为绝对路径（K1）；file:/ 和 vscode:/ 忽略大小写且允许尖括号根路径链接；同时覆盖 Windows UNC 路径（\\server\share）。
+const absoluteLinkPattern =
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?<![A-Za-z0-9+.-])(?:file|vscode):\/|\]\(\s*<?\/(?!\/)|(?:^|[\s("'<])\\\\[A-Za-z0-9._-]+\\[^\s\\/"'<>]+)/i;
 const runtimeTruthConflictPattern =
   /(runtime mirror|运行镜像).{0,40}(source of truth|事实源|project truth)|(source of truth|事实源|project truth).{0,40}(runtime mirror|运行镜像)/i;
 const runtimeTruthNegationPattern = /(not|不是|并非|only|只).{0,80}(source of truth|事实源|project truth)/i;
@@ -506,7 +591,12 @@ function normalizeProjectRelPath(value: string): string {
 }
 
 function isExternalOrAbsoluteLink(target: string): boolean {
-  return /^(https?|mailto|tel|file|vscode):/i.test(target) || target.startsWith("/") || /^[A-Za-z]:[\\/]/.test(target);
+  return (
+    /^(https?|mailto|tel|file|vscode):/i.test(target) ||
+    target.startsWith("/") ||
+    /^[A-Za-z]:[\\/]/.test(target) ||
+    /^\\\\[^\\/\s]+[\\/][^\\/\s]+/.test(target)
+  );
 }
 
 function stepDirNamesByNumber(): Map<string, number> {
@@ -828,7 +918,10 @@ async function verifyStep4PlatformExecutionSettings(
         continue;
       }
       const promptBlock = sectionAfterHeading(content, "## 可复制提示词");
-      const promptBody = promptBlock.replace(/避免[：:][\s\S]*$/u, "").trim();
+      const rawPromptBody =
+        extractFirstFencedBlock(promptBlock) ??
+        promptBlock.replace(/^[ ]{0,3}(?:`{3,}|~{3,})[^\n]*$/gmu, "");
+      const promptBody = rawPromptBody.replace(/避免[：:][\s\S]*$/u, "").trim();
       if (promptBody.length > step4MidjourneyPromptMaxLength) {
         pushIssue(issues, {
           code: "step4-midjourney-prompt-too-long",
@@ -837,7 +930,9 @@ async function verifyStep4PlatformExecutionSettings(
         });
       }
       const styleLine = platformSection.split(/\r?\n/).find((line) => line.includes("风格参数")) ?? "";
-      const validStyle = /(?:^|\W)--style raw(?:\s|$)/u.test(styleLine) || /(?:^|\W)--raw(?:\s|$)/u.test(styleLine);
+      const validStyle =
+        /(?:^|[\s`'"（(，,。；;：:])--style\s+raw(?=$|[\s`'"）)，,。；;：:])/u.test(styleLine) ||
+        /(?:^|[\s`'"（(，,。；;：:])--raw(?=$|[\s`'"）)，,。；;：:])/u.test(styleLine);
       if (styleLine && !validStyle) {
         pushIssue(issues, {
           code: "invalid-step4-midjourney-style-parameter",
@@ -847,15 +942,19 @@ async function verifyStep4PlatformExecutionSettings(
       }
       const stylizeLine = platformSection.split(/\r?\n/).find((line) => /stylize/iu.test(line)) ?? "";
       const stylizeNumber =
-        stylizeLine.match(/(?:--stylize|\bstylize\b)(?:(?!--)[^0-9\r\n])*?(\d+)/iu)?.[1] ??
-        stylizeLine.match(/(?:^|\s)--s\s+(\d+)/iu)?.[1] ??
-        promptBlock.match(/(?:^|\s)--stylize\s+(\d+)/iu)?.[1];
-      if (stylizeNumber && Number.parseInt(stylizeNumber, 10) > step4MidjourneyStylizeMax) {
-        pushIssue(issues, {
-          code: "invalid-step4-midjourney-stylize-range",
-          message: `Step 4 midjourney stylize must be 0-${step4MidjourneyStylizeMax}`,
-          path: relPath
-        });
+        stylizeLine.match(/(?:--stylize|\bstylize\b)(?:(?!--)(?!-\d)[^0-9\r\n])*?(-?\d+)/iu)?.[1] ??
+        stylizeLine.match(/(?:^|\s)--s\s+(-?\d+)/iu)?.[1] ??
+        promptBlock.match(/(?:^|\s)--stylize\s+(-?\d+)/iu)?.[1] ??
+        promptBlock.match(/(?:^|\s)--s\s+(-?\d+)/iu)?.[1];
+      if (stylizeNumber !== undefined) {
+        const parsedStylize = Number.parseInt(stylizeNumber, 10);
+        if (parsedStylize < 0 || parsedStylize > step4MidjourneyStylizeMax) {
+          pushIssue(issues, {
+            code: "invalid-step4-midjourney-stylize-range",
+            message: `Step 4 midjourney stylize must be 0-${step4MidjourneyStylizeMax}`,
+            path: relPath
+          });
+        }
       }
       const chineseBlock = sectionAfterHeading(content, "## 中文完整版本");
       const chineseBody = chineseBlock.replace(/```text|```/gu, "").replace(/避免[：:][\s\S]*$/u, "").trim();
@@ -975,7 +1074,8 @@ function verifyShotGraphContract(
   issues: VerificationIssue[],
   requireKeyframes: boolean,
   contentTreeMode = false,
-  keyframeMode: KeyframeMode = "all"
+  keyframeMode: KeyframeMode = "all",
+  step?: number
 ): void {
   for (const group of graph.groups.filter((candidate) => candidate.shots.length > 0 && !candidate.description)) {
     pushIssue(issues, {
@@ -1058,7 +1158,7 @@ function verifyShotGraphContract(
         }
       }
     }
-    if (shot.videoPrompt) {
+    if ((step === undefined || step >= 5) && shot.videoPrompt) {
       const videoShots = shot.videoPromptShots;
       const videoConsecutive = videoShots.every((value, index) => value === index + 1);
       if (videoShots.length < 1 || videoShots.length > 6 || !videoConsecutive || videoShots.length !== segments.length) {
@@ -1123,7 +1223,12 @@ async function verifyStep2ReferenceAssets(projectRoot: string, issues: Verificat
   }
 }
 
-async function verifyStep2DeclaredAssetUsage(projectRoot: string, graph: ShotGraph, issues: VerificationIssue[]): Promise<void> {
+async function verifyStep2DeclaredAssetUsage(
+  projectRoot: string,
+  graph: ShotGraph,
+  issues: VerificationIssue[],
+  step?: number
+): Promise<void> {
   const declaredTokens = new Set<string>();
   const declaredSettingIds = new Set<string>();
   const step2Docs = (await listStep2SettingDocuments(projectRoot)).filter(
@@ -1191,15 +1296,14 @@ async function verifyStep2DeclaredAssetUsage(projectRoot: string, graph: ShotGra
     }
   }
 
-  if (declaredTokens.size === 0 && declaredSettingIds.size === 0) {
-    return;
-  }
-
   const declaredStructureIds = new Set<string>();
   const scanTargets: Array<{ relPath: string; stepLabel: string; step: number | undefined; content: string }> = [];
   const seenPaths = new Set<string>();
   for (const file of graph.files) {
     if (file.step < 3 || file.step > 5 || file.shotId === undefined) {
+      continue;
+    }
+    if (step !== undefined && file.step > step) {
       continue;
     }
     seenPaths.add(normalizeProjectRelPath(file.relPath));
@@ -1215,6 +1319,7 @@ async function verifyStep2DeclaredAssetUsage(projectRoot: string, graph: ShotGra
     for (const group of tree.groups) declaredStructureIds.add(group.groupId);
     for (const shot of tree.shots) {
       declaredStructureIds.add(shot.shotId);
+      if (step !== undefined && step < 3) continue;
       for (const storyboard of shot.storyboards) {
         const rel = normalizeProjectRelPath(storyboard.relPath);
         if (seenPaths.has(rel)) continue;
@@ -1237,6 +1342,9 @@ async function verifyStep2DeclaredAssetUsage(projectRoot: string, graph: ShotGra
   const structurePrefixes = new Set(["shot", "scene", "group"]);
 
   for (const target of scanTargets) {
+    if (step !== undefined && target.step !== undefined && target.step > step) {
+      continue;
+    }
     if (declaredTokens.size > 0) {
       for (const asset of extractBoundReferenceAssets(target.content, { step: target.step, excludeSections: true })) {
         if (!declaredTokens.has(asset.token)) {
@@ -1249,7 +1357,7 @@ async function verifyStep2DeclaredAssetUsage(projectRoot: string, graph: ShotGra
       }
     }
     for (const ref of extractEntityRefs(target.content)) {
-      if (settingPrefixes.has(ref.prefix) && declaredSettingIds.size > 0 && !declaredSettingIds.has(ref.entityId)) {
+      if (settingPrefixes.has(ref.prefix) && !declaredSettingIds.has(ref.entityId)) {
         pushIssue(issues, {
           code: "undeclared-reference-asset",
           message: `实体引用 ${ref.raw}（${ref.entityId}）在 ${target.stepLabel} 使用，但在第 2 步设定库中未声明。`,
@@ -1645,7 +1753,15 @@ async function verifySharedAgentWorkspace(projectRoot: string, ide: Ide, issues:
 async function verifyNestedProjects(projectRoot: string, issues: VerificationIssue[], current = projectRoot): Promise<void> {
   const entries = await fs.readdir(current, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "_views" || entry.name === ".obsidian" || entry.name.toLowerCase() === ".cranefilm") {
+    if (
+      entry.name === ".git" ||
+      entry.name === "node_modules" ||
+      entry.name === "_views" ||
+      entry.name === ".obsidian" ||
+      entry.name === ".tmp" ||
+      entry.name === MIGRATED_SNAPSHOT_DIRECTORY ||
+      entry.name.toLowerCase() === ".cranefilm"
+    ) {
       continue;
     }
     if (current === projectRoot && [".agents", ".codex", ".cursor", ".claude", ".trae"].includes(entry.name)) {
@@ -1671,7 +1787,6 @@ async function verifyNestedProjects(projectRoot: string, issues: VerificationIss
 
 /** 旧格式镜头文件名：与 shot-graph 旧路径同一口径（03 递归、04／05 递归）。 */
 const legacyShotFileNamePattern = /(?:^|[-_ ])(?:镜头|shot)[-_ ]?(\d+[a-z]?)/iu;
-const fencedBlockPattern = new RegExp("\u0060{3,}[^\\n]*\\n([\\s\\S]*?)\u0060{3,}", "u");
 /** 已由 verifyShotGraphContract 用同一文件报过的错误码，合并内容树问题时不再重复。 */
 const contentTreeOverlappingCodes = new Set<string>(["invalid-storyboard-segment-count", "invalid-keyframe-mapping"]);
 
@@ -1699,12 +1814,11 @@ async function listLegacyShotMarkdownFiles(projectRoot: string, expectedExecutio
   return found.sort();
 }
 
-/** 取「## 可复制提示词」里的第一个代码块正文；没有区块或没有代码块返回 null。 */
+/** 取「## 可复制提示词」里的第一个代码块正文（严格追踪 CommonMark 围栏）；没有区块或没有代码块返回 null。 */
 function copyablePromptBody(content: string): string | null {
   const section = sectionAfterHeading(content, "## 可复制提示词");
   if (section.trim().length === 0) return null;
-  const matched = section.match(fencedBlockPattern);
-  return matched ? (matched[1] ?? "").replace(/\n+$/u, "") : null;
+  return extractFirstFencedBlock(section);
 }
 
 function joinPromptParts(parts: Array<string | null>): string {
@@ -2178,9 +2292,9 @@ export async function verifyProject({
   const checkStep4 = (step === undefined || step >= 4) && (keyframeMode !== "skip" || hasStep4Files);
   if (step === undefined || step >= 3) {
     const requireKeyframes = checkStep4;
-    verifyShotGraphContract(shotGraph, issues, requireKeyframes, contentTreeMode, keyframeMode);
+    verifyShotGraphContract(shotGraph, issues, requireKeyframes, contentTreeMode, keyframeMode, step);
     await verifyContentTree(projectRoot, shotGraph, issues, singleFileShot, step);
-    await verifyStep2DeclaredAssetUsage(projectRoot, shotGraph, issues);
+    await verifyStep2DeclaredAssetUsage(projectRoot, shotGraph, issues, step);
   }
   if (checkStep4) {
     await verifyStep4(shotGraph, issues, {

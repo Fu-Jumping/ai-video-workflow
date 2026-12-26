@@ -354,6 +354,10 @@ describe("F1d overnight audit regressions (review / roughcut / jianying)", () =>
     });
     expect(created.annotationId).toBe("ANN-001");
 
+    // 制造真实的正式文稿差异（U-042 规定 0 改动推审不触发工单核销），以验证核销路径的前置校验与失败回滚。
+    const kernelAbs = path.join(projectRoot, "01_概念策划", "故事内核.md");
+    await fs.appendFile(kernelAbs, "\n- 返修：已把开篇冲突提前至第一场。\n", "utf8");
+
     // 1) Pre-validation: replace 待返修批注.md with a symlink/junction pointing outside projectRoot.
     const mdAbs = path.join(projectRoot, ...REVISION_ANNOTATION_REL_PATH.split("/"));
     const externalDir = await makeTempDir("avw-f1d-ext-md-");

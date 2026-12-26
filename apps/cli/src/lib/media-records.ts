@@ -6,6 +6,7 @@ import path from "node:path";
 import { CliUserError } from "./cli-errors.js";
 import { CONTENT_ROOT_DIRECTORY, SETTING_CATEGORY_DIRS, TRANSITION_FRAMES_DIR } from "./constants.js";
 import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
+import { withProjectFileLock } from "./project-file-lock.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 import type { MediaVariantEntry, VerificationIssue } from "./types.js";
 
@@ -1273,10 +1274,19 @@ export class CorruptMediaRecordError extends CliUserError {
   }
 }
 
+function categoryCollisionError(relPath: string, existingIdentity: MediaIdentity, requestedIdentity: MediaIdentity): CliUserError {
+  return new CliUserError(
+    `素材记录文件名冲突：${relPath} 已属于「${mediaIdentityKey(existingIdentity)}」，与请求的「${mediaIdentityKey(requestedIdentity)}」类别不同，已拒绝混读或静默覆盖。`,
+    undefined,
+    "media-record-category-collision"
+  );
+}
+
 export async function readMediaRecord(projectRoot: string, identity: MediaIdentity): Promise<MediaRecord | undefined> {
   const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
+  const relRecordPath = mediaRecordPath(identity);
   const recordFile = assertContainedPath(
-    path.join(projectRoot, mediaRecordPath(identity)),
+    path.join(projectRoot, relRecordPath),
     recordsRoot,
     "素材记录读取路径"
   );
@@ -1287,12 +1297,15 @@ export async function readMediaRecord(projectRoot: string, identity: MediaIdenti
   });
   if (stat === null) return undefined;
   if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new CliUserError("素材记录不是普通文件或为符号链接，已拒绝读取：" + mediaRecordPath(identity));
+    throw new CliUserError("素材记录不是普通文件或为符号链接，已拒绝读取：" + relRecordPath);
   }
   const content = await fsp.readFile(recordFile, "utf8");
   const parsed = parseMediaRecord(content);
   if (!parsed) {
     throw new CorruptMediaRecordError(recordFile, invalidMediaRecordMessage(content, path.basename(recordFile)));
+  }
+  if (parsed.identity.category !== identity.category) {
+    throw categoryCollisionError(relRecordPath, parsed.identity, identity);
   }
   return parsed;
 }
@@ -1357,9 +1370,60 @@ async function atomicWriteUtf8(
   }
 }
 
+async function exclusiveCreateUtf8(
+  targetPath: string,
+  content: string,
+  allowedRoot: string,
+  boundaryRoot: string = allowedRoot
+): Promise<void> {
+  const resolvedTarget = assertContainedPath(targetPath, allowedRoot, "生成批次写入路径");
+  await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "生成批次写入路径");
+  const dir = path.dirname(resolvedTarget);
+  await fsp.mkdir(dir, { recursive: true });
+  await assertNoSymlinkInsideRoot(boundaryRoot, resolvedTarget, "生成批次写入路径");
+  const buffer = Buffer.from(content, "utf8");
+  let handle: fsp.FileHandle | null = null;
+  let created = false;
+  try {
+    handle = await fsp.open(resolvedTarget, "wx", 0o666);
+    created = true;
+    let offset = 0;
+    while (offset < buffer.length) {
+      const written = await handle.write(buffer, offset, buffer.length - offset);
+      offset += written.bytesWritten;
+    }
+    await handle.sync();
+    await handle.close();
+    handle = null;
+  } catch (error) {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+    if (created) {
+      await fsp.unlink(resolvedTarget).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
 export async function writeMediaRecord(projectRoot: string, record: MediaRecord): Promise<string> {
   const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
-  const recordFile = path.join(projectRoot, mediaRecordPath(record.identity));
+  const relRecordPath = mediaRecordPath(record.identity);
+  const recordFile = assertContainedPath(path.join(projectRoot, relRecordPath), recordsRoot, "素材记录写入路径");
+  await assertNoSymlinkInsideRoot(projectRoot, recordFile, "素材记录写入路径");
+  const existingStat = await fsp.lstat(recordFile).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (existingStat) {
+    if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+      throw new CliUserError("拒绝写入符号链接素材记录：" + recordFile);
+    }
+    const existingParsed = parseMediaRecord(await fsp.readFile(recordFile, "utf8"));
+    if (existingParsed && existingParsed.identity.category !== record.identity.category) {
+      throw categoryCollisionError(relRecordPath, existingParsed.identity, record.identity);
+    }
+  }
   await atomicWriteUtf8(recordFile, renderMediaRecord(record), recordsRoot, projectRoot);
   return recordFile;
 }
@@ -1633,11 +1697,20 @@ export async function existingMediaVersions(projectRoot: string, identity: Media
   }
   const batchDir = path.join(projectRoot, generationBatchesDirectory);
   if (await fs.pathExists(batchDir)) {
+    await assertNoSymlinkInsideRoot(projectRoot, batchDir, "生成批次目录");
     const prefix = mediaRecordStem(identity) + "_v";
     for (const entry of await fs.readdir(batchDir)) {
       if (!entry.startsWith(prefix) || !entry.endsWith(".md")) continue;
       const middle = entry.slice(prefix.length, entry.length - 3);
       if (!/^\d+$/u.test(middle)) continue;
+      const entryPath = path.join(batchDir, entry);
+      const entryStat = await fsp.lstat(entryPath).catch(() => null);
+      if (entryStat && !entryStat.isSymbolicLink() && entryStat.isFile()) {
+        const parsedBatch = parseMediaBatchRecord(await fsp.readFile(entryPath, "utf8"));
+        if (parsedBatch && parsedBatch.identity.category !== identity.category) {
+          throw categoryCollisionError(`${generationBatchesDirectory}/${entry}`, parsedBatch.identity, identity);
+        }
+      }
       const parsed = Number.parseInt(middle, 10);
       if (Number.isFinite(parsed)) versions.add(parsed);
     }
@@ -1646,26 +1719,46 @@ export async function existingMediaVersions(projectRoot: string, identity: Media
 }
 
 /**
- * 分配下一轮提交编号。先写批次提交材料，因此两个并行任务不会拿到同一个 v 号；
- * 失败轮次同样占用编号，不回收。
+ * 分配下一轮提交编号。通过跨进程文件锁 + wx 独占创建批次提交材料，
+ * 因此两个并行进程不会拿到同一个 v 号或静默覆盖；失败轮次同样占用编号，不回收。
  */
 export async function reserveMediaBatch(
   projectRoot: string,
   batch: Omit<MediaBatchRecord, "version" | "createdAt"> & { createdAt?: string }
 ): Promise<MediaBatchRecord> {
   const identity = batch.identity;
-  return withMediaLock(mediaIdentityKey(identity), async () => {
-    const version = nextMediaVersion(await existingMediaVersions(projectRoot, identity));
-    const record: MediaBatchRecord = {
-      ...batch,
-      version,
-      createdAt: batch.createdAt ?? new Date().toISOString()
-    };
-    const batchesRoot = path.join(projectRoot, generationBatchesDirectory);
-    const batchFile = path.join(projectRoot, mediaBatchRecordPath(identity, version));
-    await atomicWriteUtf8(batchFile, renderMediaBatchRecord(record), batchesRoot, projectRoot);
-    return record;
-  });
+  return withProjectFileLock(projectRoot, "project-write", () =>
+    withMediaLock(mediaIdentityKey(identity), async () => {
+      const batchesRoot = path.join(projectRoot, generationBatchesDirectory);
+      let version = nextMediaVersion(await existingMediaVersions(projectRoot, identity));
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const record: MediaBatchRecord = {
+          ...batch,
+          version,
+          createdAt: batch.createdAt ?? new Date().toISOString()
+        };
+        const batchRelPath = mediaBatchRecordPath(identity, version);
+        const batchFile = path.join(projectRoot, batchRelPath);
+        try {
+          await exclusiveCreateUtf8(batchFile, renderMediaBatchRecord(record), batchesRoot, projectRoot);
+          return record;
+        } catch (error: unknown) {
+          if ((error as NodeJS.ErrnoException | null)?.code !== "EEXIST") {
+            throw error;
+          }
+          const existingStat = await fsp.lstat(batchFile).catch(() => null);
+          if (existingStat && !existingStat.isSymbolicLink() && existingStat.isFile()) {
+            const existingBatch = parseMediaBatchRecord(await fsp.readFile(batchFile, "utf8"));
+            if (existingBatch && existingBatch.identity.category !== identity.category) {
+              throw categoryCollisionError(batchRelPath, existingBatch.identity, identity);
+            }
+          }
+          version += 1;
+        }
+      }
+      throw new CliUserError("生成批次编号连续冲突，未能独占创建批次记录：" + mediaIdentityKey(identity));
+    })
+  );
 }
 
 export interface MediaTarget {
@@ -1684,33 +1777,38 @@ export async function allocateMediaTarget(
   extension: string
 ): Promise<MediaTarget> {
   const normalizedExtension = extension.startsWith(".") ? extension : "." + extension;
-  return withMediaLock(mediaIdentityKey(identity), async () => {
-    if (!isSafeMediaSegment(identity.objectId) || (identity.purpose && !isSafeMediaSegment(identity.purpose))) {
-      throw new CliUserError("素材身份键包含非法字符：" + mediaIdentityKey(identity));
-    }
-    const directory = assertSafeRelativeDirectory(mediaOutputDirectory(identity), "媒体输出目录");
-    const absoluteDir = assertContainedPath(path.join(projectRoot, directory), projectRoot, "媒体输出目录");
-    await fs.ensureDir(absoluteDir);
-    const existingStems = new Set(
-      (await fs.readdir(absoluteDir)).map((entry) => entry.slice(0, entry.length - path.extname(entry).length))
-    );
-    let candidate = 1;
-    for (;;) {
-      const stem = mediaFileStem(identity, version, candidate);
-      if (!existingStems.has(stem)) {
-        const fileName = stem + normalizedExtension;
-        const filePath = assertContainedPath(path.join(absoluteDir, fileName), absoluteDir, "媒体落盘路径");
-        return {
-          version,
-          candidate,
-          fileName,
-          filePath,
-          relativePath: directory + "/" + fileName
-        };
+  return withProjectFileLock(projectRoot, "project-write", () =>
+    withMediaLock(mediaIdentityKey(identity), async () => {
+      if (!isSafeMediaSegment(identity.objectId) || (identity.purpose && !isSafeMediaSegment(identity.purpose))) {
+        throw new CliUserError("素材身份键包含非法字符：" + mediaIdentityKey(identity));
       }
-      candidate += 1;
-    }
-  });
+      const directory = assertSafeRelativeDirectory(mediaOutputDirectory(identity), "媒体输出目录");
+      const absoluteDir = assertContainedPath(path.join(projectRoot, directory), projectRoot, "媒体输出目录");
+      await assertNoSymlinkInsideRoot(projectRoot, absoluteDir, "媒体输出目录");
+      await fs.ensureDir(absoluteDir);
+      await assertNoSymlinkInsideRoot(projectRoot, absoluteDir, "媒体输出目录");
+      const existingStems = new Set(
+        (await fs.readdir(absoluteDir)).map((entry) => entry.slice(0, entry.length - path.extname(entry).length))
+      );
+      let candidate = 1;
+      for (;;) {
+        const stem = mediaFileStem(identity, version, candidate);
+        if (!existingStems.has(stem)) {
+          const fileName = stem + normalizedExtension;
+          const filePath = assertContainedPath(path.join(absoluteDir, fileName), absoluteDir, "媒体落盘路径");
+          await assertNoSymlinkInsideRoot(projectRoot, filePath, "媒体落盘路径");
+          return {
+            version,
+            candidate,
+            fileName,
+            filePath,
+            relativePath: directory + "/" + fileName
+          };
+        }
+        candidate += 1;
+      }
+    })
+  );
 }
 
 export function mediaFileSha256(content: Buffer | string): string {
@@ -1999,16 +2097,39 @@ export async function listMediaRecordsWithDiagnostics(projectRoot: string): Prom
 
 /**
  * 读出项目里全部素材记录（B2 的只读入口）。
- * 记录目录不存在时返回空数组，不报错。
+ * 记录目录不存在时返回空数组，不报错；但拒绝目录或记录文件为符号链接（U-044 边界防逃逸，兼容桌面端项目根联接点）。
  */
 export async function listMediaRecords(projectRoot: string): Promise<MediaRecord[]> {
-  const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
-  if (!(await fs.pathExists(recordsRoot))) return [];
-  const entries = await fs.readdir(recordsRoot, { withFileTypes: true });
+  const resolvedRoot = path.resolve(projectRoot);
+  const rootStat = await fsp.stat(resolvedRoot).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (rootStat === null || !rootStat.isDirectory()) return [];
+  const realRoot = await fsp.realpath(resolvedRoot);
+  const recordsRoot = path.join(realRoot, mediaRecordsDirectory);
+  const dirStat = await fsp.lstat(recordsRoot).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (dirStat === null) return [];
+  await assertNoSymlinkInsideRoot(realRoot, recordsRoot, "素材记录目录");
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw new CliUserError("素材记录目录不是普通目录或为符号链接，已拒绝读取：" + mediaRecordsDirectory);
+  }
+  const entries = await fsp.readdir(recordsRoot, { withFileTypes: true });
   const records: MediaRecord[] = [];
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name === mediaRecordGuideFileName) continue;
-    const record = parseMediaRecord(await fs.readFile(path.join(recordsRoot, entry.name), "utf8"));
+    if (!entry.name.endsWith(".md") || entry.name === mediaRecordGuideFileName) continue;
+    const entryPath = path.join(recordsRoot, entry.name);
+    if (entry.isSymbolicLink()) {
+      throw new CliUserError("素材记录不是普通文件或为符号链接，已拒绝读取：" + mediaRecordsDirectory + "/" + entry.name);
+    }
+    if (!entry.isFile()) {
+      continue;
+    }
+    await assertNoSymlinkInsideRoot(realRoot, entryPath, "素材记录读取路径");
+    const record = parseMediaRecord(await fsp.readFile(entryPath, "utf8"));
     if (record) records.push(record);
   }
   records.sort((left, right) => {

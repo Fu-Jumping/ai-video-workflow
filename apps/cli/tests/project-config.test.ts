@@ -8,9 +8,11 @@ import {
   effectiveRoughCutEnabled,
   readProjectConfig,
   setLibtvTargetOverride,
+  setProjectPrimaryIde,
   validateProjectConfigData
 } from "../src/lib/project-config.js";
-import { stringifyYaml } from "../src/lib/yaml.js";
+import { PROJECT_WRITE_LOCK_REL_PATH, withProjectFileLock } from "../src/lib/project-file-lock.js";
+import { parseYaml, stringifyYaml } from "../src/lib/yaml.js";
 
 const tempDirs: string[] = [];
 
@@ -163,5 +165,40 @@ describe("project-config 扩展字段与向后兼容校验", () => {
     );
     expect(badRoughCut.config).toBeNull();
     expect(badRoughCut.issues.some((item) => item.message.includes("rough_cut"))).toBe(true);
+  });
+
+  it("U-026: setLibtvTargetOverride 与 setProjectPrimaryIde 保留未知用户字段并遵循跨进程 project-write 锁", async () => {
+    const dir = await makeTempProject(
+      baseConfig({
+        custom_user_note: "keep-top-level",
+        team_meta: { owner: "director-demo", budget_tag: "pilot" }
+      })
+    );
+
+    const targetRes = await setLibtvTargetOverride(dir, "shot-001:video", { model: "star-video2.5" });
+    expect(targetRes.issues).toEqual([]);
+    const afterTargetRaw = parseYaml<Record<string, unknown>>(
+      await fs.readFile(path.join(dir, "project.config.yaml"), "utf8")
+    );
+    expect(afterTargetRaw.custom_user_note).toBe("keep-top-level");
+    expect(afterTargetRaw.team_meta).toEqual({ owner: "director-demo", budget_tag: "pilot" });
+
+    const ideRes = await setProjectPrimaryIde(dir, "cursor");
+    expect(ideRes.issues).toEqual([]);
+    expect(ideRes.updated).toBe(true);
+    const afterIdeRaw = parseYaml<Record<string, unknown>>(
+      await fs.readFile(path.join(dir, "project.config.yaml"), "utf8")
+    );
+    expect(afterIdeRaw.ide).toBe("cursor");
+    expect(afterIdeRaw.custom_user_note).toBe("keep-top-level");
+    expect(afterIdeRaw.team_meta).toEqual({ owner: "director-demo", budget_tag: "pilot" });
+
+    // 同级重入持锁调用（如 syncProjectIdes 内部调用）不死锁且无残留 .write.lock
+    const reentrantRes = await withProjectFileLock(dir, "project-write", () =>
+      setProjectPrimaryIde(dir, "claude-code")
+    );
+    expect(reentrantRes.issues).toEqual([]);
+    expect(reentrantRes.updated).toBe(true);
+    expect(await fs.pathExists(path.join(dir, PROJECT_WRITE_LOCK_REL_PATH))).toBe(false);
   });
 });

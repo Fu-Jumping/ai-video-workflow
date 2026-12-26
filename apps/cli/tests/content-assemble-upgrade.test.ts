@@ -1394,4 +1394,92 @@ content:
     expect(shotTable).toContain("| 3 | 镜头-002a |");
     expect(shotTable).toContain("| 4 | 镜头-003 |");
   });
+
+  it("renders dedicated OpenAI image platform block without LibTV fallback while preserving gpt-image-2 (U-098)", async () => {
+    const projectRoot = await makeTempProject(`pack: official-ai-video
+ide: codex
+aspect_ratio: "16:9"
+platforms:
+  image:
+    default: openai
+    model: gpt-image-1.5
+  video:
+    default: seedance
+workflow:
+  enhanced_flow:
+    enabled: true
+content:
+  format_version: 1
+`);
+    await seedMinimalTree(projectRoot);
+    const shotDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "镜头-001");
+    await fs.ensureDir(shotDir);
+    await fs.writeFile(
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "00_场总览.md"),
+      "# 场-001\n\n<!-- avw:auto:start name=场镜头组表 --><!-- avw:auto:end name=场镜头组表 -->\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001", "00_镜头组总览.md"),
+      "# 镜头组-001\n\n<!-- avw:auto:start name=组镜头表 --><!-- avw:auto:end name=组镜头表 -->\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "00_镜头-001.md"),
+      [
+        "# 镜头 001：晨雾入场",
+        "- 观看顺序：1",
+        "- 目标时长：10 秒",
+        "<!-- avw:auto:start name=分镜速览 --><!-- avw:auto:end name=分镜速览 -->",
+        "<!-- avw:auto:start name=图片提示词 --><!-- avw:auto:end name=图片提示词 -->",
+        "<!-- avw:manual:start name=视频提示词前段 --><!-- avw:manual:end name=视频提示词前段 -->",
+        "<!-- avw:auto:start name=镜头段拼装 --><!-- avw:auto:end name=镜头段拼装 -->",
+        "<!-- avw:manual:start name=视频提示词后段 --><!-- avw:manual:end name=视频提示词后段 -->"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "分镜-01.md"),
+      [
+        "# 分镜-01：入场",
+        "## 一、本段正文",
+        "- **本段摘要**：清晨薄雾。",
+        "## 二、关键帧",
+        "#### 关键帧 01",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：清晨薄雾推门一刻",
+        "```text",
+        "中景，木门轻推，晨光洒进桌面。避免：现代广告牌。",
+        "```",
+        "## 三、视频提示词片段",
+        "```text",
+        "镜头1：中景，木门轻推，晨光洒进桌面。无配乐、无字幕。",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const res = await assembleContentTree(projectRoot, { skipBackup: true });
+    expect(res.ok).toBe(true);
+    const sheet = await fs.readFile(path.join(projectRoot, "04_关键帧生成/00_图片发片提示词总单.md"), "utf8");
+    expect(sheet).toContain("默认图片平台：OpenAI（`openai`）");
+    const section = dispatchSection(sheet, "shot-001");
+    expect(section).toContain("| 图片平台 | openai |");
+    expect(section).toContain("| 平台显示名 | OpenAI |");
+    expect(section).toContain("| 模型 | gpt-image-1.5 |");
+    expect(section).toContain("platform=openai; model=gpt-image-1.5; aspect=16:9");
+    expect(section).not.toContain("GPT Image 2");
+    expect(section).not.toContain("lib-image-2");
+
+    // Verify explicit gpt-image-2 still emits GPT Image 2 (LibTV) / lib-image-2
+    const tree = await buildContentTree(projectRoot);
+    const index = await loadMaterialIndex(projectRoot);
+    const shot = tree.shots[0]!;
+    const gptImage2 = renderStep4File(shot, shot.storyboards[0]!.relPath, "keyframe-01", "gpt-image-2", index, {
+      aspectRatio: "16:9"
+    })!;
+    expect(gptImage2).toContain("| 图片平台 | GPT Image 2（LibTV） |");
+    expect(gptImage2).toContain("gpt-image-2（LibTV 接口名 lib-image-2）");
+    expect(gptImage2).toContain("model=gpt-image-2; lib-image-2; aspect=16:9");
+  });
 });

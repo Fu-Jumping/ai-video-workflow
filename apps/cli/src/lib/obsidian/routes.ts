@@ -102,10 +102,26 @@ export const mediaReviewReferenceDirectory = `${mediaReviewDirectory}/参考素�
 export const mediaReviewKeyframeDirectory = `${mediaReviewDirectory}/关键帧`;
 export const mediaReviewVideoDirectory = `${mediaReviewDirectory}/视频`;
 
+const referenceCategorySubdirectories: Readonly<Record<string, string>> = Object.freeze({
+  character: "角色",
+  scene: "场景",
+  prop: "道具",
+  style: "风格",
+  transition: "衔接帧"
+});
+
+export function mediaReviewCategorySubpath(category: string): string {
+  if (category === "keyframe") return "关键帧";
+  if (category === "video") return "视频";
+  const known = referenceCategorySubdirectories[category];
+  if (known) {
+    return `参考素材/${known}`;
+  }
+  return `参考素材/${sanitizeMediaRouteSegment(category || "未分类")}`;
+}
+
 export function mediaReviewCategoryDirectory(category: string): string {
-  if (category === "keyframe") return mediaReviewKeyframeDirectory;
-  if (category === "video") return mediaReviewVideoDirectory;
-  return mediaReviewReferenceDirectory;
+  return `${mediaReviewDirectory}/${mediaReviewCategorySubpath(category)}`;
 }
 
 const WINDOWS_RESERVED_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])[ ]*(?:\.|$)/iu;

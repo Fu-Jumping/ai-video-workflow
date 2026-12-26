@@ -373,13 +373,13 @@ describe("Obsidian export of a content-tree project", () => {
     expect(shotHub).not.toContain(projectRoot.replace(/\\/g, "/"));
     // 素材审阅页入口与选中版本嵌入
     expect(shotHub).toContain("[[05_素材审阅/关键帧/shot-001/keyframe-01|打开素材审阅页（全部候选版本）]]");
-    expect(shotHub).toContain("![[05_素材审阅/_素材/关键帧/shot-001/shot-001_keyframe-01_v001_c01.png]]");
-    expect(shotHub).toContain("![[05_素材审阅/_素材/视频/shot-001/shot-001_v001_c01.mp4#t=12]]");
+    expect(shotHub).toContain("![[05_素材审阅/_素材/关键帧/shot-001/keyframe-01/shot-001_keyframe-01_v001_c01.png]]");
+    expect(shotHub).toContain("![[05_素材审阅/_素材/视频/shot-001/视频/shot-001_v001_c01.mp4#t=12]]");
     expect(shotHub).toContain("#### 关键帧 01（等你看）");
     expect(shotHub).toContain("### 整镜视频");
     // 候选版本表只列文字，不嵌入旧版本图片
     expect(shotHub).toContain("| 版本 | 候选 | 人工审核 | 时间位置 | 文件 |");
-    expect(shotHub.match(/!\[\[05_素材审阅\/_素材\/关键帧\/shot-001\//g)).toHaveLength(1);
+    expect(shotHub.match(/!\[\[05_素材审阅\/_素材\/关键帧\/shot-001\/keyframe-01\//g)).toHaveLength(1);
 
     const storyboard = await fs.readFile(
       path.join(outRoot, "02_按镜头联查", "内容树", "分镜", "shot-001", "storyboard-01.md"),
@@ -418,7 +418,7 @@ describe("Obsidian export of a content-tree project", () => {
     expect(shotHub).toContain("#### 关键帧 01（等你看）");
     // 人读记录自己的页面路径与素材副本路径保持不变。
     expect(shotHub).toContain("[[05_素材审阅/关键帧/镜头-001/关键帧-01|打开素材审阅页（全部候选版本）]]");
-    expect(shotHub).toContain("![[05_素材审阅/_素材/关键帧/镜头-001/镜头-001_关键帧-01_v001_c01.png]]");
+    expect(shotHub).toContain("![[05_素材审阅/_素材/关键帧/镜头-001/关键帧-01/镜头-001_关键帧-01_v001_c01.png]]");
 
     const storyboard = await fs.readFile(
       path.join(outRoot, "02_按镜头联查", "内容树", "分镜", "shot-001", "storyboard-01.md"),

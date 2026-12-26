@@ -187,5 +187,13 @@ describe("CF1 #6: Windows reserved device name checks", () => {
     expect(sanitizeMediaFileNameBase("CONFIG.png")).toBe("CONFIG.png");
     expect(sanitizeMediaFileNameBase("COM10.png")).toBe("COM10.png");
   });
+
+  test("U-045: mediaReviewPagePath isolates reference media categories deterministically", () => {
+    expect(mediaReviewPagePath("character", "共享-001", "主图")).toBe("05_素材审阅/参考素材/角色/共享-001/主图.md");
+    expect(mediaReviewPagePath("scene", "共享-001", "主图")).toBe("05_素材审阅/参考素材/场景/共享-001/主图.md");
+    expect(mediaReviewPagePath("prop", "共享-001", "主图")).toBe("05_素材审阅/参考素材/道具/共享-001/主图.md");
+    expect(mediaReviewPagePath("style", "共享-001", "主图")).toBe("05_素材审阅/参考素材/风格/共享-001/主图.md");
+    expect(mediaReviewPagePath("transition", "共享-001", "主图")).toBe("05_素材审阅/参考素材/衔接帧/共享-001/主图.md");
+  });
 });
 

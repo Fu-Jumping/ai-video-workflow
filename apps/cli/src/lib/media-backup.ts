@@ -14,8 +14,14 @@ import { randomUUID } from "node:crypto";
 import fs from "fs-extra";
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
 import { CONTENT_ROOT_DIRECTORY } from "./constants.js";
-import { writeTextAtomic } from "./fs-utils.js";
+import {
+  assertExistingNonSymlinkDirectory,
+  assertNonSymlinkDirectoryIfExists,
+  writeTextAtomic
+} from "./fs-utils.js";
+import { withProjectFileLock } from "./project-file-lock.js";
 import {
   assetLibraryDirectory,
   describeMediaFile,
@@ -527,6 +533,8 @@ export interface CreateMediaBackupOptions {
   roots?: readonly string[];
   /** 便于测试固定生成时间。 */
   now?: Date;
+  /** 默认 false：目标备份目录非空时拒绝写入，避免混入旧文件。 */
+  allowNonEmpty?: boolean;
 }
 
 export interface CreateMediaBackupResult {
@@ -536,6 +544,41 @@ export interface CreateMediaBackupResult {
   missingRoots: string[];
   excluded: string[];
   skipped: string[];
+}
+
+async function copyFileVerifiedAtomic(
+  source: string,
+  destination: string,
+  expected: { relativePath: string; bytes: number; sha256: string }
+): Promise<void> {
+  await fs.ensureDir(path.dirname(destination));
+  const tempDestination = path.join(
+    path.dirname(destination),
+    `.${path.basename(destination)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
+  );
+  try {
+    await fs.copyFile(source, tempDestination);
+    const verifiedCopy = await describeMediaFile(tempDestination);
+    if (!verifiedCopy || verifiedCopy.bytes !== expected.bytes || verifiedCopy.sha256 !== expected.sha256) {
+      throw new Error(`备份文件指纹校验失败（源内容在复制期间发生变化或写入不完整）：${expected.relativePath}`);
+    }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await fs.rename(tempDestination, destination);
+        break;
+      } catch (renameErr: unknown) {
+        const code = (renameErr as NodeJS.ErrnoException | undefined)?.code;
+        if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+          await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+          continue;
+        }
+        throw renameErr;
+      }
+    }
+  } catch (error) {
+    await fs.unlink(tempDestination).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**
@@ -562,46 +605,65 @@ export async function createMediaBackup(
   ) {
     throw new Error("备份目录不能放在源项目目录里，也不能包含源项目目录：" + targetRoot);
   }
+  await assertExistingNonSymlinkDirectory(sourceRoot, "源项目目录");
+  await assertNonSymlinkDirectoryIfExists(targetRoot, "备份目标目录");
 
-  const scan = await scanBackupEntries(sourceRoot, { roots: options.roots });
-  const manifest: MediaBackupManifest = {
-    format: backupFormatId,
-    schemaVersion: backupManifestSchemaVersion,
-    createdAt: (options.now ?? new Date()).toISOString(),
-    sourceProjectRoot: sourceRoot,
-    entries: scan.entries,
-    excluded: scan.excluded,
-    totalBytes: scan.entries.reduce((sum, entry) => sum + entry.bytes, 0)
-  };
-
-  for (const entry of scan.entries) {
-    const source = await resolveSafeBackupFilePath(sourceRoot, entry.relativePath);
-    if (!source) {
-      throw new Error(`拒绝备份越界或符号链接条目：${entry.relativePath}`);
+  if (await fs.pathExists(targetRoot)) {
+    // 优先检测目标目录内是否存在符号链接清单（保留 D13a-08 符号链接报错优先序），再拦截非空目录。
+    const precheckManifestPath = await resolveSafeBackupFilePath(targetRoot, backupManifestFileName);
+    if (!precheckManifestPath) {
+      throw new Error(`拒绝写入越界或符号链接备份清单：${backupManifestFileName}`);
     }
-    const destination = await resolveSafeBackupFilePath(targetRoot, entry.relativePath);
-    if (!destination) {
-      throw new Error(`拒绝写入越界或符号链接备份目标：${entry.relativePath}`);
+    const existingEntries = await fs.readdir(targetRoot);
+    if (existingEntries.length > 0 && options.allowNonEmpty !== true) {
+      throw new CliUserError(
+        "备份目标目录非空，为避免混入旧文件已拒绝写入（请指定空目录或传入 --allow-non-empty）：" + targetRoot,
+        undefined,
+        "backup-target-not-empty"
+      );
     }
-    await fs.ensureDir(path.dirname(destination));
-    await fs.copyFile(source, destination);
   }
 
-  await fs.ensureDir(targetRoot);
-  const manifestPath = await resolveSafeBackupFilePath(targetRoot, backupManifestFileName);
-  if (!manifestPath) {
-    throw new Error(`拒绝写入越界或符号链接备份清单：${backupManifestFileName}`);
-  }
-  await writeTextAtomic(manifestPath, renderBackupManifest(manifest));
+  return withProjectFileLock(sourceRoot, "project-write", async () => {
+    const scan = await scanBackupEntries(sourceRoot, { roots: options.roots });
+    const manifest: MediaBackupManifest = {
+      format: backupFormatId,
+      schemaVersion: backupManifestSchemaVersion,
+      createdAt: (options.now ?? new Date()).toISOString(),
+      sourceProjectRoot: sourceRoot,
+      entries: scan.entries,
+      excluded: scan.excluded,
+      totalBytes: scan.entries.reduce((sum, entry) => sum + entry.bytes, 0)
+    };
 
-  return {
-    backupRoot: targetRoot,
-    manifestPath,
-    manifest,
-    missingRoots: scan.missingRoots,
-    excluded: scan.excluded,
-    skipped: scan.skipped
-  };
+    for (const entry of scan.entries) {
+      const source = await resolveSafeBackupFilePath(sourceRoot, entry.relativePath);
+      if (!source) {
+        throw new Error(`拒绝备份越界或符号链接条目：${entry.relativePath}`);
+      }
+      const destination = await resolveSafeBackupFilePath(targetRoot, entry.relativePath);
+      if (!destination) {
+        throw new Error(`拒绝写入越界或符号链接备份目标：${entry.relativePath}`);
+      }
+      await copyFileVerifiedAtomic(source, destination, entry);
+    }
+
+    await fs.ensureDir(targetRoot);
+    const manifestPath = await resolveSafeBackupFilePath(targetRoot, backupManifestFileName);
+    if (!manifestPath) {
+      throw new Error(`拒绝写入越界或符号链接备份清单：${backupManifestFileName}`);
+    }
+    await writeTextAtomic(manifestPath, renderBackupManifest(manifest));
+
+    return {
+      backupRoot: targetRoot,
+      manifestPath,
+      manifest,
+      missingRoots: scan.missingRoots,
+      excluded: scan.excluded,
+      skipped: scan.skipped
+    };
+  });
 }
 
 async function collectRelativeFiles(root: string): Promise<string[]> {
@@ -804,6 +866,7 @@ export async function restoreMediaBackup(
   ) {
     throw new Error("还原目标目录不能与备份目录相同或互相包含：" + destinationRoot);
   }
+  await assertNonSymlinkDirectoryIfExists(destinationRoot, "还原目标目录");
 
   const verification = await verifyBackup(sourceRoot);
   const lines: string[] = [];
@@ -829,90 +892,95 @@ export async function restoreMediaBackup(
   }
 
   const manifest = verification.manifest as MediaBackupManifest;
-  const restored: string[] = [];
-  const skippedExisting: string[] = [];
+  await fs.ensureDir(destinationRoot);
+  await assertExistingNonSymlinkDirectory(destinationRoot, "还原目标目录");
 
-  for (const entry of manifest.entries) {
-    const source = await resolveSafeBackupEntryPath(sourceRoot, entry.relativePath);
-    const destination = await resolveSafeBackupEntryPath(destinationRoot, entry.relativePath);
-    if (!source || !destination) {
-      throw new Error(`拒绝还原非法路径、非白名单条目或符号链接条目：${entry.relativePath}`);
-    }
-    if (await fs.pathExists(destination)) {
-      if (!allowOverwrite) {
-        skippedExisting.push(entry.relativePath);
-        continue;
+  return withProjectFileLock(destinationRoot, "project-write", async () => {
+    const restored: string[] = [];
+    const skippedExisting: string[] = [];
+
+    for (const entry of manifest.entries) {
+      const source = await resolveSafeBackupEntryPath(sourceRoot, entry.relativePath);
+      const destination = await resolveSafeBackupEntryPath(destinationRoot, entry.relativePath);
+      if (!source || !destination) {
+        throw new Error(`拒绝还原非法路径、非白名单条目或符号链接条目：${entry.relativePath}`);
       }
-    }
-    await fs.ensureDir(path.dirname(destination));
-    const tempDestination = path.join(
-      path.dirname(destination),
-      `.${path.basename(destination)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-    );
-    try {
-      await fs.copyFile(source, tempDestination);
-      const verifiedCopy = await describeMediaFile(tempDestination);
-      if (!verifiedCopy || verifiedCopy.bytes !== entry.bytes || verifiedCopy.sha256 !== entry.sha256) {
-        throw new Error(`还原文件指纹校验失败：${entry.relativePath}`);
-      }
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        try {
-          await fs.rename(tempDestination, destination);
-          break;
-        } catch (renameErr: unknown) {
-          const code = (renameErr as NodeJS.ErrnoException | undefined)?.code;
-          if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
-            await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
-            continue;
-          }
-          throw renameErr;
+      if (await fs.pathExists(destination)) {
+        if (!allowOverwrite) {
+          skippedExisting.push(entry.relativePath);
+          continue;
         }
       }
-    } catch (error) {
-      await fs.unlink(tempDestination).catch(() => undefined);
-      throw error;
+      await fs.ensureDir(path.dirname(destination));
+      const tempDestination = path.join(
+        path.dirname(destination),
+        `.${path.basename(destination)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
+      );
+      try {
+        await fs.copyFile(source, tempDestination);
+        const verifiedCopy = await describeMediaFile(tempDestination);
+        if (!verifiedCopy || verifiedCopy.bytes !== entry.bytes || verifiedCopy.sha256 !== entry.sha256) {
+          throw new Error(`还原文件指纹校验失败：${entry.relativePath}`);
+        }
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          try {
+            await fs.rename(tempDestination, destination);
+            break;
+          } catch (renameErr: unknown) {
+            const code = (renameErr as NodeJS.ErrnoException | undefined)?.code;
+            if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+              await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+              continue;
+            }
+            throw renameErr;
+          }
+        }
+      } catch (error) {
+        await fs.unlink(tempDestination).catch(() => undefined);
+        throw error;
+      }
+      restored.push(entry.relativePath);
     }
-    restored.push(entry.relativePath);
-  }
 
-  const rewrittenReferences = rewriteReferences
-    ? (
-        await rewriteRestoredReferences(destinationRoot, [manifest.sourceProjectRoot], destinationRoot, {
-          ...(skippedExisting.length > 0 || !allowOverwrite ? { onlyRelativePaths: restored } : {})
-        })
-      ).changed
-    : [];
+    const rewrittenReferences = rewriteReferences
+      ? (
+          await rewriteRestoredReferences(destinationRoot, [manifest.sourceProjectRoot], destinationRoot, {
+            ...(skippedExisting.length > 0 || !allowOverwrite ? { onlyRelativePaths: restored } : {})
+          })
+        ).changed
+      : [];
 
-  lines.push("还原文件：" + restored.length + " 个");
-  if (skippedExisting.length > 0) {
+    lines.push("还原文件：" + restored.length + " 个");
+    if (skippedExisting.length > 0) {
+      lines.push(
+        "已存在未覆盖：" + skippedExisting.length + " 个（默认不覆盖已有文件，需要覆盖请显式允许）"
+      );
+      for (const relativePath of skippedExisting) lines.push("  [已存在] " + relativePath);
+    }
+    if (rewrittenReferences.length > 0) {
+      lines.push("改写引用：" + rewrittenReferences.length + " 份记录");
+      for (const item of rewrittenReferences) {
+        lines.push("  [已改写] " + item.relativePath + "（" + item.replacements + " 处）");
+      }
+    }
     lines.push(
-      "已存在未覆盖：" + skippedExisting.length + " 个（默认不覆盖已有文件，需要覆盖请显式允许）"
+      skippedExisting.length === 0
+        ? "结论：还原完成，全部文件已写入"
+        : "结论：还原完成，" + skippedExisting.length + " 个已存在文件保持原样"
     );
-    for (const relativePath of skippedExisting) lines.push("  [已存在] " + relativePath);
-  }
-  if (rewrittenReferences.length > 0) {
-    lines.push("改写引用：" + rewrittenReferences.length + " 份记录");
-    for (const item of rewrittenReferences) {
-      lines.push("  [已改写] " + item.relativePath + "（" + item.replacements + " 处）");
-    }
-  }
-  lines.push(
-    skippedExisting.length === 0
-      ? "结论：还原完成，全部文件已写入"
-      : "结论：还原完成，" + skippedExisting.length + " 个已存在文件保持原样"
-  );
 
-  return {
-    backupRoot: sourceRoot,
-    targetRoot: destinationRoot,
-    verification,
-    aborted: false,
-    restored,
-    skippedExisting,
-    rewrittenReferences,
-    lines,
-    ok: true
-  };
+    return {
+      backupRoot: sourceRoot,
+      targetRoot: destinationRoot,
+      verification,
+      aborted: false,
+      restored,
+      skippedExisting,
+      rewrittenReferences,
+      lines,
+      ok: true
+    };
+  });
 }
 
 export interface ReferenceRewriteResult {
@@ -962,6 +1030,24 @@ const referenceRewriteDirectories: readonly string[] = [
 
 const referenceRewriteExtensions = new Set([".md", ".json", ".jsonl", ".yaml"]);
 
+const UNSAFE_POSIX_REWRITE_ROOTS = new Set(["/", "/tmp", "/var", "/etc", "/usr", "/home", "/Users"]);
+
+/** 仅允许真实绝对目录路径参与批量引用改写，防止清单里的相对词（如 outputs、shot）污染全文。 */
+export function isSafeAbsoluteRewriteRoot(value: string): boolean {
+  const trimmed = value.trim().replace(/[\\/]+$/u, "");
+  if (trimmed.length <= 3 || BACKUP_CONTROL_CHAR_RE.test(trimmed)) return false;
+  if (/^[A-Za-z]:[\\/][^\\/\s]+/u.test(trimmed)) {
+    return true;
+  }
+  if (/^\\\\[^\\/\s]+[\\/][^\\/\s]+/u.test(trimmed)) {
+    return true;
+  }
+  if (/^\/[^/\s]+(?:\/.*)?$/u.test(trimmed) && !UNSAFE_POSIX_REWRITE_ROOTS.has(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * 把项目文档与记录里指向旧位置的绝对路径改写成新位置。
  * 支持 Windows 盘符大小写不敏感、正反斜杠、JSON 转义斜杠及 macOS/Linux `/Users/` `/home/` 路径。
@@ -986,7 +1072,7 @@ export async function rewriteRestoredReferences(
   };
 
   for (const fromRoot of fromRoots) {
-    if (!fromRoot) continue;
+    if (!fromRoot || !isSafeAbsoluteRewriteRoot(fromRoot)) continue;
     const trimmed = fromRoot.trim().replace(/[\\/]+$/u, "");
     const nativeFrom = path.normalize(trimmed);
     const forwardFrom = trimmed.replace(/\\/gu, "/");
@@ -997,6 +1083,9 @@ export async function rewriteRestoredReferences(
     pushVariant(backFrom, nativeTo, windowsDrive);
     pushVariant(nativeFrom, nativeTo, windowsDrive);
     pushVariant(forwardFrom, forwardTo, windowsDrive);
+  }
+  if (variants.length === 0) {
+    return { scannedFiles: 0, changed: [], lines: [] };
   }
 
   const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";

@@ -16,8 +16,10 @@ import {
 import { withProjectFileLock } from "./project-file-lock.js";
 import { readWorkflowProjectConfig } from "./project-root.js";
 import { normalizeSafeExternalHttpUrl } from "./url-safety.js";
+import { JSON_SENSITIVE_KEY_PATTERN, SENSITIVE_AUTH_PATTERN } from "./verify.js";
 import type { ResearchPlatform, ResearchRuntime } from "./types.js";
 
+export const MAX_RESEARCH_LOCAL_FILE_BYTES = 50 * 1024 * 1024;
 const researchDir = "00_前期研究";
 const researchLibraryDir = "_资料库";
 const researchInboxDir = "_inbox";
@@ -25,6 +27,54 @@ const researchIndexFileName = "01_资料索引.md";
 const sourceIdPattern = /^SRC-\d{4}$/;
 const DEVICE_PATH_PREFIX_PATTERN = /^[\\/]{2}[?.][\\/]/u;
 const OS_ROOT_SYMLINK_ALLOWLIST = new Set(["/tmp", "/var", "/etc"]);
+const RESEARCH_BLOCKED_PROJECT_DIRS = new Set([
+  ".git",
+  ".cranefilm",
+  ".libtv",
+  "node_modules",
+  "_views",
+  ".obsidian",
+  ".tmp"
+]);
+const RESEARCH_TEXT_SCAN_EXTENSIONS = new Set([
+  ".md",
+  ".txt",
+  ".html",
+  ".htm",
+  ".json",
+  ".csv",
+  ".yaml",
+  ".yml",
+  ".xml",
+  ".har",
+  ".log",
+  ".ini",
+  ".conf",
+  ".toml"
+]);
+const RESEARCH_SENSITIVE_FILENAME_PATTERNS: readonly RegExp[] = [
+  /^\.env(?:\..+)?$/iu,
+  /\.(?:pem|key|p12|pfx|jks)$/iu,
+  /^id_(?:rsa|ed25519|ecdsa|dsa)(?:\..+)?$/iu,
+  /^\.(?:npmrc|netrc)$/iu,
+  /^(?:.*[-_.])?cookies?\.(?:json|txt|sqlite|db|dat|har)$/iu,
+  /^(?:.*[-_.])?credentials?\.(?:json|yaml|yml|txt|ini|conf)$/iu,
+  /^(?:auth|auth[-_]?token|secrets?|tokens?)\.(?:json|yaml|yml|txt|ini|conf)$/iu
+];
+const RESEARCH_PRIVATE_KEY_HEADER_PATTERN = new RegExp("-{5}BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}", "u");
+const RESEARCH_BEARER_HEADER_PATTERN = /\bAuthorization\s*:\s*Bearer\s+\S+/iu;
+const RESEARCH_COOKIE_HEADER_PATTERN = /(?:^|\r?\n)\s*(?:Set-)?Cookie\s*:\s*[^;\r\n]+=[^;\r\n]+/iu;
+const RESEARCH_KNOWN_SECRET_PREFIX_PATTERN = new RegExp(
+  [
+    "\\bsk-[A-Za-z0-9_-]{20,}\\b",
+    "\\bAIza[0-9A-Za-z_-]{20,}\\b",
+    "\\bghp_[A-Za-z0-9]{20,}\\b",
+    "\\bgithub_pat_[A-Za-z0-9_]{20,}\\b",
+    "\\bAKIA[0-9A-Z]{16}\\b",
+    "\\bLTAI[A-Za-z0-9]{12,}\\b"
+  ].join("|"),
+  "u"
+);
 const RESEARCH_INBOX_SUPPORTED_EXTENSIONS = new Set([
   ".md",
   ".txt",
@@ -117,6 +167,8 @@ interface ResearchSourceArchive {
   originalFileName?: string;
   sha256?: string;
   bytes?: number;
+  authMaterialVerified: boolean;
+  authScanStatus: "verified-url-clean" | "verified-text-clean" | "filename-only-unverified-binary";
   createdFiles: ResearchCreatedFile[];
   notes: string[];
 }
@@ -295,7 +347,42 @@ async function computeFileSha256(filePath: string): Promise<string> {
   });
 }
 
-async function assertLocalResearchSourceSafe(projectRoot: string, rawSource: string): Promise<{ resolvedSource: string; size: number }> {
+export function isSensitiveResearchFileName(fileName: string): boolean {
+  const base = path.basename(fileName).trim();
+  if (!base) return false;
+  return RESEARCH_SENSITIVE_FILENAME_PATTERNS.some((pattern) => pattern.test(base));
+}
+
+async function detectSensitiveResearchContent(
+  filePath: string,
+  ext: string
+): Promise<{ scanned: boolean; reason?: string }> {
+  if (!RESEARCH_TEXT_SCAN_EXTENSIONS.has(ext.toLowerCase())) {
+    return { scanned: false };
+  }
+  const content = await fs.readFile(filePath, "utf8");
+  if (RESEARCH_PRIVATE_KEY_HEADER_PATTERN.test(content)) {
+    return { scanned: true, reason: "检测到私钥区块标记" };
+  }
+  if (RESEARCH_BEARER_HEADER_PATTERN.test(content)) {
+    return { scanned: true, reason: "检测到 Authorization Bearer 鉴权头" };
+  }
+  if (RESEARCH_COOKIE_HEADER_PATTERN.test(content)) {
+    return { scanned: true, reason: "检测到 Cookie/Set-Cookie 登录态头" };
+  }
+  if (RESEARCH_KNOWN_SECRET_PREFIX_PATTERN.test(content)) {
+    return { scanned: true, reason: "检测到云平台或模型服务 API 密钥特征" };
+  }
+  if (SENSITIVE_AUTH_PATTERN.test(content) || JSON_SENSITIVE_KEY_PATTERN.test(content)) {
+    return { scanned: true, reason: "检测到敏感鉴权/凭证键值对" };
+  }
+  return { scanned: true };
+}
+
+async function assertLocalResearchSourceSafe(
+  projectRoot: string,
+  rawSource: string
+): Promise<{ resolvedSource: string; size: number; authMaterialVerified: boolean }> {
   const trimmed = rawSource.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/u.test(trimmed) || DEVICE_PATH_PREFIX_PATTERN.test(trimmed)) {
     throw new CliUserError(`Invalid research source path: ${rawSource}`);
@@ -318,6 +405,13 @@ async function assertLocalResearchSourceSafe(projectRoot: string, rawSource: str
   }
   if (!stat.isFile()) {
     throw new CliUserError(`Research source must be a file: ${path.basename(resolvedSource)}`);
+  }
+  if (stat.size > MAX_RESEARCH_LOCAL_FILE_BYTES) {
+    throw new CliUserError(
+      `研究源文件超过单文件 50 MB 上限（${stat.size} 字节 > ${MAX_RESEARCH_LOCAL_FILE_BYTES} 字节）：${path.basename(resolvedSource)}`,
+      undefined,
+      "research-file-too-large"
+    );
   }
 
   // 逐段检查父目录链中的符号链接（允许 OS 根级 /tmp /var /etc 兼容软链）
@@ -348,14 +442,42 @@ async function assertLocalResearchSourceSafe(projectRoot: string, rawSource: str
     throw new CliUserError("Research source resolves inside project via an external symbolic link and was rejected.");
   }
 
-  // 禁止把已归档在 _资料库/ 或 assets/library/ 中的文件再次套娃收编
+  // 禁止把项目内部受控目录或已归档在 _资料库/ / assets/library/ 中的文件收编入资料库
+  if (realInsideProject) {
+    const relInside = path.relative(realRoot, realSource).replace(/\\/gu, "/");
+    const innerSegments = relInside.split("/").filter(Boolean);
+    if (innerSegments.some((segment) => RESEARCH_BLOCKED_PROJECT_DIRS.has(segment.toLowerCase()))) {
+      throw new CliUserError(
+        `禁止收编项目内部受控目录中的文件（${innerSegments[0] ?? ""}）：${path.basename(resolvedSource)}`,
+        undefined,
+        "research-blocked-internal-dir"
+      );
+    }
+  }
   const researchLibRoot = path.join(realRoot, researchDir, researchLibraryDir);
   const assetLibRoot = path.join(realRoot, "assets", "library");
   if (isSameOrInsidePath(researchLibRoot, realSource) || isSameOrInsidePath(assetLibRoot, realSource)) {
     throw new CliUserError("源文件已位于项目参考资料库或研究资料库内，无需重复收编。");
   }
 
-  return { resolvedSource, size: stat.size };
+  const baseName = path.basename(resolvedSource);
+  if (isSensitiveResearchFileName(baseName)) {
+    throw new CliUserError(
+      `安全拦截：文件「${baseName}」命中凭证/密钥类文件名规则，严禁收编入研究资料库。`,
+      undefined,
+      "research-sensitive-auth-material"
+    );
+  }
+  const contentScan = await detectSensitiveResearchContent(resolvedSource, path.extname(resolvedSource));
+  if (contentScan.reason) {
+    throw new CliUserError(
+      `安全拦截：文件「${baseName}」${contentScan.reason}，严禁收编入研究资料库（请先脱敏移除凭证后再导入）。`,
+      undefined,
+      "research-sensitive-auth-material"
+    );
+  }
+
+  return { resolvedSource, size: stat.size, authMaterialVerified: contentScan.scanned };
 }
 
 interface ExistingResearchDuplicate {
@@ -529,7 +651,9 @@ function metadataFor({
   runtime,
   withComments,
   commentLimit,
-  toolboxCommand
+  toolboxCommand,
+  authMaterialVerified,
+  authScanStatus
 }: {
   sourceId: string;
   source: string;
@@ -546,6 +670,8 @@ function metadataFor({
   withComments: boolean;
   commentLimit: number;
   toolboxCommand?: string;
+  authMaterialVerified: boolean;
+  authScanStatus: "verified-url-clean" | "verified-text-clean" | "filename-only-unverified-binary";
 }): Record<string, unknown> {
   return {
     source_id: sourceId,
@@ -563,7 +689,8 @@ function metadataFor({
     collected_at: new Date().toISOString(),
     comments_requested: withComments,
     comment_limit: commentLimit,
-    auth_material_excluded: true,
+    auth_material_excluded: authMaterialVerified,
+    auth_scan_status: authScanStatus,
     source_path_policy: sourceKind === "local-file" ? "local absolute input path excluded; source points to project-relative raw archive path" : "url recorded as provided",
     privacy_policy: "comments anonymized; cookies, tokens, private messages and browser profiles are not stored in project truth",
     toolbox_command: toolboxCommand ?? null,
@@ -675,12 +802,14 @@ async function archiveSourceInput(
   sourceRoot: string,
   source: string,
   dryRun: boolean,
-  prechecked?: { resolvedSource: string; size: number; sha256: string }
+  prechecked?: { resolvedSource: string; size: number; sha256: string; authMaterialVerified: boolean }
 ): Promise<ResearchSourceArchive> {
   if (isUrl(source)) {
     return {
       metadataSource: source,
       sourceKind: "url",
+      authMaterialVerified: true,
+      authScanStatus: "verified-url-clean",
       createdFiles: [],
       notes: []
     };
@@ -707,8 +836,15 @@ async function archiveSourceInput(
     originalFileName: safeFileName,
     sha256: resolved.sha256,
     bytes: resolved.size,
+    authMaterialVerified: resolved.authMaterialVerified,
+    authScanStatus: resolved.authMaterialVerified ? "verified-text-clean" : "filename-only-unverified-binary",
     createdFiles: [{ path: rawCopyPath, kind: "raw-copy" }],
-    notes: ["Original local absolute source path is excluded from versioned research files; use the project-relative raw archive path."]
+    notes: [
+      "Original local absolute source path is excluded from versioned research files; use the project-relative raw archive path.",
+      ...(!resolved.authMaterialVerified
+        ? ["Binary file content was not text-scanned for credentials (filename check passed only); verify it contains no private auth screenshots or secrets."]
+        : [])
+    ]
   };
 }
 
@@ -728,7 +864,7 @@ async function ingestResearchSourceWithId(
   const runtime = options.runtime === "auto" ? "toolbox" : options.runtime;
   const dryRun = options.dryRun === true;
 
-  let precheckedLocal: { resolvedSource: string; size: number; sha256: string } | undefined;
+  let precheckedLocal: { resolvedSource: string; size: number; sha256: string; authMaterialVerified: boolean } | undefined;
   if (!isUrl(normalizedSource)) {
     const safe = await assertLocalResearchSourceSafe(projectRoot, normalizedSource);
     const sha256 = await computeFileSha256(safe.resolvedSource);
@@ -812,7 +948,9 @@ async function ingestResearchSourceWithId(
     runtime,
     withComments: options.withComments,
     commentLimit: options.commentLimit,
-    toolboxCommand
+    toolboxCommand,
+    authMaterialVerified: archivedSource.authMaterialVerified,
+    authScanStatus: archivedSource.authScanStatus
   });
   const metadataPath = path.join(sourceRoot, "metadata.json");
   const sourceCardPath = path.join(sourceRoot, "source-card.md");

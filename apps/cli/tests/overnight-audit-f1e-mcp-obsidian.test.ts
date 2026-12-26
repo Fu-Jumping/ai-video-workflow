@@ -215,18 +215,18 @@ describe("F1e regression: Obsidian export, routes, verify, dashboard", () => {
     await expect(
       exportObsidianVault({ projectRoot, outRoot, force: false, includePluginRecipes: false })
     ).rejects.toThrow();
-    expect(await fs.pathExists(path.join(outRoot, mediaReviewDirectory, "_素材", "关键帧", "镜头-001", fileName))).toBe(false);
+    expect(await fs.pathExists(path.join(outRoot, mediaReviewDirectory, "_素材", "关键帧", "镜头-001", "关键帧-01", fileName))).toBe(false);
   });
 
   test("D14a-13: mediaReviewPagePath sanitizes Windows reserved device names and trailing dots", () => {
     const conPath = mediaReviewPagePath("character", "CON", "造型-01");
-    expect(conPath).toMatch(/^05_素材审阅\/参考素材\/_CON-[0-9a-f]{8}\/造型-01\.md$/);
+    expect(conPath).toMatch(/^05_素材审阅\/参考素材\/角色\/_CON-[0-9a-f]{8}\/造型-01\.md$/);
 
     const nulPath = mediaReviewPagePath("keyframe", "镜头-001", "NUL");
     expect(nulPath).toMatch(/^05_素材审阅\/关键帧\/镜头-001\/_NUL-[0-9a-f]{8}\.md$/);
 
     const dotPath = mediaReviewPagePath("character", "角色-001.", "造型-01");
-    expect(dotPath).toMatch(/^05_素材审阅\/参考素材\/角色-001-[0-9a-f]{8}\/造型-01\.md$/);
+    expect(dotPath).toMatch(/^05_素材审阅\/参考素材\/角色\/角色-001-[0-9a-f]{8}\/造型-01\.md$/);
 
     expect(mediaReviewPagePath("keyframe", "镜头-001", "关键帧-01")).toBe("05_素材审阅/关键帧/镜头-001/关键帧-01.md");
   });

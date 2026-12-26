@@ -7,7 +7,7 @@ import {
   CONTENT_ROOT_DIRECTORY,
   MIGRATED_SNAPSHOT_DIRECTORY
 } from "./constants.js";
-import { assertNoSymlinkInsideRoot, writeTextAtomic } from "./fs-utils.js";
+import { assertExistingNonSymlinkDirectory, assertNoSymlinkInsideRoot, writeTextAtomic } from "./fs-utils.js";
 import {
   buildContentTree,
   getContentBlockBody,
@@ -19,6 +19,7 @@ import {
 import { assembleContentTree, sceneOverviewSkeleton } from "./content-assemble.js";
 import { assembleShotGraph, listStepMarkdownFilesFromDir, shotFileNumber, type ShotGraph } from "./shot-graph.js";
 import { readProjectConfig } from "./project-config.js";
+import { withProjectFileLock } from "./project-file-lock.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 import type { VerificationIssue } from "./types.js";
 
@@ -43,10 +44,17 @@ export interface MigrationPreviewEntry {
 
 export interface MigrationPreview {
   projectRoot: string;
-  /** 旧格式（legacy）才允许迁移；其余状态直接给出原因。 */
+  /** 旧格式（legacy）且无冲突时才允许直接迁移；其余状态直接给出原因。 */
   canApply: boolean;
+  /** 是否存在无法自动判定归属的冲突条目。 */
+  hasConflicts?: boolean;
   entries: MigrationPreviewEntry[];
   issues: VerificationIssue[];
+}
+
+export interface MigrationApplyOptions {
+  /** 显式放行存在冲突条目的迁移：冲突文件不并入内容树，原文完整保留在「已迁移」快照中等待人工处理。 */
+  allowConflicts?: boolean;
 }
 
 export interface MigrationApplyResult {
@@ -54,6 +62,8 @@ export interface MigrationApplyResult {
   summary: string;
   written: string[];
   issues: VerificationIssue[];
+  /** 在 allowConflicts 模式下跳过并保留快照的冲突条目（或被阻断的冲突条目）。 */
+  skippedConflicts?: MigrationPreviewEntry[];
 }
 
 /* ------------------------------ 工具 ------------------------------ */
@@ -145,7 +155,7 @@ export function splitLegacyVideoPromptParts(content: string): {
   segments: Array<{ number: number; text: string }>;
   after: string;
 } {
-  const normalized = content.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
   const segments = splitLegacyVideoPrompt(normalized);
   if (segments.length === 0) return { before: normalized.trim(), segments, after: "" };
   const pattern = /^镜头\s*([0-9]+)\s*[：:]/gmu;
@@ -154,14 +164,17 @@ export function splitLegacyVideoPromptParts(content: string): {
   const lastMatch = matches[matches.length - 1];
   const lastStart = lastMatch?.index ?? 0;
   const lastSegmentText = normalized.slice(lastStart);
-  const trailingBreak = lastSegmentText.match(/\n[ \t]*\n/u);
+  const trimmedTail = lastSegmentText.trimEnd();
+  // 在最后一段尾部以「最后一个空行」切分收束段，避免最后一段正文内部含空行时被提前截断。
+  const blankBreaks = [...trimmedTail.matchAll(/\n[ \t]*\n/gu)];
+  const trailingBreak = blankBreaks.length > 0 ? blankBreaks[blankBreaks.length - 1] : null;
   let after = "";
   const segmentEnd =
     trailingBreak && trailingBreak.index !== undefined
       ? lastStart + trailingBreak.index
-      : normalized.length;
+      : lastStart + trimmedTail.length;
   if (trailingBreak && trailingBreak.index !== undefined) {
-    after = lastSegmentText.slice(trailingBreak.index + trailingBreak[0].length).trim();
+    after = trimmedTail.slice(trailingBreak.index + trailingBreak[0].length).trim();
   }
   const before = normalized.slice(0, firstIndex).trim();
   // 重新按边界切一次，保证 before/segments/after 三者拼接等于原文。
@@ -179,7 +192,7 @@ export function splitLegacyVideoPromptParts(content: string): {
 
 /** 把整镜视频提示词拆成「镜头N：」片段。 */
 export function splitLegacyVideoPrompt(content: string): Array<{ number: number; text: string }> {
-  const normalized = content.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+  const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
   const pattern = /^镜头\s*([0-9]+)\s*[：:]/gmu;
   const matches = [...normalized.matchAll(pattern)];
   const segments: Array<{ number: number; text: string }> = [];
@@ -273,7 +286,7 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
 
     for (const imageFile of shot.imagePrompts) {
       const mapped = legacyKeyframeSegment(imageFile.content);
-      const segmentExists = mapped !== null && shot.storyboardSegments.includes(mapped);
+      const segmentExists = Boolean(legacyShotFile) && mapped !== null && shot.storyboardSegments.includes(mapped);
       const target =
         mapped === null
           ? path.posix.join(targetDirectory, "分镜-01.md")
@@ -282,8 +295,9 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
         sourceRelPath: normalizeRelPath(imageFile.relPath),
         targetRelPath: target,
         action: segmentExists ? "merge" : "conflict",
-        reason:
-          mapped === null
+        reason: !legacyShotFile
+          ? "旧图片提示词缺少旧 03_分镜脚本 中对应的镜头正文，无法自动归属，需要人工处理"
+          : mapped === null
             ? "旧图片提示词没有写「对应分镜」，无法判断该并入哪一段，需要人工指定"
             : !segmentExists
               ? `旧图片提示词声明对应分镜 ${mapped}，但旧镜头正文里不存在该分镜段，需要人工指定`
@@ -297,9 +311,10 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
       entries.push({
         sourceRelPath: normalizeRelPath(videoFile.relPath),
         targetRelPath: targetShotRelPath,
-        action: "merge",
-        reason:
-          "整镜视频提示词并入「镜头汇总」的完整视频提示词，并按镜头段拆到各分镜；汇总提示词会刷新到 05_视频生成/00_视频发片提示词总单.md，原文完整保留在「已迁移」快照里",
+        action: legacyShotFile ? "merge" : "conflict",
+        reason: legacyShotFile
+          ? "整镜视频提示词并入「镜头汇总」的完整视频提示词，并按镜头段拆到各分镜；汇总提示词会刷新到 05_视频生成/00_视频发片提示词总单.md，原文完整保留在「已迁移」快照里"
+          : "旧视频提示词缺少旧 03_分镜脚本 中对应的镜头正文，无法自动归属，需要人工处理",
         snapshotRelPath: snapshotRelPath(normalizeRelPath(videoFile.relPath))
       });
     }
@@ -312,16 +327,18 @@ export async function buildMigrationPreview(projectRoot: string): Promise<Migrat
     seen.add(key);
   }
 
-  if (entries.some((entry) => entry.action === "conflict")) {
+  const hasConflicts = entries.some((entry) => entry.action === "conflict");
+  if (hasConflicts) {
     issues.push({
       code: "content-identity-invalid",
-      message: "有旧文件无法自动判断归属（见标记为 conflict 的行），需要人工处理后再迁移。",
+      message:
+        "有旧文件无法自动判断归属（见标记为 conflict 的行），需要人工处理后再迁移；或显式传入 allowConflicts: true 跳过冲突项并将原件保留在「已迁移」快照。",
       path: "04_图片提示词"
     });
   }
 
   void shotsById;
-  return { projectRoot, canApply: true, entries, issues };
+  return { projectRoot, canApply: !hasConflicts, hasConflicts, entries, issues };
 }
 
 /** 预览的可读输出（命令行直接打印）。 */
@@ -412,8 +429,10 @@ async function writeSnapshot(projectRoot: string, entry: MigrationPreviewEntry):
   });
   if (!sourceStat || sourceStat.isSymbolicLink() || !sourceStat.isFile()) return null;
   const original = await fs.readFile(sourceAbs, "utf8");
+  const hasBom = original.startsWith("\uFEFF");
+  const body = hasBom ? original.slice(1) : original;
   const banner = snapshotBanner(entry.sourceRelPath, new Date().toISOString().slice(0, 10));
-  const next = banner + original;
+  const next = (hasBom ? "\uFEFF" : "") + banner + body;
 
   let targetRelPath = entry.snapshotRelPath;
   const existingAbs = await resolveSafeMigrationPath(projectRoot, targetRelPath, "迁移快照路径");
@@ -461,8 +480,10 @@ async function markKeptLegacyOriginals(projectRoot: string, preview: MigrationPr
     });
     if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
     const original = await fs.readFile(absPath, "utf8");
-    if (original.startsWith(KEPT_LEGACY_BANNER_PREFIX)) continue;
-    await writeTextAtomic(absPath, keptLegacyBanner(today) + original);
+    const hasBom = original.startsWith("\uFEFF");
+    const body = hasBom ? original.slice(1) : original;
+    if (body.startsWith(KEPT_LEGACY_BANNER_PREFIX)) continue;
+    await writeTextAtomic(absPath, (hasBom ? "\uFEFF" : "") + keptLegacyBanner(today) + body);
     marked.push(relPath);
   }
   return marked;
@@ -470,7 +491,7 @@ async function markKeptLegacyOriginals(projectRoot: string, preview: MigrationPr
 
 /** 旧镜头文件 H1 冒号后面的展示名，例如「# 镜头 001：清晨前的邀请」→「清晨前的邀请」。 */
 function legacyShotTitle(content: string): string | null {
-  const heading = content.split(/\r?\n/u).find((line) => /^#\s+\S/u.test(line));
+  const heading = content.replace(/^\uFEFF/u, "").split(/\r?\n/u).find((line) => /^#\s+\S/u.test(line));
   if (!heading) return null;
   const text = heading.replace(/^#\s+/u, "").trim();
   const matched = text.match(/[：:]/u);
@@ -541,206 +562,281 @@ async function setContentFormatVersion(projectRoot: string): Promise<void> {
  *
  * 顺序：先建内容树 → 再写只读快照 → 最后才改 format_version。
  */
-export async function applyMigration(projectRoot: string, preview: MigrationPreview): Promise<MigrationApplyResult> {
+export async function applyMigration(
+  projectRoot: string,
+  preview: MigrationPreview,
+  options: MigrationApplyOptions = {}
+): Promise<MigrationApplyResult> {
   const written: string[] = [];
   const issues: VerificationIssue[] = [];
-  if (!preview.canApply) {
-    return { ok: false, summary: "预览不允许迁移，未写入任何文件。", written, issues: preview.issues };
+  const conflictEntries = preview.entries.filter((entry) => entry.action === "conflict");
+  const canProceedWithConflicts =
+    options.allowConflicts === true &&
+    conflictEntries.length > 0 &&
+    preview.entries.some((entry) => entry.action !== "conflict") &&
+    preview.issues.every((issue) => issue.code === "content-identity-invalid");
+
+  if (!preview.canApply && !canProceedWithConflicts) {
+    return {
+      ok: false,
+      summary: "预览不允许迁移，未写入任何文件。",
+      written,
+      issues: preview.issues,
+      ...(conflictEntries.length > 0 ? { skippedConflicts: conflictEntries } : {})
+    };
   }
 
-  const graph = await buildLegacyMigrationShotGraph(projectRoot);
-  for (const shot of graph.shots) {
-    const groupDirectoryName = shot.groupId
-      ? graph.groups.find((group) => group.id === shot.groupId)?.directoryName ?? "镜头组-001"
-      : "镜头组-001";
-    const numeric = shotFileNumber(shot.id);
-    const shotDirectoryName = `镜头-${numeric}`;
-    const targetDirectory = shotDirectoryRelPath(groupDirectoryName, shotDirectoryName);
-    const absDirectory = await resolveSafeMigrationPath(projectRoot, targetDirectory, "迁移镜头目录");
-    await fs.ensureDir(absDirectory);
+  const resolvedRoot = path.resolve(projectRoot);
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
 
-    const legacyShotFile = shot.files.find((file) => file.step === 3);
-    const segments = legacyShotFile ? legacyStoryboardSegments(legacyShotFile.content) : [];
-    const segmentTexts = new Map(segments.map((segment) => [segment.number, segment.text]));
+  return withProjectFileLock(resolvedRoot, "project-write", async () => {
+    const graph = await buildLegacyMigrationShotGraph(resolvedRoot);
 
-    const videoFile = shot.files.find((file) => file.step === 5);
-    const videoCopyable = videoFile ? legacyFencedBlock(videoFile.content) : null;
-    const videoParts = videoCopyable ? splitLegacyVideoPromptParts(videoCopyable) : { before: "", segments: [], after: "" };
-    const videoByNumber = new Map(videoParts.segments.map((segment) => [segment.number, segment.text]));
-    // 旧 05 里没有按「镜头N：」分段时，整段正文就是这一镜的完整视频提示词：
-    // 不能丢，否则镜头汇总与 05 执行文件会缺正文。
-    const wholeVideoPrompt = videoCopyable && videoParts.segments.length === 0 ? videoCopyable.trim() : "";
-
-    for (const number of shot.storyboardSegments) {
-      // 同一分镜可能挂多张关键帧：全部迁入并按旧编号排序（不再只取第一张）。
-      const keyframeFiles = shot.imagePrompts
-        .filter((file) => legacyKeyframeSegment(file.content) === number)
-        .sort((a, b) => legacyKeyframeNumber(a.fileName) - legacyKeyframeNumber(b.fileName));
-      const keyframeSection =
-        keyframeFiles.length > 0
-          ? keyframeFiles
-              .map((keyframeFile) =>
-                [
-                  // 关键帧用四级标题：三级会和「## 二、本段关键帧」一起被当成小节边界，```关键帧区块就取不到内容。
-                  // 编号沿用旧 04 文件名里的编号（整镜唯一、跨分镜不重启），不按分镜重排。
-                  `#### 关键帧 ${String(legacyKeyframeNumber(keyframeFile.fileName)).padStart(2, "0")}`,
-                  "",
-                  `- 对应分镜：分镜 ${String(number)}`,
-                  `- 关键时刻：${legacyKeyframeMoment(keyframeFile.content) ?? "（迁移时未标注）"}`,
-                  "",
-                  `${F}text`,
-                  legacyFencedBlock(keyframeFile.content) ?? "（旧文件里没有可复制的提示词，需要补写）",
-                  `${F}`,
-                  ""
-                ].join("\n")
-              )
-              .join("\n")
-          : "本段没有单独关键帧。\n";
-      const body = storyboardFileContent(
-        number,
-        segmentTexts.get(number) ?? "（旧文件里没有这一段正文，需要补写）",
-        keyframeSection,
-        `00_${shotDirectoryName}.md`
-      );
-      const segmentPrompt = videoByNumber.get(number) ?? "";
-      const withPrompt = body.replace(
-        /## 三、视频提示词\n\n```text\n\n```/u,
-        () => "## 三、视频提示词\n\n" + F + "text\n" + segmentPrompt + "\n" + F
-      );
-      const relPath = path.posix.join(targetDirectory, `分镜-${String(number).padStart(2, "0")}.md`);
-      const targetStoryboardAbs = await resolveSafeMigrationPath(projectRoot, relPath, "迁移分镜文件");
-      await writeTextAtomic(targetStoryboardAbs, withPrompt);
-      written.push(relPath);
+    // 写入前预检：禁止静默覆盖已存在的内容树镜头/分镜目标文件或符号链接。
+    const plannedTargetRelPaths: string[] = [];
+    for (const shot of graph.shots) {
+      const legacyShotFile = shot.files.find((file) => file.step === 3);
+      if (!legacyShotFile) continue;
+      const groupDirectoryName = shot.groupId
+        ? graph.groups.find((group) => group.id === shot.groupId)?.directoryName ?? "镜头组-001"
+        : "镜头组-001";
+      const numeric = shotFileNumber(shot.id);
+      const shotDirectoryName = `镜头-${numeric}`;
+      const targetDirectory = shotDirectoryRelPath(groupDirectoryName, shotDirectoryName);
+      plannedTargetRelPaths.push(path.posix.join(targetDirectory, `00_${shotDirectoryName}.md`));
+      for (const number of shot.storyboardSegments) {
+        plannedTargetRelPaths.push(path.posix.join(targetDirectory, `分镜-${String(number).padStart(2, "0")}.md`));
+      }
+    }
+    for (const relPath of plannedTargetRelPaths) {
+      const targetAbs = await resolveSafeMigrationPath(resolvedRoot, relPath, "迁移目标文件");
+      const existingStat = await fs.lstat(targetAbs).catch((err: unknown) => {
+        if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+        throw err;
+      });
+      if (existingStat) {
+        issues.push({
+          code: "content-identity-invalid",
+          message: `迁移目标文件已存在，为防误覆盖已中止迁移：${relPath}`,
+          path: relPath
+        });
+      }
+    }
+    if (issues.length > 0) {
+      return {
+        ok: false,
+        summary: `发现 ${String(issues.length)} 个已存在的内容树目标文件，未写入任何文件。`,
+        written,
+        issues,
+        ...(conflictEntries.length > 0 ? { skippedConflicts: conflictEntries } : {})
+      };
     }
 
-    // 镜头级公共内容（素材绑定、总体任务、收束段）落在人工区块里；镜头段交给整理自动拼装。
-    // 旧 05 没有「镜头N：」分段时，把整段正文放进前段，保证整镜正文不丢。
-    const manualBefore =
-      wholeVideoPrompt ||
-      videoParts.before ||
-      "（整镜公共说明，例如素材绑定与总体任务；整理时不会覆盖这里。）";
-    const manualSegments =
-      wholeVideoPrompt || videoParts.segments.length === 0
-        ? "（整理后会自动填入按顺序拼装的各镜头段）"
-        : videoParts.segments.map((segment) => segment.text).join("\n\n");
-    const manualAfter =
-      wholeVideoPrompt || !videoParts.after ? "（整镜收束段，例如「无配乐、无字幕」；整理时不会覆盖这里。）" : videoParts.after;
+    for (const shot of graph.shots) {
+      const legacyShotFile = shot.files.find((file) => file.step === 3);
+      if (!legacyShotFile) continue;
+      const groupDirectoryName = shot.groupId
+        ? graph.groups.find((group) => group.id === shot.groupId)?.directoryName ?? "镜头组-001"
+        : "镜头组-001";
+      const numeric = shotFileNumber(shot.id);
+      const shotDirectoryName = `镜头-${numeric}`;
+      const targetDirectory = shotDirectoryRelPath(groupDirectoryName, shotDirectoryName);
+      const absDirectory = await resolveSafeMigrationPath(resolvedRoot, targetDirectory, "迁移镜头目录");
+      await fs.ensureDir(absDirectory);
 
-    const shotRelPath = path.posix.join(targetDirectory, `00_${shotDirectoryName}.md`);
-    // 展示名与目标时长从旧文件带过来：总表与 04／05 执行文件都要用，丢了就只能显示编号和「—」。
-    const legacyContent = legacyShotFile?.content ?? "";
-    const shotTitle = legacyShotTitle(legacyContent) ?? (shot.storyboard ? legacyShotTitle(shot.storyboard.content) : null) ?? "";
-    const shotDuration = legacyTargetDuration(legacyContent);
-    const shotContent = [
-      `# 镜头 ${numeric}：${shotTitle}`.replace(/：$/u, ""),
-      "",
-      `> 所属场与组：${sceneDirectoryForLegacy()} ｜ ${groupDirectoryName}`,
-      "",
-      ...(shotDuration ? ["- 目标时长：" + shotDuration, ""] : []),
-      renderAutoBlock("分镜速览", "| 顺序 | 分镜 | 动作与拍法（一句话） | 打开 |\n| --- | --- | --- | --- |"),
-      "",
-      renderAutoBlock("图片提示词", "（整理后会自动填入各分镜的关键帧提示词）"),
-      "",
-      renderManualBlock("视频提示词前段", manualBefore),
-      "",
-      renderAutoBlock("镜头段拼装", manualSegments),
-      "",
-      renderManualBlock("视频提示词后段", manualAfter),
-      ""
-    ].join("\n");
-    const shotAbsPath = await resolveSafeMigrationPath(projectRoot, shotRelPath, "迁移镜头汇总文件");
-    await writeTextAtomic(shotAbsPath, shotContent);
-    written.push(shotRelPath);
+      const segments = legacyStoryboardSegments(legacyShotFile.content);
+      const segmentTexts = new Map(segments.map((segment) => [segment.number, segment.text]));
 
-    const groupOverviewRelPath = path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), groupDirectoryName, "00_镜头组总览.md");
-    const groupOverviewAbsPath = await resolveSafeMigrationPath(projectRoot, groupOverviewRelPath, "迁移镜头组总览");
-    if (!(await fs.pathExists(groupOverviewAbsPath))) {
-      await fs.ensureDir(path.dirname(groupOverviewAbsPath));
-      await assertNoSymlinkInsideRoot(projectRoot, groupOverviewAbsPath, "迁移镜头组总览");
-      await writeTextAtomic(
-        groupOverviewAbsPath,
-        ["# " + groupDirectoryName + " 镜头组总览", "", "## 这一组讲什么", "", "（写这一组在故事里的位置与作用。）", "", renderAutoBlock("组镜头表", "| 顺序 | 镜头 | 内容 | 分镜数 | 打开 |\n| --- | --- | --- | --- | --- |"), ""].join("\n")
-      );
-      written.push(groupOverviewRelPath);
+      const videoFile = shot.files.find((file) => file.step === 5);
+      const videoCopyable = videoFile ? legacyFencedBlock(videoFile.content) : null;
+      const videoParts = videoCopyable ? splitLegacyVideoPromptParts(videoCopyable) : { before: "", segments: [], after: "" };
+      const videoByNumber = new Map(videoParts.segments.map((segment) => [segment.number, segment.text]));
+      // 旧 05 里没有按「镜头N：」分段时，整段正文就是这一镜的完整视频提示词：
+      // 不能丢，否则镜头汇总与 05 执行文件会缺正文。
+      const wholeVideoPrompt = videoCopyable && videoParts.segments.length === 0 ? videoCopyable.trim() : "";
+
+      for (const number of shot.storyboardSegments) {
+        // 同一分镜可能挂多张关键帧：全部迁入并按旧编号排序（不再只取第一张）。
+        const keyframeFiles = shot.imagePrompts
+          .filter((file) => legacyKeyframeSegment(file.content) === number)
+          .sort((a, b) => legacyKeyframeNumber(a.fileName) - legacyKeyframeNumber(b.fileName));
+        const keyframeSection =
+          keyframeFiles.length > 0
+            ? keyframeFiles
+                .map((keyframeFile) =>
+                  [
+                    // 关键帧用四级标题：三级会和「## 二、本段关键帧」一起被当成小节边界，```关键帧区块就取不到内容。
+                    // 编号沿用旧 04 文件名里的编号（整镜唯一、跨分镜不重启），不按分镜重排。
+                    `#### 关键帧 ${String(legacyKeyframeNumber(keyframeFile.fileName)).padStart(2, "0")}`,
+                    "",
+                    `- 对应分镜：分镜 ${String(number)}`,
+                    `- 关键时刻：${legacyKeyframeMoment(keyframeFile.content) ?? "（迁移时未标注）"}`,
+                    "",
+                    `${F}text`,
+                    legacyFencedBlock(keyframeFile.content) ?? "（旧文件里没有可复制的提示词，需要补写）",
+                    `${F}`,
+                    ""
+                  ].join("\n")
+                )
+                .join("\n")
+            : "本段没有单独关键帧。\n";
+        const body = storyboardFileContent(
+          number,
+          segmentTexts.get(number) ?? "（旧文件里没有这一段正文，需要补写）",
+          keyframeSection,
+          `00_${shotDirectoryName}.md`
+        );
+        const segmentPrompt = videoByNumber.get(number) ?? "";
+        const withPrompt = body.replace(
+          /## 三、视频提示词\n\n```text\n\n```/u,
+          () => "## 三、视频提示词\n\n" + F + "text\n" + segmentPrompt + "\n" + F
+        );
+        const relPath = path.posix.join(targetDirectory, `分镜-${String(number).padStart(2, "0")}.md`);
+        const targetStoryboardAbs = await resolveSafeMigrationPath(resolvedRoot, relPath, "迁移分镜文件");
+        await writeTextAtomic(targetStoryboardAbs, withPrompt);
+        written.push(relPath);
+      }
+
+      // 镜头级公共内容（素材绑定、总体任务、收束段）落在人工区块里；镜头段交给整理自动拼装。
+      // 旧 05 没有「镜头N：」分段时，把整段正文放进前段，保证整镜正文不丢。
+      const manualBefore =
+        wholeVideoPrompt ||
+        videoParts.before ||
+        "（整镜公共说明，例如素材绑定与总体任务；整理时不会覆盖这里。）";
+      const manualSegments =
+        wholeVideoPrompt || videoParts.segments.length === 0
+          ? "（整理后会自动填入按顺序拼装的各镜头段）"
+          : videoParts.segments.map((segment) => segment.text).join("\n\n");
+      const manualAfter =
+        wholeVideoPrompt || !videoParts.after ? "（整镜收束段，例如「无配乐、无字幕」；整理时不会覆盖这里。）" : videoParts.after;
+
+      const shotRelPath = path.posix.join(targetDirectory, `00_${shotDirectoryName}.md`);
+      // 展示名与目标时长从旧文件带过来：总表与 04／05 执行文件都要用，丢了就只能显示编号和「—」。
+      const legacyContent = legacyShotFile.content;
+      const shotTitle = legacyShotTitle(legacyContent) ?? (shot.storyboard ? legacyShotTitle(shot.storyboard.content) : null) ?? "";
+      const shotDuration = legacyTargetDuration(legacyContent);
+      const shotContent = [
+        `# 镜头 ${numeric}：${shotTitle}`.replace(/：$/u, ""),
+        "",
+        `> 所属场与组：${sceneDirectoryForLegacy()} ｜ ${groupDirectoryName}`,
+        "",
+        ...(shotDuration ? ["- 目标时长：" + shotDuration, ""] : []),
+        renderAutoBlock("分镜速览", "| 顺序 | 分镜 | 动作与拍法（一句话） | 打开 |\n| --- | --- | --- | --- |"),
+        "",
+        renderAutoBlock("图片提示词", "（整理后会自动填入各分镜的关键帧提示词）"),
+        "",
+        renderManualBlock("视频提示词前段", manualBefore),
+        "",
+        renderAutoBlock("镜头段拼装", manualSegments),
+        "",
+        renderManualBlock("视频提示词后段", manualAfter),
+        ""
+      ].join("\n");
+      const shotAbsPath = await resolveSafeMigrationPath(resolvedRoot, shotRelPath, "迁移镜头汇总文件");
+      await writeTextAtomic(shotAbsPath, shotContent);
+      written.push(shotRelPath);
+
+      const groupOverviewRelPath = path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), groupDirectoryName, "00_镜头组总览.md");
+      const groupOverviewAbsPath = await resolveSafeMigrationPath(resolvedRoot, groupOverviewRelPath, "迁移镜头组总览");
+      if (!(await fs.pathExists(groupOverviewAbsPath))) {
+        await fs.ensureDir(path.dirname(groupOverviewAbsPath));
+        await assertNoSymlinkInsideRoot(resolvedRoot, groupOverviewAbsPath, "迁移镜头组总览");
+        await writeTextAtomic(
+          groupOverviewAbsPath,
+          ["# " + groupDirectoryName + " 镜头组总览", "", "## 这一组讲什么", "", "（写这一组在故事里的位置与作用。）", "", renderAutoBlock("组镜头表", "| 顺序 | 镜头 | 内容 | 分镜数 | 打开 |\n| --- | --- | --- | --- | --- |"), ""].join("\n")
+        );
+        written.push(groupOverviewRelPath);
+      }
     }
-  }
 
-  const sceneOverviewRelPath = path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), "00_场总览.md");
-  const sceneOverviewAbsPath = await resolveSafeMigrationPath(projectRoot, sceneOverviewRelPath, "迁移场总览");
-  if (!(await fs.pathExists(sceneOverviewAbsPath))) {
-    await fs.ensureDir(path.dirname(sceneOverviewAbsPath));
-    await assertNoSymlinkInsideRoot(projectRoot, sceneOverviewAbsPath, "迁移场总览");
-    // 与 content assemble 共用同一份场总览骨架：标题「场-001 场总览」带「对应剧本」小节，
-    // 迁移项目与新建项目符合同一份内容树契约。
-    await writeTextAtomic(sceneOverviewAbsPath, sceneOverviewSkeleton("scene-001"));
-    written.push(sceneOverviewRelPath);
-  }
+    const sceneOverviewRelPath = path.posix.join(CONTENT_ROOT_DIRECTORY, sceneDirectoryForLegacy(), "00_场总览.md");
+    const sceneOverviewAbsPath = await resolveSafeMigrationPath(resolvedRoot, sceneOverviewRelPath, "迁移场总览");
+    if (!(await fs.pathExists(sceneOverviewAbsPath))) {
+      await fs.ensureDir(path.dirname(sceneOverviewAbsPath));
+      await assertNoSymlinkInsideRoot(resolvedRoot, sceneOverviewAbsPath, "迁移场总览");
+      // 与 content assemble 共用同一份场总览骨架：标题「场-001 场总览」带「对应剧本」小节，
+      // 迁移项目与新建项目符合同一份内容树契约。
+      await writeTextAtomic(sceneOverviewAbsPath, sceneOverviewSkeleton("scene-001"));
+      written.push(sceneOverviewRelPath);
+    }
 
-  for (const entry of preview.entries) {
-    const writtenSnapshot = await writeSnapshot(projectRoot, entry);
-    if (writtenSnapshot !== null && !written.includes(writtenSnapshot)) written.push(writtenSnapshot);
-  }
+    for (const entry of preview.entries) {
+      const writtenSnapshot = await writeSnapshot(resolvedRoot, entry);
+      if (writtenSnapshot !== null && !written.includes(writtenSnapshot)) written.push(writtenSnapshot);
+    }
 
-  await setContentFormatVersion(projectRoot);
-  written.push("project.config.yaml");
+    await setContentFormatVersion(resolvedRoot);
+    written.push("project.config.yaml");
 
-  // 旧 03／04／05 原件已在「已迁移/」留了只读快照，所以这里可以直接重建执行文件：
-  // force 只影响自动区块与整份生成文件，人工区块（视频提示词前段／后段）不会被覆盖；
-  // 被覆盖的旧文件在写入前会备份到 .tmp/content-backup/。
-  const assembled = await assembleContentTree(projectRoot, { force: true });
-  for (const change of assembled.changes) {
-    if (change.kind !== "unchanged" && !written.includes(change.relPath)) written.push(change.relPath);
-  }
-  issues.push(...assembled.issues);
+    // 旧 03／04／05 原件已在「已迁移/」留了只读快照，所以这里可以直接重建执行文件：
+    // force 只影响自动区块与整份生成文件，人工区块（视频提示词前段／后段）不会被覆盖；
+    // 被覆盖的旧文件在写入前会备份到 .tmp/content-backup/。
+    const assembled = await assembleContentTree(resolvedRoot, { force: true });
+    for (const change of assembled.changes) {
+      if (change.kind !== "unchanged" && !written.includes(change.relPath)) written.push(change.relPath);
+    }
+    issues.push(...assembled.issues);
 
-  // 03 原件既不被生成器覆盖、也不该被悄悄删掉：给它加一行标注，说明它不是当前正文。
-  const markedOriginals = await markKeptLegacyOriginals(projectRoot, preview);
+    // 03 原件既不被生成器覆盖、也不该被悄悄删掉：给它加一行标注，说明它不是当前正文。
+    const markedOriginals = await markKeptLegacyOriginals(resolvedRoot, preview);
 
-  const { config } = await readProjectConfig(projectRoot);
-  const version = config?.content?.format_version ?? null;
-  if (version !== CONTENT_FORMAT_VERSION) {
-    issues.push({
-      code: "unsupported-content-format",
-      message: "迁移后 project.config.yaml 的 content.format_version 没有写成 " + String(CONTENT_FORMAT_VERSION) + "，请人工确认。",
-      path: "project.config.yaml"
-    });
-  }
+    const { config } = await readProjectConfig(resolvedRoot);
+    const version = config?.content?.format_version ?? null;
+    if (version !== CONTENT_FORMAT_VERSION) {
+      issues.push({
+        code: "unsupported-content-format",
+        message: "迁移后 project.config.yaml 的 content.format_version 没有写成 " + String(CONTENT_FORMAT_VERSION) + "，请人工确认。",
+        path: "project.config.yaml"
+      });
+    }
 
-  const tree = await buildContentTree(projectRoot);
-  issues.push(...tree.issues);
+    const tree = await buildContentTree(resolvedRoot);
+    issues.push(...tree.issues);
 
-  const summaryLines = [
-    "迁移完成",
-    "  写入 " + String(written.length) + " 个文件；旧文件没有删除，已另存为「" + MIGRATED_SNAPSHOT_DIRECTORY + "」下的只读快照。",
-    "  已按内容树重新整理总表与 04/05 发片提示词总单。"
-  ];
-  if (markedOriginals.length > 0) {
-    summaryLines.push(
-      "  已给 " +
-        String(markedOriginals.length) +
-        " 个留在原位的旧 03_分镜脚本 正文原件加上「已迁移」标注：" +
-        markedOriginals.join("、")
-    );
-  }
-  if (issues.length > 0) {
-    summaryLines.push("  需要注意 " + String(issues.length) + " 条：");
-    for (const issue of issues) summaryLines.push("  ! [" + issue.code + "] " + issue.message);
-  }
+    const summaryLines = [
+      "迁移完成",
+      "  写入 " + String(written.length) + " 个文件；旧文件没有删除，已另存为「" + MIGRATED_SNAPSHOT_DIRECTORY + "」下的只读快照。",
+      "  已按内容树重新整理总表与 04/05 发片提示词总单。"
+    ];
+    if (conflictEntries.length > 0) {
+      summaryLines.push(
+        "  已跳过 " +
+          String(conflictEntries.length) +
+          " 个冲突旧文件（原件保留在「" +
+          MIGRATED_SNAPSHOT_DIRECTORY +
+          "」快照等待人工合并）：" +
+          conflictEntries.map((entry) => entry.sourceRelPath).join("、")
+      );
+    }
+    if (markedOriginals.length > 0) {
+      summaryLines.push(
+        "  已给 " +
+          String(markedOriginals.length) +
+          " 个留在原位的旧 03_分镜脚本 正文原件加上「已迁移」标注：" +
+          markedOriginals.join("、")
+      );
+    }
+    if (issues.length > 0) {
+      summaryLines.push("  需要注意 " + String(issues.length) + " 条：");
+      for (const issue of issues) summaryLines.push("  ! [" + issue.code + "] " + issue.message);
+    }
 
-  const fatalMigrationIssueCodes = new Set([
-    "content-tree-incomplete",
-    "unsupported-content-format",
-    "content-block-marker-invalid",
-    "content-identity-invalid",
-    "content-missing-block",
-    "content-summary-execution-mismatch"
-  ]);
-  return {
-    ok: issues.every((issue) => !fatalMigrationIssueCodes.has(issue.code)),
-    summary: summaryLines.join("\n"),
-    written,
-    issues
-  };
+    const fatalMigrationIssueCodes = new Set([
+      "content-tree-incomplete",
+      "unsupported-content-format",
+      "content-block-marker-invalid",
+      "content-identity-invalid",
+      "content-missing-block",
+      "content-summary-execution-mismatch"
+    ]);
+    return {
+      ok: issues.every((issue) => !fatalMigrationIssueCodes.has(issue.code)),
+      summary: summaryLines.join("\n"),
+      written,
+      issues,
+      ...(conflictEntries.length > 0 ? { skippedConflicts: conflictEntries } : {})
+    };
+  });
 }
 
 void getContentBlockBody;

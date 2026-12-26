@@ -28,7 +28,7 @@ import {
 import { syncProject } from "../src/lib/sync.js";
 import { verifyProject } from "../src/lib/verify.js";
 import { parseYaml, stringifyYaml } from "../src/lib/yaml.js";
-import type { VerificationIssue } from "../src/lib/types.js";
+import type { Platform, VerificationIssue } from "../src/lib/types.js";
 
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const tempRoots: string[] = [];
@@ -41,7 +41,7 @@ afterEach(async () => {
   }
 });
 
-async function createContentProject(): Promise<string> {
+async function createContentProject(imagePlatform: Platform = "openai"): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-content-tree-"));
   tempRoots.push(root);
   await createProject({
@@ -49,7 +49,7 @@ async function createContentProject(): Promise<string> {
     projectName: "content-tree-project",
     pack: "official-ai-video",
     ide: "codex",
-    imagePlatform: "openai",
+    imagePlatform,
     videoPlatform: "seedance"
   });
   const projectRoot = path.join(root, "content-tree-project");
@@ -1358,7 +1358,7 @@ describe("midjourney 平台执行参数口径（J3）", () => {
   });
 
   test("gpt-image-2 平台的平台执行参数渲染不受影响", async () => {
-    const projectRoot = await createContentProject();
+    const projectRoot = await createContentProject("gpt-image-2");
     await seedScene(projectRoot);
     await seedShot(projectRoot, { segments: [{ keyframes: [{ number: 1, mappedSegment: 1 }] }] });
     await assembleContentTree(projectRoot, { force: true });
@@ -1366,7 +1366,22 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     const step4 = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
     expect(step4).toContain("| 图片平台 | GPT Image 2（LibTV） |");
     expect(step4).toContain("gpt-image-2");
+    expect(step4).toContain("lib-image-2");
     expect(step4).not.toContain("midjourney");
+  });
+
+  test("openai 平台的平台执行参数渲染为 OpenAI（不回退到 GPT Image 2 / LibTV）", async () => {
+    const projectRoot = await createContentProject("openai");
+    await seedScene(projectRoot);
+    await seedShot(projectRoot, { segments: [{ keyframes: [{ number: 1, mappedSegment: 1 }] }] });
+    await assembleContentTree(projectRoot, { force: true });
+
+    const step4 = dispatchSection(await readFile(projectRoot, STEP4_SHEET), "shot-001", "keyframe-01");
+    expect(step4).toContain("| 图片平台 | openai |");
+    expect(step4).toContain("| 平台显示名 | OpenAI |");
+    expect(step4).toContain("platform=openai;");
+    expect(step4).not.toContain("GPT Image 2");
+    expect(step4).not.toContain("lib-image-2");
   });
 
   test("project.config.yaml 配置 aspect_ratio=21:9 与 platforms.video.model=Seedance 2.5 时 04/05 渲染与 verify 全量通过", async () => {

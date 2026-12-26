@@ -22,6 +22,7 @@ import {
   STEP5_PROMPT_SHEET_REL_PATH
 } from "../constants.js";
 import type { KeyframeMode } from "../types.js";
+import type { ShotOverrideEntryForAssemble, ShotOverridesForAssemble } from "../content-assemble.js";
 import { shotIdFromDirectory } from "../content-tree.js";
 import { formatReferenceAssets } from "../reference-assets.js";
 import type { ReferenceAssetToken } from "../reference-assets.js";
@@ -329,9 +330,82 @@ export function renderShotPipelineCanvas(sourceFiles: ObsidianSourceFile[]): Obs
   return { vaultPath: shotPipelineCanvasPath, content: canvasJson({ nodes, edges }) };
 }
 
+function normalizeOverrideKeyframeId(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(?:keyframe[-_ ]?|关键帧[-_ ]?)?0*(\d{1,3})$/iu);
+  if (match) {
+    return `keyframe-${String(Number.parseInt(match[1]!, 10)).padStart(2, "0")}`;
+  }
+  return trimmed;
+}
+
+export function getShotOverrideForObsidian(
+  shotOverrides: ShotOverridesForAssemble | null | undefined,
+  shotId: string
+): ShotOverrideEntryForAssemble | undefined {
+  const raw = shotOverrides?.shots?.[shotId];
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : undefined;
+}
+
+export function isShotKeyframesSkippedByOverride(
+  shotOverrides: ShotOverridesForAssemble | null | undefined,
+  shotId: string
+): boolean {
+  return getShotOverrideForObsidian(shotOverrides, shotId)?.skipKeyframes === true;
+}
+
+export function resolveEffectiveKeyframeIdsForSourceFile(
+  sourceFile: ObsidianSourceFile | undefined,
+  shotId: string,
+  keyframeMode: KeyframeMode,
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
+): string[] {
+  if (!sourceFile) {
+    return [];
+  }
+  const shotOverride = getShotOverrideForObsidian(shotOverrides, shotId);
+  if (shotOverride?.skipKeyframes === true) {
+    return [];
+  }
+  const deletedSet = new Set(
+    Array.isArray(shotOverride?.deletedKeyframeIds)
+      ? shotOverride.deletedKeyframeIds
+          .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+          .flatMap((id) => [id.trim(), normalizeOverrideKeyframeId(id)])
+      : []
+  );
+  const ids = sourceFile.keyframeIds ?? [];
+  return ids.filter((id) => {
+    const normalizedId = normalizeOverrideKeyframeId(id);
+    if (deletedSet.has(id) || deletedSet.has(normalizedId)) {
+      return false;
+    }
+    if (keyframeMode === "skip") {
+      const prompted = promptedKeyframeIdsBySourcePath?.get(sourceFile.sourcePath);
+      if (prompted?.has(id) || prompted?.has(normalizedId)) {
+        return true;
+      }
+      const kfOverride = Array.isArray(shotOverride?.keyframes)
+        ? shotOverride.keyframes.find(
+            (entry) =>
+              entry &&
+              typeof entry === "object" &&
+              typeof entry.id === "string" &&
+              (entry.id.trim() === id || normalizeOverrideKeyframeId(entry.id) === normalizedId)
+          )
+        : undefined;
+      return typeof kfOverride?.manualPrompt === "string" && kfOverride.manualPrompt.trim().length > 0;
+    }
+    return true;
+  });
+}
+
 export function renderShotReviewCanvases(
   sourceFiles: ObsidianSourceFile[],
-  keyframeMode: KeyframeMode = "all"
+  keyframeMode: KeyframeMode = "all",
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): ObsidianGeneratedFile[] {
   return uniqueShotIds(sourceFiles).map((shotId) => {
     const shotFiles = sourceFiles.filter((file) => file.shotId === shotId);
@@ -366,11 +440,20 @@ export function renderShotReviewCanvases(
         .map((file) => file.sourcePath)
     );
     const isContentTreeShot = contentPathsForShot.size > 0;
+    const shotSkippedByOverride = isShotKeyframesSkippedByOverride(shotOverrides, shotId);
     const declaredKeyframeIds = [
       ...new Set(
         sourceFiles
           .filter((file) => file.shotId === shotId || contentPathsForShot.has(file.sourcePath))
-          .flatMap((file) => file.keyframeIds ?? [])
+          .flatMap((file) =>
+            resolveEffectiveKeyframeIdsForSourceFile(
+              file,
+              shotId,
+              keyframeMode,
+              promptedKeyframeIdsBySourcePath,
+              shotOverrides
+            )
+          )
       )
     ].sort();
     const shotHasDeclaredKeyframes = declaredKeyframeIds.length > 0;
@@ -390,8 +473,8 @@ export function renderShotReviewCanvases(
     let imageSlotCount = imagePrompts.length;
     if (imagePrompts.length === 0) {
       const noKeyframeExpected =
-        keyframeMode === "skip" ||
-        (!shotHasDeclaredKeyframes && (isContentTreeShot || keyframeMode === "on_demand"));
+        shotSkippedByOverride ||
+        (!shotHasDeclaredKeyframes && (keyframeMode === "skip" || isContentTreeShot || keyframeMode === "on_demand"));
       if (!noKeyframeExpected && isContentTreeShot && step4Sheet) {
         if (declaredKeyframeIds.length > 0) {
           imageSlotCount = declaredKeyframeIds.length;
@@ -426,7 +509,7 @@ export function renderShotReviewCanvases(
         }
       } else {
         const missingText =
-          keyframeMode === "skip"
+          shotSkippedByOverride || (keyframeMode === "skip" && !shotHasDeclaredKeyframes)
             ? `${shotId} 已跳过图片提示词`
             : noKeyframeExpected
               ? `${shotId} 无独立关键帧`

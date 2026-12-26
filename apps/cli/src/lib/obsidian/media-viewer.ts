@@ -18,18 +18,17 @@ import {
   describeMediaFile,
   formatMediaCandidate,
   formatMediaVersion,
+  listMediaRecords,
   mediaCategoryLabels,
   mediaDownloadStatusLabels,
   mediaIdentityKey,
   mediaPlatformStatusLabels,
-  mediaRecordGuideFileName,
   mediaRecordPath,
   mediaRecordsDirectory,
   mediaReviewStatusLabels,
   mediaSelectionLabels,
   mediaSourceLabels,
   mediaTimecodeSeconds,
-  parseMediaRecord,
   resolveMediaCandidateFilePath,
   type MediaCandidateRecord,
   type MediaCategory,
@@ -40,11 +39,15 @@ import {
   deriveCandidateHumanState,
   humanReviewStateLabels,
   primaryMediaCandidate,
-  summarizeHumanReviewStates,
   type HumanReviewState
 } from "../media-human-state.js";
 import { wikiLinkTargetForVaultPath } from "./markdown.js";
-import { mediaReviewCategoryDirectory, mediaReviewDirectory, mediaReviewIndexPath, mediaReviewPagePath } from "./routes.js";
+import {
+  mediaReviewCategorySubpath,
+  mediaReviewDirectory,
+  mediaReviewIndexPath,
+  mediaReviewPagePath
+} from "./routes.js";
 import type { ObsidianGeneratedFile } from "./types.js";
 
 /** 总览页的分类顺序与 mediaCategoryLabels 保持一致。 */
@@ -115,13 +118,24 @@ function sanitizeMediaAssetFileName(raw: string): string {
   return cleaned;
 }
 
-/** 素材副本的 vault 内路径：05_素材审阅/_素材/<类别目录>/<objectId>/<文件名>。 */
-function mediaAssetVaultPath(record: MediaRecord, candidate: MediaCandidateRecord): string {
+/** 素材副本的 vault 内路径：05_素材审阅/_素材/<类别子目录>/<objectId>/<purpose>/<文件名>。 */
+function mediaAssetVaultPath(
+  record: MediaRecord,
+  candidate: MediaCandidateRecord,
+  disambiguator?: string
+): string {
   const identity = record.identity;
-  const categoryDirectory = path.posix.basename(mediaReviewCategoryDirectory(identity.category));
+  const categorySubpath = mediaReviewCategorySubpath(identity.category);
   const objectId = sanitizeMediaAssetFileName(identity.objectId);
-  const fileName = sanitizeMediaAssetFileName(candidate.fileName);
-  return [mediaReviewDirectory, mediaAssetsDirectory, categoryDirectory, objectId, fileName].join("/");
+  const purpose = sanitizeMediaAssetFileName(identity.purpose);
+  const baseFileName = sanitizeMediaAssetFileName(candidate.fileName);
+  let fileName = baseFileName;
+  if (disambiguator) {
+    const ext = path.posix.extname(baseFileName);
+    const stem = ext ? baseFileName.slice(0, -ext.length) : baseFileName;
+    fileName = `${stem}__${disambiguator}${ext}`;
+  }
+  return [mediaReviewDirectory, mediaAssetsDirectory, categorySubpath, objectId, purpose, fileName].join("/");
 }
 
 /**
@@ -133,30 +147,82 @@ function mediaAssetVaultPath(record: MediaRecord, candidate: MediaCandidateRecor
  */
 export async function planMediaReviewAssets(projectRoot: string): Promise<MediaReviewAsset[]> {
   const records = await readProjectMediaRecords(projectRoot);
-  return planAssetsForRecords(projectRoot, records);
+  return (await planAssetsForRecordsWithSlots(projectRoot, records)).assets;
 }
 
-async function planAssetsForRecords(projectRoot: string, records: MediaRecord[]): Promise<MediaReviewAsset[]> {
-  const assets = new Map<string, MediaReviewAsset>();
+interface PlannedAssetsResult {
+  assets: MediaReviewAsset[];
+  assetBySlotKey: Map<string, MediaReviewAsset>;
+}
+
+async function planAssetsForRecordsWithSlots(projectRoot: string, records: MediaRecord[]): Promise<PlannedAssetsResult> {
+  const basePathCounts = new Map<string, number>();
   for (const record of records) {
     for (const candidate of record.candidates) {
-      const vaultPath = mediaAssetVaultPath(record, candidate);
-      if (assets.has(vaultPath)) {
-        continue;
-      }
+      const basePathKey = mediaAssetVaultPath(record, candidate).toLowerCase();
+      basePathCounts.set(basePathKey, (basePathCounts.get(basePathKey) ?? 0) + 1);
+    }
+  }
+
+  const assets = new Map<string, MediaReviewAsset>();
+  const usedVaultPathKeys = new Map<string, string>();
+  const assetBySlotKey = new Map<string, MediaReviewAsset>();
+
+  for (const record of records) {
+    for (const candidate of record.candidates) {
+      const slotKey = mediaCandidateSlotKey(record.identity, candidate);
       const resolved = resolveMediaCandidateFilePath(projectRoot, record, candidate);
       const relativePath = resolved?.relativePath ?? mediaFileDisplayRelativePath(record, candidate);
       const sourcePath = resolved?.absolutePath ?? path.join(projectRoot, ...relativePath.split("/"));
-      assets.set(vaultPath, {
-        sourcePath,
-        relativePath,
-        vaultPath,
-        embedTarget: wikiLinkTargetForVaultPath(vaultPath),
-        exists: resolved !== null && (await fs.pathExists(sourcePath))
-      });
+      const basePath = mediaAssetVaultPath(record, candidate);
+      const needsDisambiguation = (basePathCounts.get(basePath.toLowerCase()) ?? 0) > 1;
+
+      let vaultPath = basePath;
+      if (needsDisambiguation) {
+        const shortHash = crypto
+          .createHash("sha256")
+          .update(`${mediaIdentityKey(record.identity)}|${relativePath}|${candidate.fileName}`, "utf8")
+          .digest("hex")
+          .slice(0, 8);
+        const token = `${formatMediaVersion(candidate.version)}_${formatMediaCandidate(candidate.candidate)}_${shortHash}`;
+        vaultPath = mediaAssetVaultPath(record, candidate, token);
+      }
+
+      // 若消歧后仍撞到不同源文件，按序号递增确保不同候选绝不互覆
+      let collisionSuffix = 2;
+      while (true) {
+        const keyLower = vaultPath.toLowerCase();
+        const existingSource = usedVaultPathKeys.get(keyLower);
+        if (existingSource === undefined || existingSource === sourcePath) {
+          break;
+        }
+        const shortHash = crypto
+          .createHash("sha256")
+          .update(`${mediaIdentityKey(record.identity)}|${relativePath}|${candidate.fileName}|${collisionSuffix}`, "utf8")
+          .digest("hex")
+          .slice(0, 8);
+        const token = `${formatMediaVersion(candidate.version)}_${formatMediaCandidate(candidate.candidate)}_${shortHash}_${collisionSuffix}`;
+        vaultPath = mediaAssetVaultPath(record, candidate, token);
+        collisionSuffix += 1;
+      }
+
+      const keyLower = vaultPath.toLowerCase();
+      let asset = assets.get(vaultPath);
+      if (!asset) {
+        asset = {
+          sourcePath,
+          relativePath,
+          vaultPath,
+          embedTarget: wikiLinkTargetForVaultPath(vaultPath),
+          exists: resolved !== null && (await fs.pathExists(sourcePath))
+        };
+        assets.set(vaultPath, asset);
+        usedVaultPathKeys.set(keyLower, sourcePath);
+      }
+      assetBySlotKey.set(slotKey, asset);
     }
   }
-  return [...assets.values()];
+  return { assets: [...assets.values()], assetBySlotKey };
 }
 
 function linkToIndexPage(label: string): string {
@@ -167,9 +233,38 @@ function linkToRecordPage(record: MediaRecord, label?: string): string {
   return "[[" + wikiLinkTargetForVaultPath(mediaPagePathFor(record)) + "|" + (label ?? record.displayName) + "]]";
 }
 
-/** 候选在展示层的稳定键：身份键 + 文件名。 */
+/** 候选在展示层的稳定键：身份键 + 文件名（保留兼容导出签名）。 */
 export function mediaCandidateKey(identity: MediaIdentity, fileName: string): string {
   return mediaIdentityKey(identity) + "|" + fileName;
+}
+
+/** 同记录多候选同名消歧键：纳入版本、候选号与相对路径，杜绝同名候选互覆错图与四态误判。 */
+export function mediaCandidateSlotKey(identity: MediaIdentity, candidate: MediaCandidateRecord): string {
+  const rel = (candidate.relativePath ?? "").trim().replace(/\\/gu, "/");
+  return `${mediaIdentityKey(identity)}|v${candidate.version}|c${candidate.candidate}|${candidate.fileName}|${rel}`;
+}
+
+export function resolveCandidateAsset(
+  record: MediaRecord,
+  candidate: MediaCandidateRecord,
+  display: MediaReviewDisplay
+): MediaReviewAsset | undefined {
+  return (
+    display.assetsByCandidate.get(mediaCandidateSlotKey(record.identity, candidate)) ??
+    display.assetsByCandidate.get(mediaCandidateKey(record.identity, candidate.fileName))
+  );
+}
+
+export function resolveCandidateHumanState(
+  record: MediaRecord,
+  candidate: MediaCandidateRecord,
+  humanStates: Map<string, HumanReviewState>
+): HumanReviewState {
+  return (
+    humanStates.get(mediaCandidateSlotKey(record.identity, candidate)) ??
+    humanStates.get(mediaCandidateKey(record.identity, candidate.fileName)) ??
+    "not-ready"
+  );
 }
 
 /** 素材审阅页一次构建的展示数据：记录、素材副本、按候选索引与四态。 */
@@ -177,9 +272,9 @@ export interface MediaReviewDisplay {
   records: MediaRecord[];
   /** vaultPath -> asset */
   assets: Map<string, MediaReviewAsset>;
-  /** mediaCandidateKey(identity,fileName) -> asset */
+  /** mediaCandidateSlotKey / mediaCandidateKey -> asset */
   assetsByCandidate: Map<string, MediaReviewAsset>;
-  /** mediaCandidateKey(identity,fileName) -> 四态 */
+  /** mediaCandidateSlotKey / mediaCandidateKey -> 四态 */
   humanStates: Map<string, HumanReviewState>;
 }
 
@@ -191,21 +286,31 @@ export interface MediaReviewDisplay {
  */
 export async function buildMediaReviewDisplay(projectRoot: string): Promise<MediaReviewDisplay> {
   const records = await readProjectMediaRecords(projectRoot);
+  const planned = await planAssetsForRecordsWithSlots(projectRoot, records);
   const assets = new Map<string, MediaReviewAsset>();
-  for (const asset of await planAssetsForRecords(projectRoot, records)) {
+  for (const asset of planned.assets) {
     assets.set(asset.vaultPath, asset);
   }
   const assetsByCandidate = new Map<string, MediaReviewAsset>();
   const humanStates = new Map<string, HumanReviewState>();
   for (const record of records) {
+    const primary = primaryMediaCandidate(record);
     for (const candidate of record.candidates) {
-      const key = mediaCandidateKey(record.identity, candidate.fileName);
-      const asset = assets.get(mediaAssetVaultPath(record, candidate));
+      const slotKey = mediaCandidateSlotKey(record.identity, candidate);
+      const legacyKey = mediaCandidateKey(record.identity, candidate.fileName);
+      const asset = planned.assetBySlotKey.get(slotKey);
       if (asset) {
-        assetsByCandidate.set(key, asset);
+        assetsByCandidate.set(slotKey, asset);
+        if (!assetsByCandidate.has(legacyKey) || candidate === primary) {
+          assetsByCandidate.set(legacyKey, asset);
+        }
       }
       const described = asset && asset.exists ? await describeMediaFile(asset.sourcePath) : undefined;
-      humanStates.set(key, deriveCandidateHumanState({ candidate, currentSha256: described?.sha256 }));
+      const state = deriveCandidateHumanState({ candidate, currentSha256: described?.sha256 });
+      humanStates.set(slotKey, state);
+      if (!humanStates.has(legacyKey) || candidate === primary) {
+        humanStates.set(legacyKey, state);
+      }
     }
   }
   return { records, assets, assetsByCandidate, humanStates };
@@ -220,7 +325,7 @@ export function recordHumanReviewState(
   if (!candidate) {
     return "not-ready";
   }
-  return humanStates.get(mediaCandidateKey(record.identity, candidate.fileName)) ?? "not-ready";
+  return resolveCandidateHumanState(record, candidate, humanStates);
 }
 
 function selectedCandidate(record: MediaRecord): MediaCandidateRecord | undefined {
@@ -245,25 +350,10 @@ function compareRecords(left: MediaRecord, right: MediaRecord): number {
   return byObject !== 0 ? byObject : left.identity.purpose.localeCompare(right.identity.purpose, "zh-Hans-CN");
 }
 
-/** 读取项目里全部素材记录；目录不存在时返回空数组。 */
+/** 读取项目里全部素材记录；目录不存在时返回空数组（复用 listMediaRecords 软链隔离）。 */
 export async function readProjectMediaRecords(projectRoot: string): Promise<MediaRecord[]> {
-  const recordsRoot = path.join(projectRoot, mediaRecordsDirectory);
-  if (!(await fs.pathExists(recordsRoot))) {
-    return [];
-  }
-  const entries = await fs.readdir(recordsRoot, { withFileTypes: true });
-  const records: MediaRecord[] = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name === mediaRecordGuideFileName) {
-      continue;
-    }
-    const raw = await fs.readFile(path.join(recordsRoot, entry.name), "utf8");
-    const record = parseMediaRecord(raw);
-    if (record) {
-      records.push(record);
-    }
-  }
-  return records.sort(compareRecords);
+  const records = await listMediaRecords(projectRoot);
+  return [...records].sort(compareRecords);
 }
 
 /** 校验用：每条素材记录应当存在的那一页，以及它对应的素材记录。 */
@@ -301,7 +391,7 @@ function humanStateFor(
   if (!candidate) {
     return "not-ready";
   }
-  return humanStates.get(mediaCandidateKey(record.identity, candidate.fileName)) ?? "not-ready";
+  return resolveCandidateHumanState(record, candidate, humanStates);
 }
 
 function renderIndexCategorySection(
@@ -336,19 +426,19 @@ interface PriorityEntry {
  */
 function priorityEntries(
   display: MediaReviewDisplay,
-  predicate: (state: HumanReviewState, candidate: MediaCandidateRecord, key: string) => boolean
+  predicate: (state: HumanReviewState, candidate: MediaCandidateRecord, asset: MediaReviewAsset | undefined) => boolean
 ): PriorityEntry[] {
   const entries: PriorityEntry[] = [];
   for (const record of display.records) {
     for (const candidate of record.candidates) {
-      const key = mediaCandidateKey(record.identity, candidate.fileName);
-      const state = display.humanStates.get(key) ?? "not-ready";
-      if (!predicate(state, candidate, key)) continue;
+      const state = resolveCandidateHumanState(record, candidate, display.humanStates);
+      const asset = resolveCandidateAsset(record, candidate, display);
+      if (!predicate(state, candidate, asset)) continue;
       entries.push({
         record,
         candidate,
         state,
-        ...(display.assetsByCandidate.get(key) ? { asset: display.assetsByCandidate.get(key) } : {})
+        ...(asset ? { asset } : {})
       });
     }
   }
@@ -418,9 +508,8 @@ function renderIndexPage(display: MediaReviewDisplay): ObsidianGeneratedFile {
     renderIndexCategorySection(category, grouped.get(category) ?? [], index + 1, humanStates)
   );
 
-  const waiting = priorityEntries(display, (state, candidate, key) => {
+  const waiting = priorityEntries(display, (state, candidate, asset) => {
     if (state === "waiting") return true;
-    const asset = display.assetsByCandidate.get(key);
     return (
       candidate.reviewStatus === "unreviewed" &&
       candidate.downloadStatus === "downloaded" &&
@@ -468,13 +557,13 @@ function renderCandidateRow(candidate: MediaCandidateRecord, humanState: HumanRe
   return "| " + cells.join(" | ") + " |";
 }
 
-function renderCandidateFileSection(record: MediaRecord, assets: Map<string, MediaReviewAsset>): string[] {
+function renderCandidateFileSection(record: MediaRecord, display: MediaReviewDisplay): string[] {
   if (record.candidates.length === 0) {
     return ["- 暂无候选。"];
   }
   const blocks: string[] = [];
   for (const candidate of record.candidates) {
-    const asset = assets.get(mediaAssetVaultPath(record, candidate));
+    const asset = resolveCandidateAsset(record, candidate, display);
     const relativePath = asset?.relativePath ?? mediaFileDisplayRelativePath(record, candidate);
     const seconds = record.identity.category === "video" ? mediaTimecodeSeconds(candidate.timecode) : undefined;
     const embed = asset?.exists
@@ -493,10 +582,10 @@ function renderCandidateFileSection(record: MediaRecord, assets: Map<string, Med
 
 function renderRecordPage(
   record: MediaRecord,
-  assets: Map<string, MediaReviewAsset>,
-  humanStates: Map<string, HumanReviewState>
+  display: MediaReviewDisplay
 ): ObsidianGeneratedFile {
   const identity = record.identity;
+  const humanStates = display.humanStates;
   const selected = selectedCandidate(record);
   const selectedState = humanStateFor(record, selected, humanStates);
   const candidateTable = [
@@ -506,7 +595,7 @@ function renderRecordPage(
       renderCandidateRow(candidate, humanStateFor(record, candidate, humanStates))
     )
   ];
-  const fileBlocks = renderCandidateFileSection(record, assets);
+  const fileBlocks = renderCandidateFileSection(record, display);
   const selectionLines = selected
     ? [
         "- 选用：**" + describeCurrentSelection(record) + "**（" + selected.fileName + "）",
@@ -557,7 +646,7 @@ export async function renderMediaReviewFiles(
   }
   const files: ObsidianGeneratedFile[] = [renderIndexPage(resolved)];
   for (const record of resolved.records) {
-    files.push(renderRecordPage(record, resolved.assets, resolved.humanStates));
+    files.push(renderRecordPage(record, resolved));
   }
   return files;
 }

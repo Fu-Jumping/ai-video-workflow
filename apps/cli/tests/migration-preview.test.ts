@@ -8,7 +8,8 @@ import { assembleContentTree } from "../src/lib/content-assemble.js";
 import {
   applyMigration,
   buildMigrationPreview,
-  renderMigrationPreview
+  renderMigrationPreview,
+  splitLegacyVideoPromptParts
 } from "../src/lib/migration-preview.js";
 import { syncProject } from "../src/lib/sync.js";
 import { verifyProject } from "../src/lib/verify.js";
@@ -146,7 +147,14 @@ describe("迁移预览：逐文件可读", () => {
     await seedLegacyProject(projectRoot);
 
     const preview = await buildMigrationPreview(projectRoot);
-    expect(preview.canApply).toBe(true);
+    // U-023: 存在 conflict 条目时默认阻断直接迁移，必须显式 allowConflicts: true 才放行。
+    expect(preview.canApply).toBe(false);
+    expect(preview.hasConflicts).toBe(true);
+
+    const blocked = await applyMigration(projectRoot, preview);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.written).toEqual([]);
+    expect(blocked.skippedConflicts?.map((entry) => entry.sourceRelPath)).toEqual([LEGACY_KEYFRAME_CONFLICT]);
 
     const actions = new Set(preview.entries.map((entry) => entry.action));
     expect(actions.has("create")).toBe(true);
@@ -230,8 +238,9 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     const originalVideo = await fs.readFile(path.join(projectRoot, LEGACY_VIDEO), "utf8");
 
     const preview = await buildMigrationPreview(projectRoot);
-    const result = await applyMigration(projectRoot, preview);
+    const result = await applyMigration(projectRoot, preview, { allowConflicts: true });
     expect(result.written.length).toBeGreaterThan(0);
+    expect(result.skippedConflicts?.map((entry) => entry.sourceRelPath)).toEqual([LEGACY_KEYFRAME_CONFLICT]);
 
     // 原件一个都不能少，内容也不许被改写。
     expect(await fs.pathExists(path.join(projectRoot, LEGACY_STORYBOARD))).toBe(true);
@@ -292,7 +301,7 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     expect(conflict).toBeDefined();
     const conflictSource = await fs.readFile(path.join(projectRoot, conflict!.sourceRelPath), "utf8");
 
-    await applyMigration(projectRoot, preview);
+    await applyMigration(projectRoot, preview, { allowConflicts: true });
 
     // 目标文件里不出现冲突文件独有的正文（旧图片提示词没有被塞进分镜文件）。
     const targetAbs = path.join(projectRoot, conflict!.targetRelPath);
@@ -312,7 +321,7 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     await seedLegacyProject(projectRoot);
 
     const preview = await buildMigrationPreview(projectRoot);
-    await applyMigration(projectRoot, preview);
+    await applyMigration(projectRoot, preview, { allowConflicts: true });
 
     const result = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     const codes = result.issues.map((issue) => issue.code);
@@ -330,7 +339,7 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     await seedLegacyProject(projectRoot);
 
     const preview = await buildMigrationPreview(projectRoot);
-    await applyMigration(projectRoot, preview);
+    await applyMigration(projectRoot, preview, { allowConflicts: true });
 
     const config = parseYaml(await fs.readFile(path.join(projectRoot, "project.config.yaml"), "utf8")) as {
       content?: { format_version?: number };
@@ -346,7 +355,7 @@ describe("迁移执行：保留原件、快照标注、不覆盖冲突目标", (
     await seedLegacyProject(projectRoot);
 
     const preview = await buildMigrationPreview(projectRoot);
-    await applyMigration(projectRoot, preview);
+    await applyMigration(projectRoot, preview, { allowConflicts: true });
 
     const overview = await fs.readFile(path.join(projectRoot, "03_分镜与镜头/场-001/00_场总览.md"), "utf8");
     expect(overview).toContain("# 场-001 场总览");
@@ -564,5 +573,100 @@ describe("迁移支持同一分镜多张关键帧", () => {
     await assembleContentTree(projectRoot, { force: true });
     const verified = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
     expect(verified.ok).toBe(true);
+  });
+});
+
+describe("U-023: 迁移安全加固（BOM、空行尾段、孤立文件与软链根）", () => {
+  test("splitLegacyVideoPromptParts 保留尾段内部空行，仅按最后一个空行拆出收束段", () => {
+    const parts = splitLegacyVideoPromptParts(
+      [
+        "前导总述",
+        "",
+        "镜头1：第一段画面。",
+        "",
+        "镜头2：第二段上半部分。",
+        "",
+        "第二段下半部分（段内空行）。",
+        "",
+        "写实电影画风，无配乐、无字幕。"
+      ].join("\n")
+    );
+    expect(parts.before).toBe("前导总述");
+    expect(parts.segments).toHaveLength(2);
+    expect(parts.segments[1]?.text).toBe("镜头2：第二段上半部分。\n\n第二段下半部分（段内空行）。");
+    expect(parts.after).toBe("写实电影画风，无配乐、无字幕。");
+  });
+
+  test("带 UTF-8 BOM 的旧 03 原件加注横幅后 BOM 保持在首字节，且拒绝孤立 04/05 与软链 projectRoot", async () => {
+    const projectRoot = await createLegacyProject();
+    await writeFile(
+      projectRoot,
+      "03_分镜脚本/镜头组-001/镜头-001.md",
+      "\uFEFF" +
+        [
+          "# 镜头 001：带 BOM 原件",
+          "",
+          "## 分镜编排",
+          "",
+          "### 分镜 1",
+          "",
+          "人物抬头看天。",
+          ""
+        ].join(NL)
+    );
+    await writeFile(
+      projectRoot,
+      "05_视频提示词/镜头组-001/镜头-001.md",
+      "\uFEFF" +
+        [
+          "# 镜头 001 视频提示词",
+          "",
+          "## 可复制提示词",
+          "",
+          FENCE + "text",
+          "镜头1：中景，人物抬头看天，微风声。",
+          FENCE,
+          ""
+        ].join(NL)
+    );
+
+    const preview = await buildMigrationPreview(projectRoot);
+    expect(preview.canApply).toBe(true);
+
+    // 符号链接根目录必须被 applyMigration 拒绝
+    const linkParent = await fs.mkdtemp(path.join(os.tmpdir(), "avw-migration-link-"));
+    tempRoots.push(linkParent);
+    const linkedRoot = path.join(linkParent, "linked-legacy");
+    await fs.symlink(projectRoot, linkedRoot, process.platform === "win32" ? "junction" : "dir");
+    await expect(applyMigration(linkedRoot, preview)).rejects.toThrow(/non-symlink directory/iu);
+
+    const applied = await applyMigration(projectRoot, preview);
+    expect(applied.ok).toBe(true);
+
+    const migratedShot = await fs.readFile(
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      "utf8"
+    );
+    expect(migratedShot).toContain("# 镜头 001：带 BOM 原件");
+
+    const keptOriginal = await fs.readFile(path.join(projectRoot, "03_分镜脚本/镜头组-001/镜头-001.md"), "utf8");
+    expect(keptOriginal.startsWith("\uFEFF> 已迁移：")).toBe(true);
+    expect(keptOriginal.slice(1)).not.toContain("\uFEFF");
+
+    const snapshot = await fs.readFile(path.join(projectRoot, "已迁移/03_分镜脚本/镜头组-001/镜头-001.md"), "utf8");
+    expect(snapshot.startsWith("\uFEFF> 已迁移：")).toBe(true);
+    expect(snapshot.slice(1)).not.toContain("\uFEFF");
+
+    // 孤立 05 视频文件（无对应旧 03 镜头文件）必须标记为 conflict 并阻断默认迁移
+    const orphanRoot = await createLegacyProject();
+    await writeFile(
+      orphanRoot,
+      "05_视频提示词/镜头组-001/镜头-009.md",
+      "# 镜头 009 视频提示词\n\n## 可复制提示词\n\n```text\n镜头1：孤立视频。\n```\n"
+    );
+    const orphanPreview = await buildMigrationPreview(orphanRoot);
+    expect(orphanPreview.canApply).toBe(false);
+    expect(orphanPreview.hasConflicts).toBe(true);
+    expect(orphanPreview.entries.every((entry) => entry.action === "conflict")).toBe(true);
   });
 });

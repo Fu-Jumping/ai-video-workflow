@@ -13,7 +13,7 @@ import { createProject } from "../src/lib/init.js";
 import { cleanInProjectObsidianView, parseCleanViewFilter } from "../src/lib/maintenance.js";
 import { legacyKeyframeNumber } from "../src/lib/migration-preview.js";
 import { validateSafeDirectoryName } from "../src/lib/name-validation.js";
-import { projectionManifestPath, renderProjectionManifest } from "../src/lib/obsidian/manifest.js";
+import { hashContent, projectionManifestPath, renderProjectionManifest } from "../src/lib/obsidian/manifest.js";
 import { readProjectConfig, setLibtvTargetOverride } from "../src/lib/project-config.js";
 import { withProjectFileLock } from "../src/lib/project-file-lock.js";
 import { lintProjectPrompts } from "../src/lib/prompt-linter.js";
@@ -304,7 +304,7 @@ describe("F1b CLI Verify, Sync & Locks Overnight Audit Regressions", () => {
         projectName: "audit-f1b-project",
         projectRoot,
         viewMode: "in-project-view",
-        files: [shot1, shot1a, shot1b].map((vaultPath) => ({ vaultPath, contentHash: "h" }))
+        files: [shot1, shot1a, shot1b].map((vaultPath) => ({ vaultPath, contentHash: hashContent(`# ${vaultPath}\n`) }))
       }),
       "utf8"
     );

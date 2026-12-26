@@ -31,6 +31,7 @@ const LOCK_REL_PATH_BY_KIND: Readonly<Record<ProjectFileLockKind, string>> = {
 export const DEFAULT_PROJECT_LOCK_TIMEOUT_MS = 10_000;
 export const DEFAULT_PROJECT_LOCK_STALE_MS = 30_000;
 export const DEFAULT_PROJECT_LOCK_HEARTBEAT_MS = 5_000;
+export const DEFAULT_PROJECT_LOCK_LIVE_PID_STALE_MS = 10 * 60_000;
 export const DEFAULT_PROJECT_LOCK_RECOVER_STALE_MS = 5_000;
 export const DEFAULT_PROJECT_LOCK_POLL_MS = 25;
 
@@ -43,6 +44,8 @@ export interface ProjectFileLockOptions {
   staleMs?: number;
   /** 锁持有期间心跳刷新 mtime 周期（毫秒，默认 5_000；<= 0 时关闭）。 */
   heartbeatMs?: number;
+  /** 不带 heartbeatMs 的旧格式活 PID 锁最长容忍陈旧时长（毫秒，默认 10 分钟；用于防止 PID 复用永久死锁同时兼容长耗时旧锁）。 */
+  livePidStaleMs?: number;
   /** 争锁轮询间隔（毫秒，默认 25）。 */
   pollMs?: number;
   /** 测试注入用进程存活探测函数。 */
@@ -219,6 +222,7 @@ async function inspectLockStale(
   lockPath: string,
   staleMs: number,
   heartbeatMs: number,
+  livePidStaleMs: number,
   isPidAlive: (pid: number) => boolean
 ): Promise<"missing" | "alive" | "stale"> {
   let stat;
@@ -248,6 +252,7 @@ async function inspectLockStale(
       pid?: unknown;
       host?: unknown;
       hostname?: unknown;
+      heartbeatMs?: unknown;
       createdAt?: unknown;
     };
     const holderHost =
@@ -261,7 +266,18 @@ async function inspectLockStale(
       if (!isPidAlive(parsed.pid)) {
         return "stale";
       }
-      // 同一宿主机上锁持有进程仍然存活：绝不因运行时间超过 30 秒而误抢活锁（守护 A1-07）
+      // 带 heartbeatMs 的新锁由持锁进程定时刷新 mtime：若远超心跳周期与 staleMs 仍未刷新，说明原进程已崩溃且 PID 被系统复用。
+      if (typeof parsed.heartbeatMs === "number" && parsed.heartbeatMs > 0) {
+        const heartbeatStaleCap = Math.max(staleMs, parsed.heartbeatMs * 6);
+        if (ageMs > heartbeatStaleCap) {
+          return "stale";
+        }
+        return "alive";
+      }
+      // 不含 heartbeatMs 的旧格式活 PID 锁（守护 A1-07 120s 活锁不被误抢）：仅在超过 livePidStaleMs（默认 10 分钟）后才回收，杜绝永久死锁。
+      if (livePidStaleMs > 0 && ageMs > livePidStaleMs) {
+        return "stale";
+      }
       return "alive";
     }
     if (ageMs > staleMs) {
@@ -284,9 +300,10 @@ async function tryRecoverStaleLock(
   lockPath: string,
   staleMs: number,
   heartbeatMs: number,
+  livePidStaleMs: number,
   isPidAlive: (pid: number) => boolean
 ): Promise<boolean> {
-  const initialState = await inspectLockStale(lockPath, staleMs, heartbeatMs, isPidAlive);
+  const initialState = await inspectLockStale(lockPath, staleMs, heartbeatMs, livePidStaleMs, isPidAlive);
   if (initialState === "missing") {
     return true;
   }
@@ -321,6 +338,9 @@ async function tryRecoverStaleLock(
       process.platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
     if (code === "EEXIST" || isWinTransient) {
       const recStat = await fsp.lstat(recoverLockPath).catch(() => null);
+      if (recStat && (recStat.isSymbolicLink() || !recStat.isFile())) {
+        throw new Error(`项目文件恢复锁路径异常（符号链接或非文件）：${recoverLockPath}`);
+      }
       if (
         recStat &&
         recStat.isFile() &&
@@ -413,7 +433,7 @@ async function tryRecoverStaleLock(
   }
 
   try {
-    const confirmedState = await inspectLockStale(lockPath, staleMs, heartbeatMs, isPidAlive);
+    const confirmedState = await inspectLockStale(lockPath, staleMs, heartbeatMs, livePidStaleMs, isPidAlive);
     if (confirmedState === "missing") {
       return true;
     }
@@ -516,6 +536,7 @@ export async function withProjectFileLock<T>(
   const timeoutMs = options.timeoutMs ?? DEFAULT_PROJECT_LOCK_TIMEOUT_MS;
   const staleMs = options.staleMs ?? DEFAULT_PROJECT_LOCK_STALE_MS;
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_PROJECT_LOCK_HEARTBEAT_MS;
+  const livePidStaleMs = options.livePidStaleMs ?? DEFAULT_PROJECT_LOCK_LIVE_PID_STALE_MS;
   const pollMs = options.pollMs ?? DEFAULT_PROJECT_LOCK_POLL_MS;
   const isPidAlive = options.isPidAlive ?? defaultIsPidAlive;
   const queueKey = `${key}#L${level}`;
@@ -561,6 +582,7 @@ export async function withProjectFileLock<T>(
             token,
             level,
             kind,
+            heartbeatMs,
             createdAt: new Date().toISOString()
           });
           await handle.writeFile(payload, "utf8");
@@ -600,7 +622,7 @@ export async function withProjectFileLock<T>(
             throw error;
           }
           if (code === "EEXIST") {
-            const recovered = await tryRecoverStaleLock(lockPath, staleMs, heartbeatMs, isPidAlive);
+            const recovered = await tryRecoverStaleLock(lockPath, staleMs, heartbeatMs, livePidStaleMs, isPidAlive);
             if (recovered) {
               continue;
             }

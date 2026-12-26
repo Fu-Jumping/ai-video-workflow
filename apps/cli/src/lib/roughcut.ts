@@ -1,8 +1,9 @@
 import fs from "fs-extra";
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
 import { STEP_DIR_BY_NUMBER } from "./constants.js";
-import { assertNoSymlinkInsideRoot, compareCodePoints, isStrictlyInsidePath } from "./fs-utils.js";
+import { assertNoSymlinkInsideRoot, compareCodePoints, isStrictlyInsidePath, writeTextAtomic } from "./fs-utils.js";
 import {
   buildContentTree,
   getContentBlockBody,
@@ -69,8 +70,12 @@ export interface RoughCutRow {
    * 文件优先按候选冻结目录（新项目为 05_视频生成/<场>/<组>/<镜>/）定位，旧记录回退到 outputs/video/<记录对象编号>/。
    */
   videoIdentity: MediaIdentity | null;
-  /** 选用状态：accepted=已审可用；unreviewed=未审试用；missing=缺素材（含已审不可用）。 */
+  /** 选用状态：accepted=已审可用；unreviewed=未审试用；missing=缺素材（含已审不可用/未下载/已清理/文件缺失）。 */
   availability: "accepted" | "unreviewed" | "missing";
+  /** 缺素材细分原因（运行时携带，不破坏向后兼容）。 */
+  missingReason?: "no-record" | "rejected" | "not-selected-accepted" | "not-downloaded" | "pruned" | "file-missing";
+  /** 当记录已标记 downloaded 但本地物理文件缺失时保留原选用文件名，供 check/pack/draft 精准诊断。 */
+  expectedVideoFile?: string;
   /** 探测到的视频时长（秒）；未知为 undefined。 */
   durationSeconds: number | undefined;
   /** 成片起止（秒；按当前成片顺序累计，缺素材段不计长）。 */
@@ -123,37 +128,51 @@ export async function buildRoughCutRows(projectRoot: string): Promise<{ rows: Ro
   for (const shot of orderedShots(tree)) {
     const current = currentVideoForShot(records, shot);
     let availability: RoughCutRow["availability"] = "missing";
+    let missingReason: RoughCutRow["missingReason"];
     let videoFile: string | null = null;
+    let expectedVideoFile: string | undefined;
     // 取径与素材记录自检同源：按记录身份（如 镜头-001）拼目录，并优先使用冻结目录 candidate.mediaDir。
     let videoIdentity: MediaIdentity | null = null;
     let durationSeconds: number | undefined;
     if (current === null) {
-      // 无素材记录或无候选：缺素材。
-    } else if (current.accepted) {
-      availability = "accepted";
-      videoFile = current.file;
-      videoIdentity = current.record.identity;
+      missingReason = "no-record";
     } else {
       const currentCandidate = primaryMediaCandidate(current.record)!;
       if (currentCandidate.reviewStatus === "rejected") {
         // 当前选用已审不可用：算缺素材。
-      } else if (current.record.candidates.some((candidate) => candidate.reviewStatus === "accepted")) {
+        missingReason = "rejected";
+      } else if (!current.accepted && current.record.candidates.some((candidate) => candidate.reviewStatus === "accepted")) {
         // 有已审候选但当前选用的不是它：提示换选，不当「未审试用」。
-        availability = "missing";
+        missingReason = "not-selected-accepted";
+      } else if (currentCandidate.downloadStatus === "pruned") {
+        // 本地已清理的候选不再视为可用本地视频。
+        missingReason = "pruned";
+      } else if (currentCandidate.downloadStatus !== "downloaded") {
+        // 仅平台已生成（如 mark-generated）或未下载的候选不能标为本地可用。
+        missingReason = "not-downloaded";
       } else {
-        // 当前选用未审：用户要求试用时可见，标注不改审核状态。
-        availability = "unreviewed";
-        videoFile = current.file;
-        videoIdentity = current.record.identity;
-      }
-    }
-    if (videoFile !== null && videoIdentity !== null && current !== null) {
-      const currentCandidate = primaryMediaCandidate(current.record);
-      const absPath = currentCandidate
-        ? await resolveMediaFilePath(projectRoot, videoIdentity, currentCandidate, current.record.candidates)
-        : path.join(projectRoot, mediaOutputDirectory(videoIdentity), videoFile);
-      if (absPath) {
-        durationSeconds = mediaDurationSeconds(absPath);
+        const candidateIdentity = current.record.identity;
+        const absPath = await resolveMediaFilePath(projectRoot, candidateIdentity, currentCandidate, current.record.candidates);
+        let filePresent = false;
+        if (absPath) {
+          try {
+            const stat = await fs.stat(absPath);
+            filePresent = stat.isFile();
+          } catch {
+            filePresent = false;
+          }
+        }
+        if (!filePresent) {
+          availability = "missing";
+          missingReason = "file-missing";
+          expectedVideoFile = current.file;
+          videoIdentity = candidateIdentity;
+        } else {
+          availability = current.accepted ? "accepted" : "unreviewed";
+          videoFile = current.file;
+          videoIdentity = candidateIdentity;
+          durationSeconds = mediaDurationSeconds(absPath!);
+        }
       }
     }
     rows.push({
@@ -164,6 +183,8 @@ export async function buildRoughCutRows(projectRoot: string): Promise<{ rows: Ro
       videoFile,
       videoIdentity,
       availability,
+      ...(missingReason !== undefined ? { missingReason } : {}),
+      ...(expectedVideoFile !== undefined ? { expectedVideoFile } : {}),
       durationSeconds,
       startSeconds: undefined,
       endSeconds: undefined
@@ -217,12 +238,20 @@ function accumulateTimeline(rows: RoughCutRow[]): void {
 }
 
 function renderRow(row: RoughCutRow): string {
+  const missingStatus =
+    row.missingReason === "not-downloaded"
+      ? "❌ 缺素材（未下载）"
+      : row.missingReason === "pruned"
+        ? "❌ 缺素材（已清理）"
+        : row.missingReason === "file-missing"
+          ? "❌ 缺素材（文件缺失）"
+          : "❌ 缺素材";
   const status =
     row.availability === "accepted"
       ? "✅ 可用"
       : row.availability === "unreviewed"
         ? "⚠️ 未审试用（不改审核状态）"
-        : "❌ 缺素材";
+        : missingStatus;
   const version = row.videoFile ?? "—";
   const duration = row.durationSeconds !== undefined ? row.durationSeconds.toFixed(1) + " 秒" : row.videoFile !== null ? "未知" : "—";
   const timeline = row.startSeconds !== undefined && row.endSeconds !== undefined ? formatClock(row.startSeconds) + " – " + formatClock(row.endSeconds) : "—";
@@ -277,7 +306,15 @@ async function entryExists(targetPath: string): Promise<boolean> {
 
 async function readRoughCutTableState(projectRoot: string): Promise<RoughCutTableState> {
   const absPath = path.join(projectRoot, ROUGH_CUT_PLAN_FILE);
-  if (!(await fs.pathExists(absPath))) return { status: "missing" };
+  await assertNoSymlinkInsideRoot(projectRoot, absPath, "粗剪顺序表");
+  const stat = await fs.lstat(absPath).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (stat === null) return { status: "missing" };
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new CliUserError("粗剪顺序表不是普通非符号链接文件，已拒绝读取：" + ROUGH_CUT_PLAN_FILE);
+  }
   const raw = await fs.readFile(absPath, "utf8");
   const parsedBlocks = parseContentBlocks(raw, ROUGH_CUT_PLAN_FILE);
   if (parsedBlocks.issues.length > 0) return { status: "corrupt", raw };
@@ -345,6 +382,7 @@ export async function refreshRoughCutPlan(projectRoot: string): Promise<RoughCut
   accumulateTimeline(ordered);
 
   const absPath = path.join(projectRoot, ROUGH_CUT_PLAN_FILE);
+  await assertNoSymlinkInsideRoot(projectRoot, absPath, "粗剪顺序表");
   if (existing !== null) {
     const replaced = replaceContentBlockBody(existing.raw, TABLE_BLOCK_NAME, tableBody(ordered), "auto");
     if (replaced === null) {
@@ -362,11 +400,11 @@ export async function refreshRoughCutPlan(projectRoot: string): Promise<RoughCut
       });
       return { ok: false, mode: resolution.mode, rows: [], issues };
     }
-    await fs.outputFile(absPath, replaced, "utf8");
+    await writeTextAtomic(absPath, replaced);
     return { ok: issues.length === 0, mode: resolution.mode, rows: ordered, issues };
   }
   const document = renderPlanDocument(ordered);
-  await fs.outputFile(absPath, document, "utf8");
+  await writeTextAtomic(absPath, document);
   return { ok: issues.length === 0, mode: resolution.mode, rows: ordered, issues };
 }
 
@@ -443,10 +481,17 @@ export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPl
     });
   }
   // 选用版本与素材记录比对：不同说明素材记录已变（换选/新版本），顺序表需要刷新。
+  // 若记录仍指向同一已下载文件名但本地物理文件被删除（missingReason === "file-missing"），
+  // 保留该文件名供下游 exportMediaPack / buildDraftPlan 报精准缺文件错误，而非误报「选用版本已变」。
   const byKey = new Map(rows.map((row) => [row.shotKey, row]));
+  const vanishedFileByShot = new Map<string, string>();
   for (const [shotKey, file] of existing.files) {
     const current = byKey.get(shotKey);
     if (!current) continue;
+    if (current.missingReason === "file-missing" && file !== null && current.expectedVideoFile === file) {
+      vanishedFileByShot.set(shotKey, file);
+      continue;
+    }
     if ((current.videoFile ?? null) !== file) {
       issues.push({
         code: "roughcut-plan-mismatch",
@@ -459,7 +504,14 @@ export async function checkRoughCutPlan(projectRoot: string): Promise<RoughCutPl
   }
   // 以表内顺序重排并累计起止，作为校验时的展示数据返回。
   const orderedRows = rows
-    .map((row) => ({ ...row, cutOrder: existing.cutOrders.get(row.shotKey) ?? Number.MAX_SAFE_INTEGER }))
+    .map((row) => {
+      const vanishedFile = vanishedFileByShot.get(row.shotKey);
+      return {
+        ...row,
+        ...(vanishedFile !== undefined ? { videoFile: vanishedFile } : {}),
+        cutOrder: existing.cutOrders.get(row.shotKey) ?? Number.MAX_SAFE_INTEGER
+      };
+    })
     .sort((left, right) => left.cutOrder - right.cutOrder)
     .map((row, index) => ({ ...row, cutOrder: index + 1 }));
   accumulateTimeline(orderedRows);

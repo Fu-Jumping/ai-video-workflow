@@ -12,13 +12,14 @@ import {
 } from "./content-assemble.js";
 import { storyboardIdFromFileName } from "./content-tree.js";
 import { checkProjectFreshness } from "./doctor.js";
-import { assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
+import { assertExistingNonSymlinkDirectory, assertNoSymlinkInsideRoot, compareCodePoints } from "./fs-utils.js";
 import { readProjectConfig } from "./project-config.js";
 import { PROJECT_REVIEW_LOCK_REL_PATH, withProjectFileLock } from "./project-file-lock.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
 import {
   assertSafeAnnotationWriteTargetsUnlocked,
   commitReviewAnnotationsUnlocked,
+  normalizeAnnotationIds,
   planResolveAnnotationsForPushUnlocked,
   reopenAnnotationsForRevertedBatch,
   REVISION_ANNOTATION_REL_PATH
@@ -945,9 +946,27 @@ function queueBatchAbsPath(projectRoot: string, batchId: string): string {
   return path.join(queueDirAbsPath(projectRoot), `${batchId}.json`);
 }
 
+async function resolveReadableProjectRoot(projectRoot: string): Promise<string | null> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const rootStat = await fsp.stat(resolvedRoot).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (!rootStat || !rootStat.isDirectory()) {
+    return null;
+  }
+  return fsp.realpath(resolvedRoot);
+}
+
 async function readManifestIfExists(projectRoot: string): Promise<ReviewBaselineManifest | null> {
-  const manifestPath = baselineManifestAbsPath(projectRoot);
-  await assertNoSymlinkInsideRoot(projectRoot, manifestPath, "审核基线 manifest.json");
+  const realRoot = await resolveReadableProjectRoot(projectRoot);
+  if (!realRoot) {
+    return null;
+  }
+  const manifestPath = baselineManifestAbsPath(realRoot);
+  await assertNoSymlinkInsideRoot(realRoot, manifestPath, "审核基线 manifest.json");
   const stat = await fs.lstat(manifestPath).catch((err: unknown) => {
     if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
     throw err;
@@ -1516,6 +1535,43 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
     throw new ReviewQueueError("review-invalid-argument", 400, "推审批次摘要（summary）不能为空或全空白。");
   }
   const projectRoot = path.resolve(options.projectRoot);
+  try {
+    await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+    const configPath = path.join(projectRoot, "project.config.yaml");
+    await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
+    const configStat = await fsp.lstat(configPath).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+        return null;
+      }
+      throw error;
+    });
+    if (!configStat || configStat.isSymbolicLink() || !configStat.isFile()) {
+      throw new ReviewQueueError(
+        "review-invalid-argument",
+        400,
+        `目标目录缺少有效的 project.config.yaml，已拒绝写入审阅队列：${projectRoot}`
+      );
+    }
+  } catch (error) {
+    if (error instanceof ReviewQueueError) {
+      throw error;
+    }
+    throw new ReviewQueueError(
+      "review-invalid-argument",
+      400,
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+  const configRead = await readProjectConfig(projectRoot);
+  if (!configRead.config || configRead.issues.length > 0) {
+    const detail = configRead.issues[0]?.message ?? "project.config.yaml 无效或已损坏";
+    throw new ReviewQueueError(
+      "review-invalid-argument",
+      400,
+      `项目配置无效（${detail}），已拒绝写入审阅队列。`
+    );
+  }
+
   const initRes = await withReviewFileLock(projectRoot, { createAvwIfMissing: true }, () =>
     initOrReadReviewBaselineUnlocked(projectRoot)
   );
@@ -1537,9 +1593,31 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
     const batchId = generateBatchId();
     const explicitGroupNote = options.groupNote?.trim();
 
-    const annotationPlan = hasResolves
-      ? await planResolveAnnotationsForPushUnlocked(projectRoot, batchId, options.resolves!, now)
-      : null;
+    const canResolveAnnotations = files.length > 0 && !initRes.initialized;
+    let annotationPlan: Awaited<ReturnType<typeof planResolveAnnotationsForPushUnlocked>> | null = null;
+    if (hasResolves) {
+      if (canResolveAnnotations) {
+        annotationPlan = await planResolveAnnotationsForPushUnlocked(projectRoot, batchId, options.resolves!, now);
+      } else {
+        const { validIds, invalidIds } = normalizeAnnotationIds(options.resolves!);
+        const warnings: string[] = [];
+        for (const bad of invalidIds) {
+          warnings.push(`返修工单编号「${bad}」格式无效（应为 ANN-001 格式），已跳过。`);
+        }
+        if (validIds.length > 0) {
+          warnings.push(
+            initRes.initialized
+              ? `本次为首次自动初始化审阅基线，未包含此前正式文稿差异，已跳过自动核销返修工单（${validIds.join("、")}），这些工单将保持未解决（open）状态。`
+              : `本次推审未检测到任何正式文稿差异（0 个改动文件），已跳过自动核销返修工单（${validIds.join("、")}），这些工单将保持未解决（open）状态。`
+          );
+        }
+        annotationPlan = {
+          resolvedAnnotationIds: [],
+          warnings,
+          nextData: null
+        };
+      }
+    }
 
     const batch: ExternalReviewBatch = {
       schemaVersion: 1,
@@ -1615,7 +1693,24 @@ export async function pushReviewBatch(options: PushReviewBatchOptions): Promise<
 }
 
 async function listExternalReviewBatchesUnlocked(projectRoot: string): Promise<ExternalReviewBatch[]> {
-  const dir = queueDirAbsPath(projectRoot);
+  const realRoot = await resolveReadableProjectRoot(projectRoot);
+  if (!realRoot) {
+    return [];
+  }
+  const dir = queueDirAbsPath(realRoot);
+  const dirStat = await fs.lstat(dir).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (dirStat === null) {
+    return [];
+  }
+  await assertNoSymlinkInsideRoot(realRoot, dir, "审核队列目录");
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return [];
+  }
   let entries: fs.Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });

@@ -1,6 +1,10 @@
 import type { ObsidianGeneratedFile, ObsidianSourceFile } from "./types.js";
 import { wikiLinkTargetForVaultPath, workflowVaultPath } from "./markdown.js";
-import { shotReviewCanvasPath } from "./canvas.js";
+import {
+  isShotKeyframesSkippedByOverride,
+  resolveEffectiveKeyframeIdsForSourceFile,
+  shotReviewCanvasPath
+} from "./canvas.js";
 import {
   contentScenePagePath,
   contentStoryboardPagePath,
@@ -49,6 +53,7 @@ import { deviationScopeMatches, type DeviationsReadResult } from "../deviations.
 import { formatReferenceAssets } from "../reference-assets.js";
 import type { ReferenceAssetToken } from "../reference-assets.js";
 import type { Ide, KeyframeMode, WorkflowDeviation, WorkflowShotMode } from "../types.js";
+import type { ShotOverridesForAssemble } from "../content-assemble.js";
 import type { LibTvState } from "../libtv/types.js";
 import {
   candidateMediaDirectory,
@@ -69,8 +74,9 @@ import {
   type HumanReviewState
 } from "../media-human-state.js";
 import {
-  mediaCandidateKey,
   recordHumanReviewState,
+  resolveCandidateAsset,
+  resolveCandidateHumanState,
   type MediaReviewDisplay
 } from "./media-viewer.js";
 
@@ -349,7 +355,8 @@ function renderShotHandoffEntry(
   allSourceFiles: ObsidianSourceFile[],
   isContentTreeMode = true,
   keyframeMode: KeyframeMode = "all",
-  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): string {
   const storyboardSourcePath = sourcePathForKind(shotFiles, "storyboard");
   const imagePromptFiles = filesForKind(shotFiles, "image-prompt");
@@ -365,19 +372,20 @@ function renderShotHandoffEntry(
       )
     : new Set<string>();
   const shotHasContentTree = contentPathsForShot.size > 0;
+  const shotSkippedByOverride = isShotKeyframesSkippedByOverride(shotOverrides, shotId);
   const declaredKeyframeIds = [
     ...new Set(
       allSourceFiles
         .filter((file) => file.shotId === shotId || contentPathsForShot.has(file.sourcePath))
-        .flatMap((file) => {
-          const ids = file.keyframeIds ?? [];
-          if (keyframeMode !== "skip") {
-            return ids;
-          }
-          // D63: keyframeMode="skip" 时空声明关键帧视为已跳过；仅保留确有提示词正文的回填关键帧。
-          const prompted = promptedKeyframeIdsBySourcePath?.get(file.sourcePath);
-          return prompted ? ids.filter((id) => prompted.has(id)) : [];
-        })
+        .flatMap((file) =>
+          resolveEffectiveKeyframeIdsForSourceFile(
+            file,
+            shotId,
+            keyframeMode,
+            promptedKeyframeIdsBySourcePath,
+            shotOverrides
+          )
+        )
     )
   ].sort();
   const shotHasDeclaredKeyframes = declaredKeyframeIds.length > 0;
@@ -385,7 +393,9 @@ function renderShotHandoffEntry(
     ? sourcePathsForKind(shotFiles, "image-prompt")
     : shotHasDeclaredKeyframes
       ? `\`${STEP4_PROMPT_SHEET_REL_PATH}\`（只读总单；改内容请编辑上述分镜源文件）`
-      : "无独立关键帧";
+      : shotSkippedByOverride || keyframeMode === "skip"
+        ? "已跳过"
+        : "无独立关键帧";
   const step5Text = videoPromptFile
     ? `\`${videoPromptFile.sourcePath}\``
     : shotHasContentTree
@@ -465,7 +475,7 @@ function shotMediaRecords(shotId: string, display?: MediaReviewDisplay): { keyfr
 }
 
 function mediaRecordRelativePath(record: MediaRecord, candidate: MediaCandidateRecord, display: MediaReviewDisplay): string {
-  const asset = display.assetsByCandidate.get(mediaCandidateKey(record.identity, candidate.fileName));
+  const asset = resolveCandidateAsset(record, candidate, display);
   if (asset?.relativePath) {
     return asset.relativePath;
   }
@@ -486,7 +496,7 @@ function candidateHumanState(
   candidate: MediaCandidateRecord,
   display: MediaReviewDisplay
 ): HumanReviewState {
-  return display.humanStates.get(mediaCandidateKey(record.identity, candidate.fileName)) ?? "not-ready";
+  return resolveCandidateHumanState(record, candidate, display.humanStates);
 }
 
 /** 镜头汇总：只看每条素材的主候选；没有主候选就记一条「还没准备好」。 */
@@ -519,7 +529,7 @@ function renderMediaRecordBlock(record: MediaRecord, display: MediaReviewDisplay
   );
   lines.push("- 素材审阅页：[[" + pageTarget + "|打开素材审阅页（全部候选版本）]]");
   if (primary) {
-    const asset = display.assetsByCandidate.get(mediaCandidateKey(record.identity, primary.fileName));
+    const asset = resolveCandidateAsset(record, primary, display);
     if (asset?.exists) {
       const seconds = record.identity.category === "video" ? mediaTimecodeSeconds(primary.timecode) : undefined;
       lines.push("", "![[" + asset.embedTarget + (seconds !== undefined ? "#t=" + String(seconds) : "") + "]]");
@@ -583,7 +593,8 @@ function renderShotHub(
   mediaDisplay?: MediaReviewDisplay,
   keyframeMode: KeyframeMode = "all",
   isContentTreeMode = true,
-  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): ObsidianGeneratedFile {
   const sourcePath = shotFiles.find((file) => file.sourceKind === "storyboard")?.sourcePath ?? shotFiles[0]?.sourcePath;
   const sourcePathLine = sourcePath ? `${obsidianProperties.sourcePath}: ${sourcePath}\n` : "";
@@ -622,27 +633,30 @@ function renderShotHub(
       )
     : new Set<string>();
   const shotHasContentTree = contentPathsForShot.size > 0;
+  const shotSkippedByOverride = isShotKeyframesSkippedByOverride(shotOverrides, shotId);
   const declaredKeyframeIds = [
     ...new Set(
       allSourceFiles
         .filter((file) => file.shotId === shotId || contentPathsForShot.has(file.sourcePath))
-        .flatMap((file) => {
-          const ids = file.keyframeIds ?? [];
-          if (keyframeMode !== "skip") {
-            return ids;
-          }
-          // D63: keyframeMode="skip" 时空声明关键帧视为已跳过；仅保留确有提示词正文的回填关键帧。
-          const prompted = promptedKeyframeIdsBySourcePath?.get(file.sourcePath);
-          return prompted ? ids.filter((id) => prompted.has(id)) : [];
-        })
+        .flatMap((file) =>
+          resolveEffectiveKeyframeIdsForSourceFile(
+            file,
+            shotId,
+            keyframeMode,
+            promptedKeyframeIdsBySourcePath,
+            shotOverrides
+          )
+        )
     )
   ].sort();
   const shotHasDeclaredKeyframes = declaredKeyframeIds.length > 0;
   const imagePromptFiles = filesForKind(shotFiles, "image-prompt");
   const noKeyframeExpected =
     keyframeMode === "skip" ||
+    shotSkippedByOverride ||
     (!shotHasDeclaredKeyframes && (shotHasContentTree || keyframeMode === "on_demand"));
-  const emptyKeyframeLabel = keyframeMode === "skip" ? "已跳过" : noKeyframeExpected ? "无独立关键帧" : "缺失";
+  const emptyKeyframeLabel =
+    keyframeMode === "skip" || shotSkippedByOverride ? "已跳过" : noKeyframeExpected ? "无独立关键帧" : "缺失";
   // 旧格式项目（没有内容树、没有素材记录）不追加任何媒体行，页面保持原样。
   const showShotMedia = mediaDisplay !== undefined && (hasShotMediaRecords || shotHasContentTree);
   const shotHumanReviewLine = showShotMedia
@@ -781,7 +795,8 @@ function renderAgentHandoffPage(
   isContentTreeMode = true,
   ide: Ide = "codex",
   keyframeMode: KeyframeMode = "all",
-  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): ObsidianGeneratedFile {
   const shotHandoffEntries = shotIds.length > 0
     ? shotIds
@@ -793,7 +808,8 @@ function renderAgentHandoffPage(
             sourceFiles,
             isContentTreeMode,
             keyframeMode,
-            promptedKeyframeIdsBySourcePath
+            promptedKeyframeIdsBySourcePath,
+            shotOverrides
           )
         )
         .join("\n\n")
@@ -1078,10 +1094,6 @@ ${groupSections.join("\n\n") || "- 尚未发现镜头组。"}
   };
 }
 
-function storyboardKeyframeIds(storyboardFile: ObsidianSourceFile | undefined): string[] {
-  return storyboardFile?.keyframeIds ?? [];
-}
-
 function renderStoryboardFrame(
   shotId: string,
   keyframeId: string,
@@ -1104,10 +1116,22 @@ function renderStoryboardFrame(
 function renderStoryboardFrames(
   shotId: string,
   storyboardFile: ObsidianSourceFile | undefined,
-  mediaDisplay?: MediaReviewDisplay
+  mediaDisplay?: MediaReviewDisplay,
+  keyframeMode: KeyframeMode = "all",
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): string {
-  const keyframeIds = storyboardKeyframeIds(storyboardFile);
+  const keyframeIds = resolveEffectiveKeyframeIdsForSourceFile(
+    storyboardFile,
+    shotId,
+    keyframeMode,
+    promptedKeyframeIdsBySourcePath,
+    shotOverrides
+  );
   if (keyframeIds.length === 0) {
+    if (isShotKeyframesSkippedByOverride(shotOverrides, shotId) || keyframeMode === "skip") {
+      return "- 本段关键帧已跳过。";
+    }
     return "- 本段没有独立关键帧。";
   }
   return keyframeIds.map((keyframeId) => renderStoryboardFrame(shotId, keyframeId, mediaDisplay)).join("\n\n");
@@ -1126,9 +1150,19 @@ function renderStoryboardPrompts(
   shotId: string,
   sourceFiles: ObsidianSourceFile[],
   storyboardFile?: ObsidianSourceFile,
-  keyframeMode: KeyframeMode = "all"
+  keyframeMode: KeyframeMode = "all",
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): string {
-  const keyframeLabels = storyboardKeyframeIds(storyboardFile).map((keyframeId) => keyframeId.replace(/^keyframe-/u, ""));
+  const effectiveKeyframeIds = resolveEffectiveKeyframeIdsForSourceFile(
+    storyboardFile,
+    shotId,
+    keyframeMode,
+    promptedKeyframeIdsBySourcePath,
+    shotOverrides
+  );
+  const keyframeLabels = effectiveKeyframeIds.map((keyframeId) => keyframeId.replace(/^keyframe-/u, ""));
+  const shotSkippedByOverride = isShotKeyframesSkippedByOverride(shotOverrides, shotId);
   const step4Files = sourceFiles.filter(
     (file) =>
       file.sourceKind === "image-prompt" &&
@@ -1142,7 +1176,7 @@ function renderStoryboardPrompts(
     step4Files.length > 0
       ? step4Files.map((file) => "- Step 4 图片提示词：" + storyboardPromptLink(file)).join("\n")
       : keyframeLabels.length === 0
-        ? "- 图片发片提示词：" + (keyframeMode === "skip" ? "已跳过" : "无独立关键帧")
+        ? "- 图片发片提示词：" + (keyframeMode === "skip" || shotSkippedByOverride ? "已跳过" : "无独立关键帧")
         : step4Sheet
           ? keyframeLabels
               .map((label) => "- 图片发片提示词总单（只读总单）：" + storyboardPromptLink(step4Sheet, `${shotId}-keyframe-${label}`))
@@ -1167,7 +1201,9 @@ function renderContentStoryboardPage(
   storyboardId: string,
   sourceFiles: ObsidianSourceFile[],
   mediaDisplay?: MediaReviewDisplay,
-  keyframeMode: KeyframeMode = "all"
+  keyframeMode: KeyframeMode = "all",
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): ObsidianGeneratedFile {
   const entries = contentTreeEntries(sourceFiles).filter((entry) => entry.shotId === shotId);
   const storyboard = entries.find((entry) => entry.storyboardId === storyboardId);
@@ -1185,11 +1221,11 @@ function renderContentStoryboardPage(
 
 ## 2. 本段画面
 
-${renderStoryboardFrames(shotId, storyboardFile, mediaDisplay)}
+${renderStoryboardFrames(shotId, storyboardFile, mediaDisplay, keyframeMode, promptedKeyframeIdsBySourcePath, shotOverrides)}
 
 ## 3. 本段提示词
 
-${renderStoryboardPrompts(shotId, sourceFiles, storyboardFile, keyframeMode)}
+${renderStoryboardPrompts(shotId, sourceFiles, storyboardFile, keyframeMode, promptedKeyframeIdsBySourcePath, shotOverrides)}
 
 ## 4. 本段正文
 
@@ -1201,7 +1237,9 @@ ${storyboardFile ? `![[${wikiLinkTargetForVaultPath(workflowVaultPath(storyboard
 function contentTreeFiles(
   sourceFiles: ObsidianSourceFile[],
   mediaDisplay?: MediaReviewDisplay,
-  keyframeMode: KeyframeMode = "all"
+  keyframeMode: KeyframeMode = "all",
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): ObsidianGeneratedFile[] {
   const index = renderContentTreeIndex(sourceFiles);
   if (!index) {
@@ -1221,7 +1259,15 @@ function contentTreeFiles(
     ...sceneIds.map((sceneId) => renderContentScenePage(sceneId, sourceFiles)),
     ...storyboardKeys.map((key) => {
       const [shotId, storyboardId] = key.split("/");
-      return renderContentStoryboardPage(shotId ?? "", storyboardId ?? "", sourceFiles, mediaDisplay, keyframeMode);
+      return renderContentStoryboardPage(
+        shotId ?? "",
+        storyboardId ?? "",
+        sourceFiles,
+        mediaDisplay,
+        keyframeMode,
+        promptedKeyframeIdsBySourcePath,
+        shotOverrides
+      );
     })
   ];
 }
@@ -1242,7 +1288,8 @@ export function renderDashboardFiles(
   keyframeMode: KeyframeMode = "all",
   isContentTreeMode = true,
   ide: Ide = "codex",
-  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>
+  promptedKeyframeIdsBySourcePath?: ReadonlyMap<string, ReadonlySet<string>>,
+  shotOverrides?: ShotOverridesForAssemble | null
 ): ObsidianGeneratedFile[] {
   const shotIds = uniqueShotIds(sourceFiles);
   const shotGroupIds = uniqueShotGroupIds(sourceFiles);
@@ -1442,7 +1489,8 @@ tags:
       isContentTreeMode,
       ide,
       keyframeMode,
-      promptedKeyframeIdsBySourcePath
+      promptedKeyframeIdsBySourcePath,
+      shotOverrides
     ),
     ...shotGroupIds.map((groupId) => renderShotGroupHub(groupId, sourceFiles)),
     ...shotIds.map((shotId) =>
@@ -1456,10 +1504,13 @@ tags:
         mediaDisplay,
         keyframeMode,
         isContentTreeMode,
-        promptedKeyframeIdsBySourcePath
+        promptedKeyframeIdsBySourcePath,
+        shotOverrides
       )
     ),
-    ...(isContentTreeMode ? contentTreeFiles(sourceFiles, mediaDisplay, keyframeMode) : [])
+    ...(isContentTreeMode
+      ? contentTreeFiles(sourceFiles, mediaDisplay, keyframeMode, promptedKeyframeIdsBySourcePath, shotOverrides)
+      : [])
   ];
   if (includePluginRecipes) {
     files.push(renderCommunityPluginRecipes());

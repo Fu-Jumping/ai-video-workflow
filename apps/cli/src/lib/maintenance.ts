@@ -4,10 +4,11 @@ import path from "node:path";
 import { CliUserError } from "./cli-errors.js";
 import { STEP_DIR_BY_NUMBER } from "./constants.js";
 import { assertNoSymlinkInsideRoot, compareCodePoints, isSameOrInsidePath, writeTextAtomic } from "./fs-utils.js";
+import { defaultNotesIndexContent } from "./obsidian/dashboard.js";
 import { exportObsidianVault } from "./obsidian/export.js";
-import { projectionManifestPath, readProjectionManifest, renderProjectionManifest } from "./obsidian/manifest.js";
+import { hashContent, projectionManifestPath, readProjectionManifest, renderProjectionManifest } from "./obsidian/manifest.js";
 import { frontmatterValue } from "./obsidian/properties.js";
-import { shotLookupDirectory, stageReviewPath, userNotesDirectory } from "./obsidian/routes.js";
+import { notesIndexPath, shotLookupDirectory, stageReviewPath, userNotesDirectory } from "./obsidian/routes.js";
 import type { ObsidianExportResult, ObsidianProjectionManifest, ObsidianProjectionManifestEntry } from "./obsidian/types.js";
 import { readWorkflowProjectConfig } from "./project-root.js";
 import { syncProject } from "./sync.js";
@@ -17,7 +18,7 @@ import { resolveInProjectObsidianView } from "./view-layer.js";
 
 export type CleanViewKind = "workflow-notes" | "shot-pages" | "canvas" | "base" | "dashboard" | "obsidian-ui";
 type CleanViewSummaryKind = CleanViewKind | "manifest" | "other";
-export type CleanViewOperationStatus = "would-remove" | "removed" | "missing";
+export type CleanViewOperationStatus = "would-remove" | "removed" | "missing" | "skipped-user-modified";
 
 export interface CleanViewPropertyFilter {
   key: string;
@@ -287,6 +288,10 @@ async function listFiles(root: string, current = root): Promise<string[]> {
   return files.sort(compareCodePoints);
 }
 
+function normalizeTemplateText(text: string): string {
+  return text.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").trim();
+}
+
 async function containsGitDirectory(root: string): Promise<boolean> {
   if (!(await fs.pathExists(root))) {
     return false;
@@ -297,7 +302,7 @@ async function containsGitDirectory(root: string): Promise<boolean> {
   }
   const entries = await fs.readdir(root, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name.toLowerCase() === ".git" && (entry.isDirectory() || entry.isFile())) {
+    if (entry.name.toLowerCase() === ".git") {
       return true;
     }
     if (entry.isSymbolicLink() || !entry.isDirectory()) {
@@ -577,7 +582,6 @@ export async function cleanInProjectObsidianView({
   const activeFilter = hasActiveFilter(normalizedFilter);
   const allCleanableEntries = cleanableManifestEntries(manifest);
   const matchedEntries = activeFilter ? await filterCleanableEntries(vaultRoot, allCleanableEntries, normalizedFilter) : allCleanableEntries;
-  const cleanablePaths = matchedEntries.map((entry) => entry.vaultPath);
   const normalizeVaultKey = (rel: string): string => (process.platform === "win32" ? rel.toLowerCase() : rel);
   const allGeneratedPathSet = new Set(
     [...allCleanableEntries.map((entry) => entry.vaultPath), projectionManifestPath].map(normalizeVaultKey)
@@ -586,11 +590,7 @@ export async function cleanInProjectObsidianView({
   const preservedUntrackedFiles = existingFiles.filter((file) => !allGeneratedPathSet.has(normalizeVaultKey(file)));
   const operations: CleanViewOperation[] = [];
 
-  if (!activeFilter) {
-    cleanablePaths.push(projectionManifestPath);
-  }
-
-  if (activeFilter && cleanablePaths.length === 0) {
+  if (activeFilter && matchedEntries.length === 0) {
     return {
       projectRoot: resolvedProjectRoot,
       vaultRoot,
@@ -604,7 +604,12 @@ export async function cleanInProjectObsidianView({
     };
   }
 
-  for (const vaultPath of cleanablePaths) {
+  const normalizedDefaultNotesIndex = normalizeTemplateText(defaultNotesIndexContent);
+  const removedVaultPaths: string[] = [];
+  const skippedModifiedEntries: ObsidianProjectionManifestEntry[] = [];
+
+  for (const entry of matchedEntries) {
+    const vaultPath = entry.vaultPath;
     const fullPath = vaultFsPath(vaultRoot, vaultPath);
     await assertNoSymlinkInsideRoot(vaultRoot, fullPath, "Obsidian 投影文件");
     const entryStat = await fs.lstat(fullPath).catch((err: unknown) => {
@@ -618,21 +623,74 @@ export async function cleanInProjectObsidianView({
     if (entryStat.isSymbolicLink()) {
       throw new CliUserError(`Refusing to remove symlink inside Obsidian view: ${fullPath}`);
     }
+    if (!entryStat.isFile()) {
+      throw new CliUserError(`Refusing to remove non-regular file inside Obsidian view: ${fullPath}`);
+    }
+    const currentContent = await fs.readFile(fullPath, "utf8");
+    const isUserModifiedNotesIndex =
+      vaultPath === notesIndexPath && normalizeTemplateText(currentContent) !== normalizedDefaultNotesIndex;
+    const isHashMismatch = Boolean(entry.contentHash) && hashContent(currentContent) !== entry.contentHash;
+    if (isUserModifiedNotesIndex || isHashMismatch) {
+      operations.push({ status: "skipped-user-modified", vaultPath });
+      skippedModifiedEntries.push(entry);
+      continue;
+    }
     operations.push({ status: dryRun ? "would-remove" : "removed", vaultPath });
+    removedVaultPaths.push(vaultPath);
     if (!dryRun) {
-      await fs.remove(fullPath);
+      await fs.unlink(fullPath);
     }
   }
 
-  const removedEmptyDirs = dryRun ? [] : await removeEmptyDirs(vaultRoot, cleanablePaths);
+  const skippedNonNotesEntries = skippedModifiedEntries.filter((entry) => entry.vaultPath !== notesIndexPath);
   let manifestUpdated = false;
+  const manifestFullPath = vaultFsPath(vaultRoot, projectionManifestPath);
+
+  if (!activeFilter) {
+    if (skippedNonNotesEntries.length === 0) {
+      await assertNoSymlinkInsideRoot(vaultRoot, manifestFullPath, "Obsidian 投影清单");
+      const manifestStat = await fs.lstat(manifestFullPath).catch((err: unknown) => {
+        if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+        throw err;
+      });
+      if (!manifestStat) {
+        operations.push({ status: "missing", vaultPath: projectionManifestPath });
+      } else if (manifestStat.isSymbolicLink()) {
+        throw new CliUserError(`Refusing to remove symlink inside Obsidian view: ${manifestFullPath}`);
+      } else if (!manifestStat.isFile()) {
+        throw new CliUserError(`Refusing to remove non-regular file inside Obsidian view: ${manifestFullPath}`);
+      } else {
+        operations.push({ status: dryRun ? "would-remove" : "removed", vaultPath: projectionManifestPath });
+        removedVaultPaths.push(projectionManifestPath);
+        if (!dryRun) {
+          await fs.unlink(manifestFullPath);
+        }
+      }
+    } else if (!dryRun) {
+      const nextManifest: ObsidianProjectionManifest = {
+        ...manifest,
+        files: skippedNonNotesEntries
+      };
+      await assertNoSymlinkInsideRoot(vaultRoot, manifestFullPath, "Obsidian 投影清单");
+      await writeTextAtomic(manifestFullPath, renderProjectionManifest(nextManifest));
+      manifestUpdated = true;
+    }
+  }
+
+  const removedEmptyDirs = dryRun ? [] : await removeEmptyDirs(vaultRoot, removedVaultPaths);
   if (activeFilter && !dryRun) {
-    const removedPathSet = new Set(matchedEntries.map((entry) => entry.vaultPath));
+    const dropFromManifestSet = new Set([
+      ...operations
+        .filter((operation) => operation.status === "removed" || operation.status === "missing")
+        .map((operation) => operation.vaultPath),
+      ...skippedModifiedEntries
+        .filter((entry) => entry.vaultPath === notesIndexPath)
+        .map((entry) => entry.vaultPath)
+    ]);
     const nextManifest: ObsidianProjectionManifest = {
       ...manifest,
-      files: manifest.files.filter((entry) => !removedPathSet.has(entry.vaultPath))
+      files: manifest.files.filter((entry) => !dropFromManifestSet.has(entry.vaultPath))
     };
-    const manifestFullPath = vaultFsPath(vaultRoot, projectionManifestPath);
     await assertNoSymlinkInsideRoot(vaultRoot, manifestFullPath, "Obsidian 投影清单");
     await writeTextAtomic(manifestFullPath, renderProjectionManifest(nextManifest));
     manifestUpdated = true;
@@ -698,8 +756,12 @@ export function renderCleanViewSummary(result: CleanViewResult): string {
   const wouldRemove = result.operations.filter((operation) => operation.status === "would-remove").length;
   const removed = result.operations.filter((operation) => operation.status === "removed").length;
   const missing = result.operations.filter((operation) => operation.status === "missing").length;
+  const skippedModified = result.operations.filter((operation) => operation.status === "skipped-user-modified").length;
   lines.push(formatCount(result.dryRun ? "would remove generated files" : "removed generated files", result.dryRun ? wouldRemove : removed));
   lines.push(formatCount("missing manifest entries", missing));
+  if (skippedModified > 0) {
+    lines.push(formatCount("skipped user-modified files", skippedModified));
+  }
   lines.push(formatCount("preserved untracked files", result.preservedUntrackedFiles.length));
   if (result.dryRun && wouldRemove > 0) {
     lines.push("- cleanup risk: low; only manifest-tracked generated files are targeted");

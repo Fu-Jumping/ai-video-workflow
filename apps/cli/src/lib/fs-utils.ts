@@ -222,7 +222,18 @@ export async function writeFileIfMissing(filePath: string, content: string, boun
   }
 }
 
-export async function copyDirectory(src: string, dest: string, boundaryRoot?: string): Promise<void> {
+export interface CopyDirectoryOptions {
+  overwrite?: boolean;
+  /** 可选文件级过滤回调：仅在源条目为普通文件时调用，返回 false 跳过复制该文件。 */
+  shouldCopyFile?: (srcPath: string, destPath: string) => boolean;
+}
+
+export async function copyDirectory(
+  src: string,
+  dest: string,
+  boundaryRoot?: string,
+  options?: CopyDirectoryOptions
+): Promise<void> {
   if (boundaryRoot) {
     await assertNoSymlinkInsideRoot(boundaryRoot, dest);
   } else {
@@ -234,12 +245,15 @@ export async function copyDirectory(src: string, dest: string, boundaryRoot?: st
       throw new CliUserError(`目标目录是符号链接，已拒绝写入：${dest}`);
     }
   }
+  const overwrite = options?.overwrite ?? true;
+  const shouldCopyFile = options?.shouldCopyFile;
   await fs.copy(src, dest, {
-    overwrite: true,
+    overwrite,
     errorOnExist: false,
     dereference: false,
     filter: (srcPath, destPath) => {
-      if (fs.lstatSync(srcPath).isSymbolicLink()) {
+      const srcStat = fs.lstatSync(srcPath);
+      if (srcStat.isSymbolicLink()) {
         throw new CliUserError(`拒绝复制符号链接源文件：${srcPath}`);
       }
       try {
@@ -251,6 +265,9 @@ export async function copyDirectory(src: string, dest: string, boundaryRoot?: st
         if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
           throw err;
         }
+      }
+      if (srcStat.isFile() && shouldCopyFile && !shouldCopyFile(srcPath, destPath)) {
+        return false;
       }
       return true;
     }

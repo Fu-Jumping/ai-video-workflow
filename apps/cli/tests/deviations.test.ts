@@ -6,10 +6,14 @@ import { afterEach, describe, expect, test } from "vitest";
 import { assembleContentTree } from "../src/lib/content-assemble.js";
 import {
   addDeviation,
+  applyAcceptedDeviations,
   DEVIATIONS_FILE,
+  deviationScopeMatches,
   modeSuppressesIssue,
+  normalizeDeviationShotId,
   readDeviations,
   removeDeviation,
+  removeShotMode,
   setShotMode,
   setWorkflowMode,
   writeDeviations
@@ -227,5 +231,84 @@ describe("workflow deviation registry", () => {
       writeDeviations(realProject, [{ rule: "missing-character-triview" }])
     ).rejects.toThrow(/符号链接/u);
     expect(await fs.readdir(outsideDir)).toEqual(["sentinel.yaml"]);
+  });
+
+  test("U-024: removeDeviation matches unscoped strictly unless allScopes=true, normalizes scope paths and shot IDs", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "avw-deviation-u024-"));
+    tempRoots.push(root);
+    const projectRoot = await createSyncedProject(root);
+
+    await addDeviation(projectRoot, {
+      rule: "missing-character-triview",
+      scope: "02_世界设定/角色/测试角色/00_测试角色.md",
+      reason: "scoped-1"
+    });
+    await addDeviation(projectRoot, {
+      rule: "missing-character-triview",
+      scope: "02_世界设定/角色/配角/00_配角.md",
+      reason: "scoped-2"
+    });
+    // 等效路径（带 ./ 前缀与尾斜杠）去重生效
+    await expect(
+      addDeviation(projectRoot, {
+        rule: "missing-character-triview",
+        scope: "./02_世界设定/角色/测试角色/00_测试角色.md/",
+        reason: "dup"
+      })
+    ).rejects.toThrow(/already exists/iu);
+
+    // 不带 scope 删除时，尚无全局条目：必须报错且绝不误删带 scope 的记录
+    await expect(removeDeviation(projectRoot, "missing-character-triview")).rejects.toThrow(/Deviation not found/iu);
+    expect((await readDeviations(projectRoot)).deviations).toHaveLength(2);
+
+    // 增加一条全局无 scope 记录后，不带 scope 删除仅删全局那一条
+    await addDeviation(projectRoot, { rule: "missing-character-triview", reason: "global" });
+    expect((await readDeviations(projectRoot)).deviations).toHaveLength(3);
+    await removeDeviation(projectRoot, "missing-character-triview");
+    const afterGlobalRemove = await readDeviations(projectRoot);
+    expect(afterGlobalRemove.deviations).toHaveLength(2);
+    expect(afterGlobalRemove.deviations.every((item) => Boolean(item.scope))).toBe(true);
+
+    // 显式 allScopes: true 才批量删除该规则下全部作用域记录（且不可同时传 scope）
+    await expect(
+      removeDeviation(projectRoot, "missing-character-triview", "02_世界设定/角色/配角/00_配角.md", { allScopes: true })
+    ).rejects.toThrow(/Cannot combine/iu);
+    await removeDeviation(projectRoot, "missing-character-triview", undefined, { allScopes: true });
+    expect((await readDeviations(projectRoot)).deviations).toHaveLength(0);
+
+    // Windows 大小写路径作用域匹配
+    if (process.platform === "win32") {
+      expect(deviationScopeMatches("Assets/Library/Ref.png", "assets/library/ref.png")).toBe(true);
+    }
+
+    // 镜头编号规范化（中文/大写/数字/后缀）与历史记录兼容
+    expect(normalizeDeviationShotId("镜头-002")).toBe("shot-002");
+    expect(normalizeDeviationShotId("SHOT-002")).toBe("shot-002");
+    expect(normalizeDeviationShotId("2")).toBe("shot-002");
+    expect(normalizeDeviationShotId("镜头 7a")).toBe("shot-007a");
+
+    await setShotMode(projectRoot, "镜头-002", "minimal-video", "无关键帧");
+    expect((await readDeviations(projectRoot)).shots).toEqual([
+      expect.objectContaining({ id: "shot-002", mode: "minimal-video" })
+    ]);
+    await setShotMode(projectRoot, "SHOT-002", "scene-basis", "改模式去重");
+    expect((await readDeviations(projectRoot)).shots).toEqual([
+      expect.objectContaining({ id: "shot-002", mode: "scene-basis" })
+    ]);
+
+    // 历史未规范化的 SHOT-002 在 applyAcceptedDeviations 中仍能匹配 shot-002
+    const suppressed = applyAcceptedDeviations(
+      [{ code: "invalid-keyframe-mapping", message: "test", path: "03_分镜与镜头/镜头-002.md" }],
+      [],
+      false,
+      "standard",
+      [{ id: "SHOT-002", mode: "minimal-video" }],
+      new Map([["03_分镜与镜头/镜头-002.md", "shot-002"]])
+    );
+    expect(suppressed.issues).toHaveLength(0);
+    expect(suppressed.acceptedDeviations).toHaveLength(1);
+
+    await removeShotMode(projectRoot, "镜头-002");
+    expect((await readDeviations(projectRoot)).shots).toHaveLength(0);
   });
 });

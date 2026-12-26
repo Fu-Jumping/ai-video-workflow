@@ -172,7 +172,7 @@ describe("素材审阅页（B3）", () => {
     const pagePath = mediaReviewPagePath("character", "角色-001", "造型-01");
     const firstPage = first.files.find((file) => file.vaultPath === pagePath)!.content;
     // 素材会复制进 vault，页面嵌入指向 vault 内副本，而不是项目相对路径。
-    const embed = "![[05_素材审阅/_素材/参考素材/角色-001/" + selected.fileName + "]]";
+    const embed = "![[05_素材审阅/_素材/参考素材/角色/角色-001/造型-01/" + selected.fileName + "]]";
     expect(firstPage).toContain(embed);
     expect(firstPage).not.toContain("文件缺失");
     // 源文件在项目里真实存在
@@ -248,7 +248,7 @@ describe("素材审阅页（B3）", () => {
     const files = await renderMediaReviewFiles(projectRoot);
     const pagePath = mediaReviewPagePath("video", "镜头-015", "视频");
     const page = files.find((file) => file.vaultPath === pagePath)!.content;
-    expect(page).toContain("![[05_素材审阅/_素材/视频/镜头-015/镜头-015_v001_c01.mp4#t=12]]");
+    expect(page).toContain("![[05_素材审阅/_素材/视频/镜头-015/视频/镜头-015_v001_c01.mp4#t=12]]");
     expect(page).toContain("时间位置：00:12");
     // 播放器行为依赖环境，页面必须同时保留文字与说明。
     expect(page).toContain(

@@ -54,6 +54,43 @@ function splitPathAndAnchor(value: string): { basePath: string; anchor: string }
   };
 }
 
+function normalizeBaseForCompare(basePath: string): string {
+  return process.platform === "win32" ? basePath.toLowerCase() : basePath;
+}
+
+function normalizeScopeForCompare(scope: string | undefined): string {
+  if (!scope || scope.trim() === "") {
+    return "";
+  }
+  const { basePath, anchor } = splitPathAndAnchor(scope);
+  if (!basePath) {
+    return "";
+  }
+  const comparableBase = normalizeBaseForCompare(basePath);
+  return anchor ? `${comparableBase}#${anchor}` : comparableBase;
+}
+
+/**
+ * 规范化镜头编号：兼容 `shot-002`、`SHOT-002`、`镜头-002`、`镜头 2`、`2`、`shot-002a` 等输入，统一转为 `shot-NNN[a-z]`。
+ */
+export function normalizeDeviationShotId(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const matched = trimmed.match(/^(?:(?:shot|镜头)[-_ ]?)?(\d+)([a-z])?$/iu);
+  if (!matched) {
+    return null;
+  }
+  const digits = Number.parseInt(matched[1]!, 10);
+  if (!Number.isFinite(digits) || digits <= 0) {
+    return null;
+  }
+  const padded = String(digits).padStart(3, "0");
+  const suffix = matched[2] ? matched[2].toLowerCase() : "";
+  return `shot-${padded}${suffix}`;
+}
+
 /**
  * A deviation scope can be a project-relative file path, a directory prefix, or
  * `path#anchor`. Anchor-scoped entries match the exact path and anchor; file or
@@ -74,10 +111,12 @@ export function deviationScopeMatches(scope: string | undefined, issuePath: stri
   if (!issueBase) {
     return false;
   }
+  const comparableScopeBase = normalizeBaseForCompare(scopeBase);
+  const comparableIssueBase = normalizeBaseForCompare(issueBase);
   if (scopeAnchor) {
-    return issueBase === scopeBase && issueAnchor === scopeAnchor;
+    return comparableIssueBase === comparableScopeBase && issueAnchor === scopeAnchor;
   }
-  return issueBase === scopeBase || issueBase.startsWith(`${scopeBase}/`);
+  return comparableIssueBase === comparableScopeBase || comparableIssueBase.startsWith(`${comparableScopeBase}/`);
 }
 
 const sceneBasisCodes = new Set([
@@ -126,7 +165,10 @@ export function applyAcceptedDeviations(
     );
     const normalizedPath = normalizePath(issue.path);
     const shotId = shotByPath.get(normalizedPath);
-    const shotMode = shotModes.find((candidate) => candidate.id === shotId);
+    const normalizedShotId = shotId ? (normalizeDeviationShotId(shotId) ?? shotId) : undefined;
+    const shotMode = normalizedShotId
+      ? shotModes.find((candidate) => (normalizeDeviationShotId(candidate.id) ?? candidate.id) === normalizedShotId)
+      : undefined;
     const suppressed =
       explicit !== undefined ||
       modeSuppressesIssue(mode, issue.code) ||
@@ -256,7 +298,7 @@ export async function addDeviation(
   const alreadyExists = current.deviations.some(
     (deviation) =>
       deviation.rule === next.rule &&
-      normalizePath(deviation.scope) === normalizePath(next.scope)
+      normalizeScopeForCompare(deviation.scope) === normalizeScopeForCompare(next.scope)
   );
   if (alreadyExists) {
     throw new Error(`Deviation already exists: ${next.rule}${next.scope ? ` (${next.scope})` : ""}`);
@@ -266,20 +308,40 @@ export async function addDeviation(
   return { mode: current.mode, deviations, shots: current.shots };
 }
 
+export interface RemoveDeviationOptions {
+  /** 为 true 时清空该 rule 下所有作用域的偏离记录；默认 false 仅精确匹配指定 scope（未传 scope 时仅删全局无作用域条目）。 */
+  allScopes?: boolean;
+}
+
 export async function removeDeviation(
   projectRoot: string,
   rule: string,
-  scope?: string
+  scope?: string,
+  options: RemoveDeviationOptions = {}
 ): Promise<{ mode: WorkflowMode; deviations: WorkflowDeviation[]; shots: WorkflowShotMode[] }> {
+  const allScopes = options.allScopes === true;
+  const trimmedScope = scope?.trim();
+  if (allScopes && trimmedScope) {
+    throw new Error("Cannot combine --scope with --all-scopes when removing a deviation");
+  }
   const current = await readDeviations(projectRoot);
   if (current.issues.length > 0) {
     throw new Error(`${current.issues[0].code}: ${current.issues[0].message}`);
   }
-  const deviations = current.deviations.filter(
-    (deviation) => !(deviation.rule === rule && (scope === undefined || normalizePath(scope) === normalizePath(deviation.scope)))
-  );
+  const targetScopeKey = normalizeScopeForCompare(trimmedScope);
+  const deviations = current.deviations.filter((deviation) => {
+    if (deviation.rule !== rule) {
+      return true;
+    }
+    if (allScopes) {
+      return false;
+    }
+    return normalizeScopeForCompare(deviation.scope) !== targetScopeKey;
+  });
   if (deviations.length === current.deviations.length) {
-    throw new Error(`Deviation not found: ${rule}${scope ? ` (${scope})` : ""}`);
+    throw new Error(
+      `Deviation not found: ${rule}${trimmedScope ? ` (${trimmedScope})` : allScopes ? " (all scopes)" : " (global/unscoped)"}`
+    );
   }
   await writeDeviations(projectRoot, deviations, current.mode, current.shots);
   return { mode: current.mode, deviations, shots: current.shots };
@@ -308,8 +370,14 @@ export async function setShotMode(
   if (!trimmedShotId) {
     throw new Error("Shot id must not be empty");
   }
-  const without = current.shots.filter((shot) => shot.id !== trimmedShotId);
-  const shots = [...without, { id: trimmedShotId, mode, ...(reason?.trim() ? { reason: reason.trim() } : {}) }];
+  const normalizedShotId = normalizeDeviationShotId(trimmedShotId);
+  if (!normalizedShotId) {
+    throw new Error(`Invalid shot id: ${trimmedShotId}. Expected shot-002, SHOT-002, 镜头-002, or 2.`);
+  }
+  const without = current.shots.filter(
+    (shot) => (normalizeDeviationShotId(shot.id) ?? shot.id) !== normalizedShotId
+  );
+  const shots = [...without, { id: normalizedShotId, mode, ...(reason?.trim() ? { reason: reason.trim() } : {}) }];
   await writeDeviations(projectRoot, current.deviations, current.mode, shots);
   return { ...current, shots };
 }
@@ -319,7 +387,11 @@ export async function removeShotMode(projectRoot: string, shotId: string): Promi
   if (current.issues.length > 0) {
     throw new Error(`${current.issues[0].code}: ${current.issues[0].message}`);
   }
-  const shots = current.shots.filter((shot) => shot.id !== shotId);
+  const trimmedShotId = shotId.trim();
+  const normalizedTarget = normalizeDeviationShotId(trimmedShotId) ?? trimmedShotId;
+  const shots = current.shots.filter(
+    (shot) => (normalizeDeviationShotId(shot.id) ?? shot.id) !== normalizedTarget
+  );
   if (shots.length === current.shots.length) {
     throw new Error(`Shot mode not found: ${shotId}`);
   }

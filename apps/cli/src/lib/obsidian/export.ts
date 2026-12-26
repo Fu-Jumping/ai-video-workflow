@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "fs-extra";
+import os from "node:os";
 import path from "node:path";
 
 import { renderBaseFiles } from "./bases.js";
@@ -16,7 +17,7 @@ import { renderGeneratedWorkflowNote, wikiLinkTargetForVaultPath, workflowVaultP
 import { buildMediaReviewDisplay, renderMediaReviewFiles, type MediaReviewAsset } from "./media-viewer.js";
 import { hasGeneratedFrontmatterMarker } from "./properties.js";
 import { sourcePathToFsPath } from "./paths.js";
-import { mediaReviewDirectory } from "./routes.js";
+import { mediaReviewDirectory, notesIndexPath } from "./routes.js";
 import { scanProjectForObsidian } from "./scan.js";
 import type {
   ObsidianExportOperation,
@@ -36,6 +37,7 @@ import { readState } from "../libtv/project-binding.js";
 import { readProjectConfig } from "../project-config.js";
 import { assertExistingDirectory } from "../project-root.js";
 import { parseSettingDocument } from "../setting-models.js";
+import { readShotOverridesForAssemble } from "../content-assemble.js";
 import { parseStoryboardDocument, resolveContentMode, sceneIdFromDirectory } from "../content-tree.js";
 import { verifyProject } from "../verify.js";
 
@@ -195,7 +197,7 @@ async function renameWithWindowsRetry(tempPath: string, targetPath: string): Pro
   }
 }
 
-async function writeFileAtomic(targetPath: string, content: string, outRoot?: string): Promise<void> {
+async function writeFileAtomic(targetPath: string, content: string | Buffer, outRoot?: string): Promise<void> {
   const dir = path.dirname(targetPath);
   await fs.ensureDir(dir);
   if (outRoot) {
@@ -221,7 +223,11 @@ async function writeFileAtomic(targetPath: string, content: string, outRoot?: st
   }
   const tempPath = path.join(dir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`);
   try {
-    await fs.writeFile(tempPath, content, "utf8");
+    if (Buffer.isBuffer(content)) {
+      await fs.writeFile(tempPath, content);
+    } else {
+      await fs.writeFile(tempPath, content, "utf8");
+    }
     await renameWithWindowsRetry(tempPath, targetPath);
   } catch (error) {
     await fs.remove(tempPath).catch(() => undefined);
@@ -275,6 +281,29 @@ async function assertSafeOutput(projectRoot: string, outRoot: string, inProjectV
   }
 }
 
+async function containsGitDirectory(root: string): Promise<boolean> {
+  const rootStat = await fs.lstat(root).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    return false;
+  }
+  const entries = await fs.readdir(root, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name.toLowerCase() === ".git") {
+      return true;
+    }
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      continue;
+    }
+    if (await containsGitDirectory(path.join(root, entry.name))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function assertSafeForceOutput(outRoot: string): Promise<void> {
   const outStat = await fs.lstat(outRoot).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -286,11 +315,7 @@ async function assertSafeForceOutput(outRoot: string): Promise<void> {
   if (outStat.isSymbolicLink() || !outStat.isDirectory()) {
     throw new CliUserError(`Refusing to force-remove a symlink or non-directory Obsidian output: ${outRoot}`);
   }
-  const gitStat = await fs.lstat(path.join(outRoot, ".git")).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (gitStat) {
+  if (await containsGitDirectory(outRoot)) {
     throw new CliUserError("Refusing to force-remove an Obsidian output directory containing .git");
   }
   const entries = await fs.readdir(outRoot);
@@ -338,39 +363,149 @@ function exportLockPath(outRoot: string): string {
   return path.join(path.dirname(path.resolve(outRoot)), `${path.basename(outRoot)}.cranefilm-export.lock`);
 }
 
+const EXPORT_LOCK_HEARTBEAT_MS = 5_000;
+const EXPORT_LOCK_STALE_MS = 60_000;
+const EXPORT_LOCK_LEGACY_STALE_MS = 10 * 60_000;
+
+interface ExportLockPayload {
+  projectName?: string;
+  pid?: number;
+  host?: string;
+  token?: string;
+  heartbeatMs?: number;
+  startedAt?: string;
+}
+
+function isExportLockPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return code === "EPERM";
+  }
+}
+
+function isExportLockStale(parsed: ExportLockPayload | null, ageMs: number, localHost: string): boolean {
+  if (!parsed) {
+    return ageMs > EXPORT_LOCK_STALE_MS;
+  }
+  if (parsed.host === localHost) {
+    if (typeof parsed.pid === "number" && !isExportLockPidAlive(parsed.pid)) {
+      return true;
+    }
+    if (typeof parsed.heartbeatMs === "number" && parsed.heartbeatMs > 0) {
+      return ageMs > Math.max(EXPORT_LOCK_STALE_MS, parsed.heartbeatMs * 6);
+    }
+    return ageMs > EXPORT_LOCK_LEGACY_STALE_MS;
+  }
+  if (parsed.host === undefined) {
+    if (ageMs <= EXPORT_LOCK_STALE_MS) {
+      return false;
+    }
+    if (typeof parsed.pid !== "number" || !isExportLockPidAlive(parsed.pid)) {
+      return true;
+    }
+    return ageMs > EXPORT_LOCK_LEGACY_STALE_MS;
+  }
+  return ageMs > EXPORT_LOCK_LEGACY_STALE_MS;
+}
+
 async function acquireExportLock(outRoot: string, projectName: string): Promise<() => Promise<void>> {
   const lockPath = exportLockPath(outRoot);
   await fs.ensureDir(path.dirname(lockPath));
-  try {
-    const handle = await fs.promises.open(lockPath, "wx");
+  const localHost = os.hostname();
+  const token = crypto.randomUUID();
+  const payload: ExportLockPayload = {
+    projectName,
+    pid: process.pid,
+    host: localHost,
+    token,
+    heartbeatMs: EXPORT_LOCK_HEARTBEAT_MS,
+    startedAt: new Date().toISOString()
+  };
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
-      await handle.writeFile(JSON.stringify({ projectName, pid: process.pid, startedAt: new Date().toISOString() }), "utf8");
-    } finally {
-      await handle.close();
-    }
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") {
-      let owner = "";
+      const handle = await fs.promises.open(lockPath, "wx");
       try {
-        owner = (JSON.parse(await fs.readFile(lockPath, "utf8")) as { projectName?: string }).projectName ?? "";
-      } catch {
-        // lock file unreadable or not JSON; still treat as an active lock
+        await handle.writeFile(JSON.stringify(payload), "utf8");
+      } finally {
+        await handle.close();
       }
+      let released = false;
+      const heartbeatTimer = setInterval(() => {
+        if (released) return;
+        const now = new Date();
+        void fs.promises.utimes(lockPath, now, now).catch(() => undefined);
+      }, EXPORT_LOCK_HEARTBEAT_MS);
+      heartbeatTimer.unref?.();
+
+      return async () => {
+        if (released) return;
+        released = true;
+        clearInterval(heartbeatTimer);
+        try {
+          const stat = await fs.lstat(lockPath).catch(() => null);
+          if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+            return;
+          }
+          const current = JSON.parse(await fs.readFile(lockPath, "utf8")) as ExportLockPayload;
+          if (current?.token === token) {
+            await fs.unlink(lockPath);
+          }
+        } catch {
+          // ignore cleanup failures
+        }
+      };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST") {
+        throw error;
+      }
+      const lockStat = await fs.lstat(lockPath).catch((statErr: unknown) => {
+        if ((statErr as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+        throw statErr;
+      });
+      if (!lockStat) {
+        continue;
+      }
+      if (lockStat.isSymbolicLink() || !lockStat.isFile()) {
+        throw new CliUserError(`Refusing to use symlink or non-regular Obsidian export lock file: ${lockPath}`);
+      }
+      let parsed: ExportLockPayload | null = null;
+      try {
+        const raw = JSON.parse(await fs.readFile(lockPath, "utf8")) as unknown;
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          parsed = raw as ExportLockPayload;
+        }
+      } catch {
+        parsed = null;
+      }
+      const ageMs = Math.max(0, Date.now() - lockStat.mtimeMs);
+      if (attempt < 3 && isExportLockStale(parsed, ageMs, localHost)) {
+        const tombstone = `${lockPath}.stale.${process.pid}.${crypto.randomUUID()}`;
+        try {
+          await fs.rename(lockPath, tombstone);
+          await fs.unlink(tombstone).catch(() => undefined);
+          continue;
+        } catch (renameErr) {
+          if ((renameErr as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+            continue;
+          }
+        }
+      }
+      const owner = typeof parsed?.projectName === "string" ? parsed.projectName : "";
       throw new CliUserError(
         `Another Obsidian export is already running for this output directory${owner ? ` (project ${owner})` : ""}. ` +
           `If no export is running, remove the stale lock file: ${lockPath}`
       );
     }
-    throw error;
   }
-  return async () => {
-    try {
-      await fs.remove(lockPath);
-    } catch {
-      // ignore cleanup failures
-    }
-  };
+  throw new CliUserError(`Unable to acquire Obsidian export lock after stale recovery retries: ${lockPath}`);
 }
 
 function vaultFsPath(outRoot: string, vaultPath: string): string {
@@ -420,10 +555,15 @@ function sameFsPath(left: string, right: string): boolean {
 interface UserNoteBackup {
   sourcePath: string;
   destinationPath: string;
-  content: string;
+  content: Buffer;
 }
 
-async function listMarkdownFiles(root: string, current = root, realRoot?: string): Promise<string[]> {
+async function listRegularFiles(
+  root: string,
+  current = root,
+  realRoot?: string,
+  excludedDirNames: ReadonlySet<string> = new Set([".git", "node_modules"])
+): Promise<string[]> {
   const resolvedRoot = realRoot ?? (await (async () => {
     const rootStat = await fs.lstat(root).catch(() => null);
     if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
@@ -445,7 +585,7 @@ async function listMarkdownFiles(root: string, current = root, realRoot?: string
   const entries = await fs.readdir(current, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of entries) {
-    if (entry.name === ".git" || entry.name === "node_modules") {
+    if (excludedDirNames.has(entry.name)) {
       continue;
     }
     const fullPath = path.join(current, entry.name);
@@ -454,8 +594,8 @@ async function listMarkdownFiles(root: string, current = root, realRoot?: string
       continue;
     }
     if (entryStat.isDirectory()) {
-      files.push(...await listMarkdownFiles(root, fullPath, resolvedRoot));
-    } else if (entryStat.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+      files.push(...await listRegularFiles(root, fullPath, resolvedRoot, excludedDirNames));
+    } else if (entryStat.isFile()) {
       const realFile = await fs.realpath(fullPath).catch(() => null);
       if (!realFile || !isInsidePath(realFile, resolvedRoot)) {
         continue;
@@ -475,7 +615,7 @@ async function collectUserNoteBackups(outRoot: string, previousManifest: Obsidia
   if (!realOutRoot) {
     return [];
   }
-  const tracked = new Set((previousManifest?.files ?? []).map((entry) => entry.vaultPath));
+  const tracked = manifestByVaultPath(previousManifest);
   const normalizedDefaultNotesIndex = normalizeTemplateText(defaultNotesIndexContent);
   const backups: UserNoteBackup[] = [];
   for (const directory of [userNotesDirectory, legacyUserNotesDirectory]) {
@@ -488,11 +628,9 @@ async function collectUserNoteBackups(outRoot: string, previousManifest: Obsidia
     if (!realDir || !isInsidePath(realDir, realOutRoot)) {
       continue;
     }
-    for (const relativePath of await listMarkdownFiles(dirFullPath, dirFullPath, realDir)) {
+    for (const relativePath of await listRegularFiles(dirFullPath, dirFullPath, realDir)) {
       const sourcePath = `${directory}/${relativePath}`;
-      if (tracked.has(sourcePath)) {
-        continue;
-      }
+      const isNotesIndex = relativePath === "说明.md";
       const check = await isVaultTargetPathSafe(outRoot, sourcePath);
       if (!check.safe) {
         continue;
@@ -505,15 +643,63 @@ async function collectUserNoteBackups(outRoot: string, previousManifest: Obsidia
       if (!realFile || !isInsidePath(realFile, realDir)) {
         continue;
       }
-      const content = await fs.readFile(check.fullPath, "utf8");
-      if (relativePath === "说明.md" && normalizeTemplateText(content) === normalizedDefaultNotesIndex) {
-        continue;
+      const contentBuf = await fs.readFile(check.fullPath);
+      if (isNotesIndex) {
+        // 先判断内容是否偏离默认模板，不再因 tracked.has(04_个人笔记/说明.md) 提前跳过导致用户意见被清掉。
+        if (normalizeTemplateText(contentBuf.toString("utf8")) === normalizedDefaultNotesIndex) {
+          continue;
+        }
+      } else {
+        const previousEntry = tracked.get(sourcePath);
+        if (previousEntry && hashContent(contentBuf.toString("utf8")) === previousEntry.contentHash) {
+          continue;
+        }
       }
       const destinationPath = directory === legacyUserNotesDirectory
         ? `${userNotesDirectory}/${relativePath}`
         : sourcePath;
-      backups.push({ sourcePath, destinationPath, content });
+      backups.push({ sourcePath, destinationPath, content: contentBuf });
     }
+  }
+  return backups;
+}
+
+async function collectObsidianUserConfigBackups(outRoot: string): Promise<UserNoteBackup[]> {
+  const outRootStat = await fs.lstat(outRoot).catch(() => null);
+  if (!outRootStat || outRootStat.isSymbolicLink() || !outRootStat.isDirectory()) {
+    return [];
+  }
+  const realOutRoot = await fs.realpath(outRoot).catch(() => null);
+  if (!realOutRoot) {
+    return [];
+  }
+  const obsidianDir = vaultFsPath(outRoot, ".obsidian");
+  const dirStat = await fs.lstat(obsidianDir).catch(() => null);
+  if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return [];
+  }
+  const realDir = await fs.realpath(obsidianDir).catch(() => null);
+  if (!realDir || !isInsidePath(realDir, realOutRoot)) {
+    return [];
+  }
+  const backups: UserNoteBackup[] = [];
+  const excluded = new Set([".git", "node_modules", "cranefilm-suggested"]);
+  for (const relativePath of await listRegularFiles(obsidianDir, obsidianDir, realDir, excluded)) {
+    const sourcePath = `.obsidian/${relativePath}`;
+    const check = await isVaultTargetPathSafe(outRoot, sourcePath);
+    if (!check.safe) {
+      continue;
+    }
+    const fileStat = await fs.lstat(check.fullPath).catch(() => null);
+    if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+      continue;
+    }
+    const realFile = await fs.realpath(check.fullPath).catch(() => null);
+    if (!realFile || !isInsidePath(realFile, realDir)) {
+      continue;
+    }
+    const contentBuf = await fs.readFile(check.fullPath);
+    backups.push({ sourcePath, destinationPath: sourcePath, content: contentBuf });
   }
   return backups;
 }
@@ -615,7 +801,8 @@ async function planGeneratedFiles(
   outRoot: string,
   files: ObsidianGeneratedFile[],
   previousManifest: ObsidianProjectionManifest | null,
-  forceRebuild: boolean
+  forceRebuild: boolean,
+  preservedUserNotePaths: ReadonlySet<string> = new Set()
 ): Promise<ObsidianExportOperation[]> {
   const operations: ObsidianExportOperation[] = [];
   const previousEntries = manifestByVaultPath(previousManifest);
@@ -632,6 +819,15 @@ async function planGeneratedFiles(
       });
       continue;
     }
+    if (file.vaultPath === notesIndexPath && preservedUserNotePaths.has(notesIndexPath)) {
+      operations.push({
+        status: "skipped-user-modified",
+        vaultPath: file.vaultPath,
+        sourcePath: file.sourcePath,
+        reason: "user-edited personal notes index is preserved"
+      });
+      continue;
+    }
     const fullPath = targetCheck.fullPath;
     const nextHash = hashContent(file.content);
     const currentHash = await currentFileHash(fullPath);
@@ -641,13 +837,17 @@ async function planGeneratedFiles(
       operations.push({ status: "created", vaultPath: file.vaultPath, sourcePath: file.sourcePath });
       continue;
     }
-    if (!forceRebuild && isDirectObsidianUiConfigPath(file.vaultPath)) {
-      operations.push({
-        status: "skipped-user-config-existing",
-        vaultPath: file.vaultPath,
-        sourcePath: file.sourcePath,
-        reason: "existing Obsidian UI config is local user state"
-      });
+    if (isDirectObsidianUiConfigPath(file.vaultPath)) {
+      if (forceRebuild && currentHash === nextHash) {
+        operations.push({ status: "unchanged", vaultPath: file.vaultPath, sourcePath: file.sourcePath });
+      } else {
+        operations.push({
+          status: "skipped-user-config-existing",
+          vaultPath: file.vaultPath,
+          sourcePath: file.sourcePath,
+          reason: "existing Obsidian UI config is local user state"
+        });
+      }
       continue;
     }
     if (currentHash === nextHash) {
@@ -949,8 +1149,21 @@ async function writeGeneratedFiles(
   forceRebuild: boolean
 ): Promise<void> {
   const writablePaths = forceRebuild
-    ? new Set(files.map((file) => file.vaultPath))
-    : new Set(operations.filter((operation) => operation.status === "created" || operation.status === "updated").map((operation) => operation.vaultPath));
+    ? new Set(
+        operations
+          .filter(
+            (operation) =>
+              operation.status === "created" ||
+              operation.status === "updated" ||
+              operation.status === "unchanged"
+          )
+          .map((operation) => operation.vaultPath)
+      )
+    : new Set(
+        operations
+          .filter((operation) => operation.status === "created" || operation.status === "updated")
+          .map((operation) => operation.vaultPath)
+      );
   for (const file of files.filter((generatedFile) => writablePaths.has(generatedFile.vaultPath))) {
     const fullPath = await assertSafeVaultWriteTarget(outRoot, file.vaultPath);
     await writeFileAtomic(fullPath, file.content, outRoot);
@@ -963,12 +1176,18 @@ function createManifest(
   projectName: string,
   files: ObsidianGeneratedFile[],
   operations: ObsidianExportOperation[],
-  previousManifest: ObsidianProjectionManifest | null
+  previousManifest: ObsidianProjectionManifest | null,
+  preservedUserNotePaths: ReadonlySet<string> = new Set()
 ): ObsidianProjectionManifest {
   const skippedPaths = new Set(operations.filter((operation) => operation.status === "skipped-user-modified").map((operation) => operation.vaultPath));
   const previousEntries = manifestByVaultPath(previousManifest);
   const nextEntries = files
-    .filter((file) => !skippedPaths.has(file.vaultPath) && !isDirectObsidianUiConfigPath(file.vaultPath))
+    .filter(
+      (file) =>
+        !skippedPaths.has(file.vaultPath) &&
+        !isDirectObsidianUiConfigPath(file.vaultPath) &&
+        !(file.vaultPath === notesIndexPath && preservedUserNotePaths.has(notesIndexPath))
+    )
     .map((file) => manifestEntryForFile(file));
   const droppedUnsafePaths = new Set(
     operations
@@ -982,6 +1201,10 @@ function createManifest(
   );
   for (const vaultPath of skippedPaths) {
     if (droppedUnsafePaths.has(vaultPath)) {
+      continue;
+    }
+    // 用户手改过的 04_个人笔记/说明.md 转为纯用户笔记，不再回写旧模板哈希到清单，避免 verify-obsidian 报哈希冲突。
+    if (vaultPath === notesIndexPath && preservedUserNotePaths.has(notesIndexPath)) {
       continue;
     }
     const previousEntry = previousEntries.get(vaultPath);
@@ -1017,6 +1240,8 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
   try {
     const previousManifest = await readProjectionManifest(outRoot);
     const userNoteBackups = await collectUserNoteBackups(outRoot, previousManifest);
+    const obsidianUiBackups = options.force ? await collectObsidianUserConfigBackups(outRoot) : [];
+    const preservedUserNotePaths = new Set(userNoteBackups.map((backup) => backup.destinationPath));
     if (options.force) {
       await assertSafeForceOutput(outRoot);
     }
@@ -1095,6 +1320,7 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
     const isContentTreeMode = contentMode.supported && contentMode.mode === "content-tree";
     const deviationContext = await readDeviations(projectRoot);
     const libtvState = await readState(projectRoot);
+    const shotOverrides = await readShotOverridesForAssemble(projectRoot);
     // 素材审阅（B3／C3）：读一次记录、算一次哈希，素材页、镜头页与分镜页共用这份展示数据。
     // 项目里没有素材记录时 records 为空，导出结果与之前完全一致。
     const mediaDisplay = await buildMediaReviewDisplay(projectRoot);
@@ -1136,20 +1362,48 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         keyframeMode,
         isContentTreeMode,
         projectConfig?.ide ?? "codex",
-        promptedKeyframeIdsBySourcePath
+        promptedKeyframeIdsBySourcePath,
+        shotOverrides
       ),
       ...mediaReviewFiles,
       ...renderBaseFiles(),
       renderWorkflowCanvas(sourceFiles),
       renderShotPipelineCanvas(sourceFiles),
-      ...renderShotReviewCanvases(sourceFiles, keyframeMode),
+      ...renderShotReviewCanvases(sourceFiles, keyframeMode, promptedKeyframeIdsBySourcePath, shotOverrides),
       renderReviewMapCanvas(),
       ...(options.includeObsidianUi ? renderObsidianUiConfigFiles() : [])
     ];
+    // 统一做全集 vaultPath 碰撞校验，防止任意模块间生成重名页面静默覆写或写入重复清单条目。
+    const seenVaultPaths = new Map<string, string>();
+    for (const file of files) {
+      const normalizedKey = process.platform === "win32" ? file.vaultPath.toLowerCase() : file.vaultPath;
+      const existing = seenVaultPaths.get(normalizedKey);
+      if (existing !== undefined) {
+        throw new CliUserError(
+          `Obsidian projection collision: duplicate vaultPath "${file.vaultPath}" (conflicts with "${existing}").`
+        );
+      }
+      seenVaultPaths.set(normalizedKey, file.vaultPath);
+    }
     // --force 的目录删除放在规划之后：规划要靠旧清单与磁盘真实哈希区分 created／updated／unchanged，
     // 删除后再全量重写（报告为 unchanged 的文件也要写回，否则重建后的 vault 缺文件）。
-    const operations = await planGeneratedFiles(outRoot, files, previousManifest, Boolean(options.force));
-    const manifest = createManifest(projectRoot, outRoot, projectName, files, operations, previousManifest);
+    const operations = await planGeneratedFiles(
+      outRoot,
+      files,
+      previousManifest,
+      Boolean(options.force),
+      preservedUserNotePaths
+    );
+    const manifest = createManifest(
+      projectRoot,
+      outRoot,
+      projectName,
+      files,
+      operations,
+      previousManifest,
+      preservedUserNotePaths
+    );
+    const allBackups = [...userNoteBackups, ...obsidianUiBackups];
     if (!options.dryRun) {
       let forceWiped = false;
       let backupsRestored = false;
@@ -1166,7 +1420,7 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         if (!options.force) {
           await removeSafeOrphanedGeneratedFiles(outRoot, operations, false);
         }
-        await restoreUserNoteBackups(outRoot, userNoteBackups, false, operations);
+        await restoreUserNoteBackups(outRoot, allBackups, false, operations);
         backupsRestored = true;
         const manifestFullPath = await assertSafeVaultWriteTarget(outRoot, projectionManifestPath);
         await writeFileAtomic(manifestFullPath, renderProjectionManifest(manifest), outRoot);
@@ -1174,7 +1428,7 @@ export async function exportObsidianVault(options: ObsidianExportOptions): Promi
         if (forceWiped && !backupsRestored) {
           try {
             await fs.ensureDir(outRoot);
-            await restoreUserNoteBackups(outRoot, userNoteBackups, false, operations);
+            await restoreUserNoteBackups(outRoot, allBackups, false, operations);
           } catch {
             // Preserve the original failure while attempting best-effort recovery.
           }

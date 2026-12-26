@@ -17,9 +17,10 @@ import {
   type ShotOverridesForAssemble
 } from "../content-assemble.js";
 import { buildContentTree, resolveContentMode, type ContentTree } from "../content-tree.js";
+import { assertExistingNonSymlinkDirectory } from "../fs-utils.js";
 import { readState } from "../libtv/project-binding.js";
 import type { LibTvState } from "../libtv/types.js";
-import { assertExistingDirectory, readWorkflowProjectConfig } from "../project-root.js";
+import { readWorkflowProjectConfig } from "../project-root.js";
 import {
   assembleShotGraph,
   buildContentTreeShotGraph,
@@ -386,7 +387,17 @@ function sanitizeConfigValueForMcp(value: unknown): unknown {
 }
 
 async function assertValidProjectShape(projectRoot: string): Promise<ProjectConfig> {
+  await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
   return readWorkflowProjectConfig(projectRoot);
+}
+
+function normalizeOverrideKeyframeId(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(?:keyframe[-_ ]?|关键帧[-_ ]?)?0*(\d{1,3})$/iu);
+  if (match) {
+    return `keyframe-${String(Number.parseInt(match[1]!, 10)).padStart(2, "0")}`;
+  }
+  return trimmed;
 }
 
 interface ContentTreeShotMeta {
@@ -421,7 +432,7 @@ function buildStoryboardsByShotFromTree(
     const deletedIds = new Set(
       (shotOverride?.deletedKeyframeIds ?? [])
         .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
-        .map((id) => id.trim())
+        .flatMap((id) => [id.trim(), normalizeOverrideKeyframeId(id)])
     );
 
     const storyboards: McpStoryboardContext[] | undefined =
@@ -436,10 +447,24 @@ function buildStoryboardsByShotFromTree(
               ? []
               : storyboard.document.keyframes
                   .filter((keyframe) => {
-                    if (deletedIds.has(keyframe.id)) return false;
+                    if (deletedIds.has(keyframe.id) || deletedIds.has(normalizeOverrideKeyframeId(keyframe.id))) {
+                      return false;
+                    }
                     if (keyframeMode === "skip") {
                       const hasPrompt = Boolean(keyframe.prompt?.trim()) || Boolean(keyframe.copyablePrompt?.trim());
-                      if (!hasPrompt) return false;
+                      const kfOverride = Array.isArray(shotOverride?.keyframes)
+                        ? shotOverride.keyframes.find(
+                            (entry) =>
+                              entry &&
+                              typeof entry === "object" &&
+                              typeof entry.id === "string" &&
+                              (entry.id.trim() === keyframe.id ||
+                                normalizeOverrideKeyframeId(entry.id) === normalizeOverrideKeyframeId(keyframe.id))
+                          )
+                        : undefined;
+                      const hasOverridePrompt =
+                        typeof kfOverride?.manualPrompt === "string" && kfOverride.manualPrompt.trim().length > 0;
+                      if (!hasPrompt && !hasOverridePrompt) return false;
                     }
                     return true;
                   })
@@ -561,7 +586,7 @@ function mapLibtvStateForMcp(libtvState: LibTvState | null, sanitizer: McpPathSa
  * 轻量读取 LibTV 执行状态（只校验项目目录并读 `.libtv/state.json` + 脱敏，不扫描分镜内容树）。
  */
 export async function buildMcpLibtvContext(projectRoot: string): Promise<McpLibtvContext> {
-  await assertExistingDirectory(projectRoot, "Project root");
+  await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
   const sanitizer = createMcpPathSanitizer(projectRoot);
   const libtvState = await readState(projectRoot);
   return mapLibtvStateForMcp(libtvState, sanitizer);

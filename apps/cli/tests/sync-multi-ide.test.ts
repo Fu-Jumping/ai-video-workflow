@@ -452,4 +452,55 @@ describe("multi-host IDE sync inspection and batch sync", () => {
     expect(await fs.pathExists(path.join(projectRoot, ".agents", "skills", "film-workflow", "SKILL.md"))).toBe(true);
     expect(await fs.pathExists(path.join(projectRoot, ".windsurfrules"))).toBe(true);
   });
+
+  test("U-025: 4 IDE mirrors prune stale pack files while preserving user custom skills and writing gitignore/rules atomically", async () => {
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-sync-u025-"));
+    tempRoots.push(projectRoot);
+    await seedWorkflowProject(projectRoot, "codex");
+
+    await syncProjectIdes({
+      repoRoot,
+      projectRoot,
+      ides: ["codex", "cursor", "claude-code", "trae"]
+    });
+
+    // 在 4 家 IDE 托管镜像子目录中植入陈旧文件，同时在各自 skills/ 中植入用户自建非 pack 技能
+    const staleMirrorFiles = [
+      path.join(projectRoot, ".codex", "cranefilm", "templates", "obsolete-v0.md"),
+      path.join(projectRoot, ".codex", "skills", "film-workflow", "obsolete-skill-file.md"),
+      path.join(projectRoot, ".cursor", "cranefilm", "workflow", "obsolete-v0.md"),
+      path.join(projectRoot, ".claude", "cranefilm", "templates", "obsolete-v0.md"),
+      path.join(projectRoot, ".trae", "specs", "cranefilm", "obsolete-spec.md"),
+      path.join(projectRoot, ".trae", "documents", "cranefilm", "templates", "obsolete-v0.md")
+    ];
+    for (const staleFile of staleMirrorFiles) {
+      await fs.outputFile(staleFile, "# obsolete\n", "utf8");
+    }
+
+    const customUserSkills = [
+      path.join(projectRoot, ".codex", "skills", "my-custom-skill", "SKILL.md"),
+      path.join(projectRoot, ".cursor", "skills", "my-custom-skill", "SKILL.md"),
+      path.join(projectRoot, ".claude", "skills", "my-custom-skill", "SKILL.md"),
+      path.join(projectRoot, ".trae", "skills", "my-custom-skill", "SKILL.md")
+    ];
+    for (const customSkill of customUserSkills) {
+      await fs.outputFile(customSkill, "# My Custom Skill\n", "utf8");
+    }
+
+    await syncProjectIdes({
+      repoRoot,
+      projectRoot,
+      ides: ["codex", "cursor", "claude-code", "trae"]
+    });
+
+    for (const staleFile of staleMirrorFiles) {
+      expect(await fs.pathExists(staleFile)).toBe(false);
+    }
+    for (const customSkill of customUserSkills) {
+      expect(await fs.readFile(customSkill, "utf8")).toBe("# My Custom Skill\n");
+    }
+    // 原子写后不应残留任何 .tmp 临时文件
+    const rootEntries = await fs.readdir(projectRoot);
+    expect(rootEntries.some((name) => name.endsWith(".tmp"))).toBe(false);
+  });
 });

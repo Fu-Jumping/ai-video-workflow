@@ -253,7 +253,7 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
     const root = await makeTempDir("avw-lock-revert-");
     await fsp.writeFile(
       path.join(root, "project.config.yaml"),
-      "pack: official-ai-video\nide: codex\nplatforms:\n  image:\n    default: openai\n  video:\n    default: seedance\nworkflow:\n  start_from: script\n",
+      "pack: official-ai-video\nide: codex\nplatforms:\n  image:\n    default: openai\n  video:\n    default: seedance\nworkflow:\n  enhanced_flow:\n    enabled: true\n",
       "utf8"
     );
     const scriptDir = path.join(root, "01_概念策划");
@@ -441,5 +441,81 @@ describe("跨进程两级全序项目写锁（project-file-lock）", () => {
     await expect(assertNonSymlinkDirectoryIfExists(regularFile, "Restore target")).rejects.toThrow(
       /must be a directory/iu
     );
+  });
+
+  it("U-026: 带心跳锁在 PID 复用后超期自动回收，无心跳旧锁超 livePidStaleMs 回收，软链/目录 .recover 立即抛错", async () => {
+    const root = await makeTempDir("avw-lock-u026-");
+    const avwDir = path.join(root, ".cranefilm");
+    await fs.ensureDir(avwDir);
+    const lockPath = path.join(avwDir, ".write.lock");
+
+    // 1) 带 heartbeatMs 的锁即使 isPidAlive 返回 true（模拟 PID 被复用），只要 mtime 超过 max(staleMs, heartbeatMs*6) 立即回收
+    const staleDate = new Date(Date.now() - 40_000);
+    await fsp.writeFile(
+      lockPath,
+      JSON.stringify({
+        pid: process.pid,
+        host: os.hostname(),
+        token: "reused-pid-zombie",
+        level: 1,
+        heartbeatMs: 5_000,
+        createdAt: staleDate.toISOString()
+      }),
+      "utf8"
+    );
+    await fsp.utimes(lockPath, staleDate, staleDate);
+
+    const recoveredHeartbeat = await withProjectFileLock(
+      root,
+      "project-write",
+      async () => {
+        const current = JSON.parse(await fsp.readFile(lockPath, "utf8")) as { heartbeatMs?: number };
+        expect(typeof current.heartbeatMs).toBe("number");
+        return "recovered-reused-pid";
+      },
+      { staleMs: 30_000, isPidAlive: () => true }
+    );
+    expect(recoveredHeartbeat).toBe("recovered-reused-pid");
+    expect(await fs.pathExists(lockPath)).toBe(false);
+
+    // 2) 不带 heartbeatMs 的旧锁超过 livePidStaleMs 后自动回收（而未超过时继续守护 A1-07 不抢占）
+    await fsp.writeFile(
+      lockPath,
+      JSON.stringify({
+        pid: process.pid,
+        host: os.hostname(),
+        token: "legacy-reused-pid",
+        createdAt: staleDate.toISOString()
+      }),
+      "utf8"
+    );
+    await fsp.utimes(lockPath, staleDate, staleDate);
+
+    const recoveredLegacy = await withProjectFileLock(
+      root,
+      "project-write",
+      async () => "recovered-legacy-cap",
+      { livePidStaleMs: 1_000, isPidAlive: () => true }
+    );
+    expect(recoveredLegacy).toBe("recovered-legacy-cap");
+
+    // 3) .write.lock.recover 变成目录（非普通文件）时立即快速抛错，不空转等 10 秒超时
+    await fsp.writeFile(
+      lockPath,
+      JSON.stringify({ pid: 99999999, host: os.hostname(), token: "dead-holder", createdAt: staleDate.toISOString() }),
+      "utf8"
+    );
+    await fsp.utimes(lockPath, staleDate, staleDate);
+    const recoverDir = `${lockPath}.recover`;
+    await fs.ensureDir(recoverDir);
+
+    const startedAt = Date.now();
+    await expect(
+      withProjectFileLock(root, "project-write", async () => "never", {
+        timeoutMs: 5_000,
+        isPidAlive: () => false
+      })
+    ).rejects.toThrow(/恢复锁路径异常/u);
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
   });
 });

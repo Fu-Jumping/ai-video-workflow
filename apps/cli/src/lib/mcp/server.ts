@@ -6,6 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
+import { CliUserError } from "../cli-errors.js";
+import { assertExistingNonSymlinkDirectory, assertNoSymlinkInsideRoot } from "../fs-utils.js";
 import { listReviewAnnotations } from "../review-queue.js";
 import type { Ide } from "../types.js";
 import {
@@ -184,6 +186,7 @@ function registerDynamicResources(
             });
           }
           if (resource.uri === "cranefilm://review/annotations") {
+            await assertExistingNonSymlinkDirectory(options.projectRoot, "Project root");
             const listed = await listReviewAnnotations(options.projectRoot, { includeResolved: true });
             if (!listed.ok) {
               throw new Error(listed.error.message);
@@ -433,17 +436,48 @@ function registerTools(server: McpServer, tools: McpToolDefinition[], sanitizer:
   }
 }
 
+/**
+ * 校验 MCP 服务的项目根目录边界：
+ * - projectRoot 必须存在且为非符号链接目录；
+ * - 目录下必须存在非符号链接的普通文件 project.config.yaml；
+ * - 刻意不要求 YAML 语法完整，以保留 D4 坏配置诊断容错契约（供 run_project_verify 与 list_open_annotations 诊断）。
+ */
+export async function assertMcpProjectRoot(projectRoot: string): Promise<string> {
+  const resolvedRoot = path.resolve(projectRoot);
+  await assertExistingNonSymlinkDirectory(resolvedRoot, "Project root");
+  const configPath = path.join(resolvedRoot, "project.config.yaml");
+  await assertNoSymlinkInsideRoot(resolvedRoot, configPath, "project.config.yaml");
+  const configStat = await fs.lstat(configPath).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (!configStat) {
+    throw new CliUserError(`Project root is missing project.config.yaml: ${resolvedRoot}`);
+  }
+  if (configStat.isSymbolicLink() || !configStat.isFile()) {
+    throw new CliUserError(`project.config.yaml must be a regular non-symlink file: ${configPath}`);
+  }
+  return resolvedRoot;
+}
+
 export async function createAiVideoMcpServer(options: CreateAiVideoMcpServerOptions): Promise<McpServer> {
-  const loadContext = () => buildMcpContext({ projectRoot: options.projectRoot, pack: options.pack });
-  const sanitizer = createMcpPathSanitizer(options.projectRoot);
+  const resolvedRoot = await assertMcpProjectRoot(options.projectRoot);
+  const normalizedOptions: CreateAiVideoMcpServerOptions = {
+    ...options,
+    projectRoot: resolvedRoot
+  };
+  const loadContext = () => buildMcpContext({ projectRoot: normalizedOptions.projectRoot, pack: normalizedOptions.pack });
+  const sanitizer = createMcpPathSanitizer(normalizedOptions.projectRoot);
   const server = new McpServer({
     name: "cranefilm",
     version: await readCliVersion()
   });
 
-  registerDynamicResources(server, options, loadContext, sanitizer);
+  registerDynamicResources(server, normalizedOptions, loadContext, sanitizer);
   registerPrompts(server, buildMcpPrompts());
-  registerTools(server, buildMcpTools(options), sanitizer);
+  registerTools(server, buildMcpTools(normalizedOptions), sanitizer);
 
   return server;
 }

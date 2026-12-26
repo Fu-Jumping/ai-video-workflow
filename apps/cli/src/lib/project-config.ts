@@ -21,6 +21,7 @@ import {
   SUPPORTED_WORKFLOW_PROFILES
 } from "./constants.js";
 import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
+import { withProjectFileLock } from "./project-file-lock.js";
 import type { Ide, ProjectConfig, VerificationIssue } from "./types.js";
 import { parseYaml, stringifyYaml } from "./yaml.js";
 
@@ -471,37 +472,41 @@ export async function setLibtvTargetOverride(
     };
   }
   const configPath = path.join(projectRoot, "project.config.yaml");
-  return enqueueConfigWrite(configPath, async () => {
-    await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
-    if (!(await fs.pathExists(configPath))) {
-      return { config: null, issues: [{ code: "missing-config", message: "Missing project.config.yaml", path: "project.config.yaml" }] };
-    }
-    let raw: Record<string, unknown>;
-    try {
-      const parsed = parseYaml<unknown>(await retryTransientFsError(() => fs.readFile(configPath, "utf8")));
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("配置根节点必须是对象");
-      raw = parsed as Record<string, unknown>;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return { config: null, issues: [{ code: "invalid-project-config-yaml", message, path: "project.config.yaml" }] };
-    }
-    const libtv = (raw.libtv !== null && typeof raw.libtv === "object" && !Array.isArray(raw.libtv) ? raw.libtv : {}) as Record<string, unknown>;
-    const targets = (libtv.targets !== null && typeof libtv.targets === "object" && !Array.isArray(libtv.targets) ? libtv.targets : {}) as Record<string, unknown>;
-    if (override === null) delete targets[targetId];
-    else targets[targetId] = override;
-    libtv.targets = targets;
-    raw.libtv = libtv;
-    const validated = projectConfigSchema.safeParse(raw);
-    if (!validated.success) {
-      return { config: null, issues: validated.error.issues.map((issue) => ({ code: "invalid-project-config", message: `Invalid project.config.yaml: ${formatZodIssue(issue)}`, path: "project.config.yaml" })) };
-    }
-    const unsupportedIssue = detectUnsupportedProjectFormat(validated.data, currentAppVersion);
-    if (unsupportedIssue) {
-      return { config: null, issues: [unsupportedIssue] };
-    }
-    await writeConfigFileAtomic(configPath, stringifyYaml(validated.data));
-    return { config: validated.data, issues: [] };
-  });
+  await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
+  return withProjectFileLock(projectRoot, "project-write", () =>
+    enqueueConfigWrite(configPath, async () => {
+      await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
+      if (!(await fs.pathExists(configPath))) {
+        return { config: null, issues: [{ code: "missing-config", message: "Missing project.config.yaml", path: "project.config.yaml" }] };
+      }
+      let raw: Record<string, unknown>;
+      try {
+        const parsed = parseYaml<unknown>(await retryTransientFsError(() => fs.readFile(configPath, "utf8")));
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("配置根节点必须是对象");
+        raw = parsed as Record<string, unknown>;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { config: null, issues: [{ code: "invalid-project-config-yaml", message, path: "project.config.yaml" }] };
+      }
+      const libtv = (raw.libtv !== null && typeof raw.libtv === "object" && !Array.isArray(raw.libtv) ? raw.libtv : {}) as Record<string, unknown>;
+      const targets = (libtv.targets !== null && typeof libtv.targets === "object" && !Array.isArray(libtv.targets) ? libtv.targets : {}) as Record<string, unknown>;
+      if (override === null) delete targets[targetId];
+      else targets[targetId] = override;
+      libtv.targets = targets;
+      raw.libtv = libtv;
+      const validated = projectConfigSchema.safeParse(raw);
+      if (!validated.success) {
+        return { config: null, issues: validated.error.issues.map((issue) => ({ code: "invalid-project-config", message: `Invalid project.config.yaml: ${formatZodIssue(issue)}`, path: "project.config.yaml" })) };
+      }
+      const unsupportedIssue = detectUnsupportedProjectFormat(validated.data, currentAppVersion);
+      if (unsupportedIssue) {
+        return { config: null, issues: [unsupportedIssue] };
+      }
+      // 落盘写入原对象 raw（仅更新 libtv.targets），保留用户或新版本写入的未知扩展字段不被 Zod strip 丢弃。
+      await writeConfigFileAtomic(configPath, stringifyYaml(raw));
+      return { config: validated.data, issues: [] };
+    })
+  );
 }
 
 export interface ProjectPrimaryIdeUpdateResult extends ProjectConfigReadResult {
@@ -525,69 +530,73 @@ export async function setProjectPrimaryIde(
     };
   }
   const configPath = path.join(projectRoot, "project.config.yaml");
-  return enqueueConfigWrite(configPath, async () => {
-    await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
-    if (!(await fs.pathExists(configPath))) {
-      return {
-        config: null,
-        issues: [{ code: "missing-config", message: "Missing project.config.yaml", path: "project.config.yaml" }],
-        updated: false
-      };
-    }
-    let raw: Record<string, unknown>;
-    try {
-      const parsed = parseYaml<unknown>(await retryTransientFsError(() => fs.readFile(configPath, "utf8")));
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("配置根节点必须是对象");
+  await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
+  return withProjectFileLock(projectRoot, "project-write", () =>
+    enqueueConfigWrite(configPath, async () => {
+      await assertNoSymlinkInsideRoot(projectRoot, configPath, "project.config.yaml");
+      if (!(await fs.pathExists(configPath))) {
+        return {
+          config: null,
+          issues: [{ code: "missing-config", message: "Missing project.config.yaml", path: "project.config.yaml" }],
+          updated: false
+        };
       }
-      raw = parsed as Record<string, unknown>;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        config: null,
-        issues: [{ code: "invalid-project-config-yaml", message, path: "project.config.yaml" }],
-        updated: false
-      };
-    }
+      let raw: Record<string, unknown>;
+      try {
+        const parsed = parseYaml<unknown>(await retryTransientFsError(() => fs.readFile(configPath, "utf8")));
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("配置根节点必须是对象");
+        }
+        raw = parsed as Record<string, unknown>;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          config: null,
+          issues: [{ code: "invalid-project-config-yaml", message, path: "project.config.yaml" }],
+          updated: false
+        };
+      }
 
-    const currentValidated = projectConfigSchema.safeParse(raw);
-    if (!currentValidated.success) {
-      return {
-        config: null,
-        issues: currentValidated.error.issues.map((issue) => ({
-          code: "invalid-project-config",
-          message: `Invalid project.config.yaml: ${formatZodIssue(issue)}`,
-          path: "project.config.yaml"
-        })),
-        updated: false
-      };
-    }
-    const unsupportedCurrent = detectUnsupportedProjectFormat(currentValidated.data, currentAppVersion);
-    if (unsupportedCurrent) {
-      return { config: null, issues: [unsupportedCurrent], updated: false };
-    }
-    if (currentValidated.data.ide === ide) {
-      return { config: currentValidated.data, issues: [], updated: false };
-    }
+      const currentValidated = projectConfigSchema.safeParse(raw);
+      if (!currentValidated.success) {
+        return {
+          config: null,
+          issues: currentValidated.error.issues.map((issue) => ({
+            code: "invalid-project-config",
+            message: `Invalid project.config.yaml: ${formatZodIssue(issue)}`,
+            path: "project.config.yaml"
+          })),
+          updated: false
+        };
+      }
+      const unsupportedCurrent = detectUnsupportedProjectFormat(currentValidated.data, currentAppVersion);
+      if (unsupportedCurrent) {
+        return { config: null, issues: [unsupportedCurrent], updated: false };
+      }
+      if (currentValidated.data.ide === ide) {
+        return { config: currentValidated.data, issues: [], updated: false };
+      }
 
-    raw.ide = ide;
-    const validated = projectConfigSchema.safeParse(raw);
-    if (!validated.success) {
-      return {
-        config: null,
-        issues: validated.error.issues.map((issue) => ({
-          code: "invalid-project-config",
-          message: `Invalid project.config.yaml: ${formatZodIssue(issue)}`,
-          path: "project.config.yaml"
-        })),
-        updated: false
-      };
-    }
-    const unsupportedNext = detectUnsupportedProjectFormat(validated.data, currentAppVersion);
-    if (unsupportedNext) {
-      return { config: null, issues: [unsupportedNext], updated: false };
-    }
-    await writeConfigFileAtomic(configPath, stringifyYaml(validated.data));
-    return { config: validated.data, issues: [], updated: true };
-  });
+      raw.ide = ide;
+      const validated = projectConfigSchema.safeParse(raw);
+      if (!validated.success) {
+        return {
+          config: null,
+          issues: validated.error.issues.map((issue) => ({
+            code: "invalid-project-config",
+            message: `Invalid project.config.yaml: ${formatZodIssue(issue)}`,
+            path: "project.config.yaml"
+          })),
+          updated: false
+        };
+      }
+      const unsupportedNext = detectUnsupportedProjectFormat(validated.data, currentAppVersion);
+      if (unsupportedNext) {
+        return { config: null, issues: [unsupportedNext], updated: false };
+      }
+      // 落盘写入原对象 raw（仅更新 ide），保留用户或新版本写入的未知扩展字段不被 Zod strip 丢弃。
+      await writeConfigFileAtomic(configPath, stringifyYaml(raw));
+      return { config: validated.data, issues: [], updated: true };
+    })
+  );
 }
