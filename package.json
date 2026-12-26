@@ -30,8 +30,8 @@
     "verify:v0.2": "pnpm build && pnpm test && pnpm example:verify"
   },
   "devDependencies": {
-    "@types/node": "^24.6.0",
-    "typescript": "^5.9.3",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
     "vitepress": "^1.6.4"
   }
 }
