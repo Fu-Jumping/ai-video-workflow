@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -11,7 +12,10 @@ import type { WorkspaceDocument } from "../../src/ui/components/workspace/docume
 import { installDesktopStub, okBody, resetUiState, routingApiRequest } from "./helpers.js";
 import { expectNoExternalCalls, installZeroExternalProbe, restoreZeroExternalProbe } from "./zero-external.js";
 
-const script = readFileSync(path.resolve(process.cwd(), "../../test-projects/script-tests/04-yunshang-zaoshi/剧本.md"), "utf8");
+const script = readFileSync(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../fixtures/script-tests/04-yunshang-zaoshi/剧本.md"),
+  "utf8"
+);
 const SCRIPT = "01_概念策划/剧本.md";
 const KERNEL = "01_概念策划/故事内核.md";
 const BRIEF = "00_前期研究/04_创作简报.md";

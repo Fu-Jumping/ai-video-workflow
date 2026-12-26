@@ -5,7 +5,9 @@
 | Command | Coverage | Notes |
 | --- | --- | --- |
 | `pnpm build` | CLI tsup bundle + VitePress docs build | Includes VitePress dead-link checks |
+| `pnpm typecheck` | Monorepo TypeScript check (CLI + Desktop unified & `node`/`web`/`tests` + Docs) | Verifies every `tsconfig` boundary in one command |
 | `pnpm test` | All `apps/cli/` Vitest suites | Bootstraps official example mirrors on clean clones |
+| `pnpm test:scripts` | Repository script test suite (`node --test scripts/*.test.mjs`) | Covers bilingual docs, public release audit, and CI/workflow hygiene |
 | `pnpm --filter cranefilm exec tsc --noEmit` | Strict CLI TypeScript check | Clean exit 0 |
 | `pnpm desktop:build` | Electron + Vite/React full desktop build | Required for all desktop changes |
 | `pnpm desktop:test` | Desktop service & UI Vitest suites | Clear `ELECTRON_RUN_AS_NODE` on Windows; avoid bare `--` |
@@ -22,7 +24,7 @@
 
 **Serial execution rule**: Commands touching `apps/cli/dist` MUST run serially — running them in parallel causes race failures (`docs/en/contributors/testing.md`).
 
-**CI**: `.github/workflows/ci.yml` runs `verify:v0.2`, bilingual/public audits, and mock adapter tests; `.github/workflows/pr-title.yml` enforces English-only Conventional Commits (D68).
+**CI**: `.github/workflows/ci.yml` runs `audit:public-release:strict`, `docs:check-bilingual`, `test:scripts`, CLI `tsc --noEmit`, Docs `tsc -p docs/tsconfig.json --noEmit`, `verify:v0.2`, Desktop unified + split (`node`/`web`/`tests`) `tsc --noEmit`, `desktop:build`, and the Desktop full non-GUI Vitest suite; `.github/workflows/pr-title.yml` enforces English-only Conventional Commits (D68).
 
 ## 2. Change-Type x Verification Matrix `[Universal]`
 

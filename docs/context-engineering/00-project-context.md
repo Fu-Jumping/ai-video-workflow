@@ -63,10 +63,11 @@ Canonical vs. Example: `packs/` is the specification; `examples/官方示例-云
 2. Downstream steps must never invent facts contradicting upstream steps; fix upstream errors at the source (`workflow-spec.md` §3).
 3. Never leak internal codenames or lazy "see above" inheritance into external delivery prose (`quality-gates.md` §1).
 4. Adapters (Obsidian / LibTV / Dreamina / MCP / IDEs) never create a second workflow or bypass Step 3/4 alignment (`docs/en/contributors/adapter-boundaries.md`).
+5. **Desktop readonly onboarding exception**: In Desktop `readonly` mode, mutations to existing projects are blocked, while initializing a brand-new project in an empty folder (`POST /api/project/create`) is deliberately allowed as an onboarding exception.
 
 ## 6. Mandatory User Confirmation Points `[Universal]`
 
-1. **Credit-spending operations**: any image/video generation or real LibTV / Dreamina execution. `libtv refine` and `libtv apply` require explicit `--allow-generation`. Note: `~/.libtv/credentials.json` (overridable via `LIBTV_CONFIG_DIR`) is machine-global; CLI prints a credential-source notice to stderr before real calls (silent under `--mock`).
+1. **Credit-spending operations**: any image/video generation or real LibTV / Dreamina execution. All five credit-spending LibTV commands (`libtv apply`, `libtv refine`, `libtv node create --run`, `libtv node --run`, and `libtv group create --run`) require explicit `--allow-generation`. Note: `~/.libtv/credentials.json` (overridable via `LIBTV_CONFIG_DIR`) is machine-global; CLI prints a credential-source notice to stderr before real calls (silent under `--mock`).
 2. **Destructive operations**: `export-obsidian --force`, non-dry-run `clean-view`, deleting/resetting/overwriting user files.
 3. **Editing completed steps**: run impact analysis first and report results before editing (`docs/en/workflow/impact-analysis.md`).
 4. **Deviations / relaxed defaults**: writing `deviations.yaml` or relaxing Step 5 duration/model caps.

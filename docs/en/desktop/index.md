@@ -1,6 +1,6 @@
 # CraneFilm — Director Companion Workbench
 
-**CraneFilm** (`apps/desktop/`) is the Electron + React visual workbench built specifically for human directors working on an `cranefilm` film project. It reads and writes the exact same local project folder (`project.config.yaml`, `01_概念策划/` through `07_发布物料/`, `素材记录/`, and `.cranefilm/`) as the CLI and external AI clients — so you never have to choose between visual editing and AI collaboration.
+**CraneFilm** (`apps/desktop/`) is the Electron + React visual workbench built specifically for human directors working on a `cranefilm` film project. It reads and writes the exact same local project folder (`project.config.yaml`, `01_概念策划/` through `07_发布物料/`, `素材记录/`, and `.cranefilm/`) as the CLI and external AI clients — so you never have to choose between visual editing and AI collaboration.
 
 ## Download, Verify, and Launch
 
@@ -49,7 +49,7 @@ CraneFilm uses a **Darkroom Cyan-Blue dual theme** (dark-first for evaluating im
 
 ### Start Page (`#/open`) & Overview (`#/overview`)
 
-- **New Project**: pick project name, parent folder, aspect ratio, default image/video models, primary external AI editor, workflow profile (`standard` or `agile`), and keyframe mode (`all`, `on_demand`, or `skip` — defaults to `standard` + `on_demand`).
+- **New Project**: pick project name, parent folder, aspect ratio, default image/video models, primary external AI editor, workflow profile (`standard` or `agile`), and keyframe mode (`all`, `on_demand`, or `skip` — defaults to `standard` + `on_demand`). Even when Desktop runs in `readonly` mode (which blocks edits to existing projects), initializing a brand-new project in an empty folder (`POST /api/project/create`) remains intentionally allowed.
 - **Import Existing Script**: paste or select an existing script file directly during onboarding so Desktop initializes the project in script-first mode (`01_概念策划/剧本.md`) without manual CLI commands.
 - **Open Existing Project**: open any CLI-generated or Desktop-generated project folder, with recent-project health checks and one-click relinking if a folder moved.
 - **Overview (`#/overview`)**: live snapshot of step completion, shot counts, media readiness, pending external review items, and quick jumps into any stage.

@@ -63,7 +63,7 @@
 ### 严禁回退的核心保护机制
 
 - `sync` 绝不覆写已有的 `AGENTS.md`、`文档/智能体工作区/*`、`CLAUDE.md` 或用户自管宿主文件。
-- `verify` 在扫描项目级 Markdown 链接时自动忽略 `_views/`、`.obsidian/`、`SOUL.md`、`USER.md` 与 `memory/`，并识别需要合并共享入口块的自定义 `AGENTS.md`，而非直接覆写。
+- `verify` 在扫描项目级 Markdown 链接时自动忽略 `_views/`、`.obsidian/`、`.agents/`、`.cranefilm/`、`SOUL.md`、`USER.md` 与 `memory/`，并识别需要合并共享入口块的自定义 `AGENTS.md`，而非直接覆写。
 - Obsidian 默认增量导出完整保留 `04_个人笔记/` 与用户手改文件，拒绝在存在 `.git` 时执行 `--force` 删除，且禁止将输出指向项目根或项目父目录。
 - MCP 只读查询工具与 Obsidian 投影清单绝不泄露本机绝对路径，且绝不改动步骤源文件（仅受控 `review_push` 工具向 `.cranefilm/review-queue/` 推送待审批次）。
 

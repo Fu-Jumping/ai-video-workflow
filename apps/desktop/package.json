@@ -2,7 +2,7 @@
   "name": "cranefilm-desktop",
   "version": "0.1.0",
   "description": "CraneFilm — AI 视频工作流导演伴侣桌面客户端",
-  "author": "AVW",
+  "author": "CraneFilm contributors",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,6 +13,7 @@
     "postinstall": "node ./scripts/install-electron.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "vitest run",
+    "test:non-gui": "vitest run --exclude tests/electron-smoke.test.ts --exclude tests/electron-smoke-child.test.ts",
     "desktop:dev": "node --import ./scripts/dev-exit-guard.mjs ./node_modules/electron-vite/bin/electron-vite.js dev",
     "desktop:build": "electron-vite build",
     "desktop:audit-package": "node ./scripts/run-packaging-audit.mjs --require-ffmpeg-binaries",

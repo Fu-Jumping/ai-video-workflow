@@ -39,7 +39,6 @@ const SYMLINK_SCAN_ROOTS = [
   "scaffolds",
   "schemas",
   "examples",
-  "test-projects",
 ];
 const SYMLINK_SCAN_ROOT_SET = new Set(SYMLINK_SCAN_ROOTS);
 const ROOT_SYMLINK_SKIP_NAMES = new Set([".git", "node_modules", ".tmp", "tmp", ...IGNORED_FILE_NAMES]);

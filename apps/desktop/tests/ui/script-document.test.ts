@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { normalizeSpeakerName, parseScriptDocument } from "../../src/ui/lib/script-document.js";
 
-const yunshang = readFileSync(new URL("../../../../test-projects/script-tests/04-yunshang-zaoshi/剧本.md", import.meta.url), "utf8");
+const yunshang = readFileSync(new URL("../fixtures/script-tests/04-yunshang-zaoshi/剧本.md", import.meta.url), "utf8");
 
 describe("剧本正文解析", () => {
   it("按《云上早市》测试稿识别五场与场首信息", () => {

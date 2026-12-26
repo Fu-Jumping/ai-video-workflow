@@ -9,7 +9,7 @@ export default defineConfig({
     environment: "node",
     setupFiles: ["./tests/vitest-setup.ts"],
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
-    // jsdom 仅组件测试用（tests/ui/** 每文件以 // @vitest-environment jsdom 声明）。
+    // jsdom 按文件显式声明（// @vitest-environment jsdom）：覆盖 tests/ui/** 以及顶层 tests/v6-*.test.ts(x) 组件测试。
     testTimeout: 60000,
     hookTimeout: 60000,
     teardownTimeout: 30000,

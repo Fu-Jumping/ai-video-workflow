@@ -410,11 +410,11 @@ describe("check-bilingual-docs", () => {
     );
   });
 
-  test("U-187: ignores desktop.ini, skips apps/*/release & docs/.vitepress/.temp, and catches root & test-projects symlinks", () => {
+  test("U-187: ignores desktop.ini, skips apps/*/release & docs/.vitepress/.temp, and catches root & fixture symlinks", () => {
     const dir = createTempFixture({
       "desktop.ini": "[.ShellClassInfo]\n",
       "docs/en/desktop.ini": "[.ShellClassInfo]\n",
-      "test-projects/sample.md": "# Sample\n",
+      "apps/desktop/tests/fixtures/sample.md": "# Sample\n",
     });
     const missingTarget = path.join(dir, "missing-target");
 
@@ -428,16 +428,19 @@ describe("check-bilingual-docs", () => {
     const cleanRes = checkBilingualDocs(dir);
     assert.equal(cleanRes.ok, true, JSON.stringify(cleanRes.errors));
 
-    // Symlinks on non-governance root file and inside test-projects/ MUST be caught
+    // Symlinks on non-governance root file and inside apps/desktop/tests/fixtures/ MUST be caught
     const rootLink = createBrokenSymlink(path.join(dir, "AGENTS.md"), missingTarget);
-    const tpLink = createBrokenSymlink(path.join(dir, "test-projects", "bad-link.md"), missingTarget);
-    assert.equal(rootLink && tpLink, true, "Expected symlink/junction creation to succeed in temp fixture");
+    const fixtureLink = createBrokenSymlink(
+      path.join(dir, "apps", "desktop", "tests", "fixtures", "bad-link.md"),
+      missingTarget
+    );
+    assert.equal(rootLink && fixtureLink, true, "Expected symlink/junction creation to succeed in temp fixture");
 
     const badRes = checkBilingualDocs(dir);
     assert.equal(badRes.ok, false);
     const symFiles = new Set(badRes.errors.filter((e) => e.rule === "ZERO-SYMLINK").map((e) => e.file));
     assert.equal(symFiles.has("AGENTS.md"), true);
-    assert.equal(symFiles.has("test-projects/bad-link.md"), true);
+    assert.equal(symFiles.has("apps/desktop/tests/fixtures/bad-link.md"), true);
     assert.equal(symFiles.has("apps/desktop/release/win-unpacked/skip-link"), false);
     assert.equal(symFiles.has("docs/.vitepress/.temp/skip-link"), false);
   });

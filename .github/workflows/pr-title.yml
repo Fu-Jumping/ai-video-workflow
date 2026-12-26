@@ -9,10 +9,18 @@ permissions:
   contents: read
   pull-requests: read
 
+concurrency:
+  group: pr-title-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pr-title:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: Enforce English-only Conventional Commits (PR title & PR commits)
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
@@ -32,7 +40,7 @@ jobs:
             if (!conventional.test(title) && !githubRevert.test(title)) {
               errors.push(`PR title must follow Conventional Commits (e.g. "feat(cli): add ...") or GitHub Revert ("Revert \\"...\\""): ${title}`);
             }
-            if (!githubRevert.test(title) && cjkPattern.test(title)) {
+            if (cjkPattern.test(title)) {
               errors.push(`PR title must be written in English only (no CJK characters): ${title}`);
             }
 
@@ -65,10 +73,8 @@ jobs:
                   const fullMessage = String(item.commit?.message || "").trim();
                   const subject = (fullMessage.split(/\r?\n/)[0] || "").trim();
 
-                  if (mergeCommit.test(subject) || githubRevert.test(subject)) {
-                    continue;
-                  }
-                  if (!conventional.test(subject)) {
+                  const skipConventional = mergeCommit.test(subject) || githubRevert.test(subject);
+                  if (!skipConventional && !conventional.test(subject)) {
                     errors.push(`Commit ${sha} subject must follow Conventional Commits: ${subject}`);
                   }
                   if (cjkPattern.test(fullMessage)) {

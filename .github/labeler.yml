@@ -8,7 +8,6 @@ desktop:
   - changed-files:
       - any-glob-to-any-file:
           - "apps/desktop/**"
-          - "test-projects/**"
 
 packs:
   - changed-files:

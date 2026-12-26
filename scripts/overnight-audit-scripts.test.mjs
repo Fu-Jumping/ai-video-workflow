@@ -280,7 +280,7 @@ describe("Stage 2 S2-2 regression: CI workflow pinning & test wiring (U-021, U-1
     assert.equal(docsPages.includes("pnpm install --frozen-lockfile --filter cranefilm-root"), true);
     assert.equal(docsPages.includes("--ignore-scripts"), false);
 
-    for (const wfName of ["ci.yml", "docs-pages.yml", "labeler.yml", "build-ffmpeg-lgpl.yml"]) {
+    for (const wfName of ["ci.yml", "docs-pages.yml", "labeler.yml", "build-ffmpeg-lgpl.yml", "pr-title.yml"]) {
       const text = fs.readFileSync(path.join(workflowsDir, wfName), "utf8");
       assert.match(text, /timeout-minutes:\s*\d+/, `${wfName} must declare timeout-minutes`);
     }
@@ -329,10 +329,10 @@ describe("Stage 3 Wave A1 regression: .gitattributes, dependabot & labeler hygie
     assert.equal(docsIssue.includes('"documentation"'), false);
 
     const labeler = fs.readFileSync(path.join(REPO_ROOT, ".github", "labeler.yml"), "utf8");
+    assert.equal(labeler.includes('"test-projects/**"'), false, ".github/labeler.yml must not keep stale test-projects/**");
     for (const glob of [
       "scaffolds/**",
       "schemas/**",
-      "test-projects/**",
       "package.json",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
@@ -433,5 +433,167 @@ describe("Stage 3 Wave D1c regression: bilingual docs, LibTV CLI parity & asset 
       }
       assert.equal(content.includes("{{Image"), false, `${rel} contains unescaped Vue Mustache {{Image`);
     }
+  });
+});
+
+describe("Stage 4 Wave A5 regression: docs/brand/test-config/PR-title/fixture relocation (U-218 to U-223)", () => {
+  test("U-218 & U-220: overview, changelog, context-engineering, and onboarding docs stay aligned with live repo facts", () => {
+    const overview = fs.readFileSync(path.join(REPO_ROOT, "WORKFLOW_OVERVIEW.md"), "utf8");
+    assert.equal(overview.includes("13 MCP tools"), true);
+    assert.equal(overview.includes("3 dynamic resource templates"), true);
+    assert.equal(overview.includes("6 workflow prompts"), true);
+
+    const changelog = fs.readFileSync(path.join(REPO_ROOT, "CHANGELOG.md"), "utf8");
+    assert.equal(changelog.includes("3 dynamic resource templates"), true);
+    assert.equal(changelog.includes("`apply`, `refine`, `node create --run`, `node --run`, `group create --run`"), true);
+    assert.equal(changelog.includes("**D68**"), true);
+    assert.equal(changelog.includes("**D69**"), true);
+    assert.equal(changelog.includes(".cranefilm/trash/"), true);
+    assert.equal(changelog.includes("pnpm typecheck"), true);
+    assert.equal(changelog.includes("## [0.2.0]"), true);
+
+    const ctx00 = fs.readFileSync(path.join(REPO_ROOT, "docs/context-engineering/00-project-context.md"), "utf8");
+    for (const token of [
+      "libtv apply",
+      "libtv refine",
+      "libtv node create --run",
+      "libtv node --run",
+      "libtv group create --run",
+      "POST /api/project/create",
+    ]) {
+      assert.equal(ctx00.includes(token), true, `00-project-context.md missing: ${token}`);
+    }
+
+    const ctx06 = fs.readFileSync(path.join(REPO_ROOT, "docs/context-engineering/06-verification-gates.md"), "utf8");
+    for (const token of ["`pnpm typecheck`", "`pnpm test:scripts`", "`audit:public-release:strict`", "`desktop:build`"]) {
+      assert.equal(ctx06.includes(token), true, `06-verification-gates.md missing: ${token}`);
+    }
+
+    for (const rel of [
+      "docs/en/contributors/onboarding-initialization-notes.md",
+      "docs/zh/contributors/onboarding-initialization-notes.md",
+    ]) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      assert.equal(content.includes("`.agents/`"), true, `${rel} missing .agents/`);
+      assert.equal(content.includes("`.cranefilm/`"), true, `${rel} missing .cranefilm/`);
+    }
+
+    for (const rel of ["docs/en/desktop/index.md", "docs/zh/desktop/index.md"]) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      assert.equal(content.includes("POST /api/project/create"), true, `${rel} missing readonly empty-folder exception note`);
+      assert.equal(content.includes("`readonly`"), true, `${rel} missing readonly note`);
+    }
+  });
+
+  test("U-219: brand grammar and desktop package author are clean", () => {
+    for (const rel of ["docs/en/desktop/index.md", "docs/en/contributors/mcp-adapter.md"]) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      assert.equal(content.includes("an `cranefilm`"), false, `${rel} still contains "an \`cranefilm\`"`);
+    }
+    const projectRootSrc = fs.readFileSync(path.join(REPO_ROOT, "apps/cli/src/lib/project-root.ts"), "utf8");
+    assert.equal(projectRootSrc.includes("already an cranefilm project"), false);
+    assert.equal(projectRootSrc.includes("already a cranefilm project"), true);
+
+    const desktopPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "apps/desktop/package.json"), "utf8"));
+    assert.equal(desktopPkg.author, "CraneFilm contributors");
+  });
+
+  test("U-221: desktop package exposes test:non-gui and vitest.config.ts documents all jsdom tests", () => {
+    const desktopPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "apps/desktop/package.json"), "utf8"));
+    assert.equal(
+      desktopPkg.scripts["test:non-gui"],
+      "vitest run --exclude tests/electron-smoke.test.ts --exclude tests/electron-smoke-child.test.ts"
+    );
+
+    const vitestCfg = fs.readFileSync(path.join(REPO_ROOT, "apps/desktop/vitest.config.ts"), "utf8");
+    assert.equal(vitestCfg.includes("tests/ui/**"), true);
+    assert.equal(vitestCfg.includes("tests/v6-*.test.ts(x)"), true);
+  });
+
+  test("U-222: pr-title.yml pins setup-node, sets concurrency/timeout, and rejects CJK even in Revert/Merge messages", () => {
+    const prTitleYml = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/pr-title.yml"), "utf8");
+    assert.match(prTitleYml, /^concurrency:/m);
+    assert.match(prTitleYml, /cancel-in-progress:\s*true/);
+    assert.match(prTitleYml, /timeout-minutes:\s*5/);
+    assert.equal(
+      prTitleYml.includes("uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"),
+      true
+    );
+    assert.equal(prTitleYml.includes("!githubRevert.test(title) && cjkPattern.test(title)"), false);
+    assert.equal(prTitleYml.includes("if (mergeCommit.test(subject) || githubRevert.test(subject)) {\n                    continue;"), false);
+
+    // Execute the embedded node -e script directly against Revert CJK & English titles (no network call without GITHUB_TOKEN)
+    const match = prTitleYml.match(/node -e '([\s\S]*?)'\s*$/);
+    assert.ok(match, "Expected embedded node -e script in pr-title.yml");
+    const embeddedJs = match[1];
+
+    const runTitle = (prTitle) => {
+      try {
+        const stdout = execFileSync(process.execPath, ["-e", embeddedJs], {
+          env: { PATH: process.env.PATH || "", PR_TITLE: prTitle },
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        return { ok: true, output: stdout };
+      } catch (err) {
+        return { ok: false, output: `${err.stdout || ""}${err.stderr || ""}` };
+      }
+    };
+
+    const cjkRevert = runTitle('Revert "修复中文标题"');
+    assert.equal(cjkRevert.ok, false, "Revert PR title with CJK must fail");
+    assert.equal(cjkRevert.output.includes("English only"), true);
+
+    const enRevert = runTitle('Revert "feat(cli): add check"');
+    assert.equal(enRevert.ok, true, `English Revert PR title must pass: ${enRevert.output}`);
+
+    const enConventional = runTitle("docs(desktop): clarify readonly project creation");
+    assert.equal(enConventional.ok, true, `English Conventional PR title must pass: ${enConventional.output}`);
+  });
+
+  test("U-223: test-projects/ relocated into apps/desktop/tests/fixtures/script-tests/ with zero stale references", () => {
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, "test-projects")), false, "root test-projects/ must be removed");
+
+    const expectedFixtures = [
+      "README.md",
+      "01-neon-harbor-rain/README.md",
+      "01-neon-harbor-rain/script.md",
+      "02-blue-breakfast-van/README.md",
+      "02-blue-breakfast-van/script.md",
+      "03-borrowed-sword-inn/README.md",
+      "03-borrowed-sword-inn/script.md",
+      "04-yunshang-zaoshi/README.md",
+      "04-yunshang-zaoshi/剧本.md",
+    ];
+    for (const rel of expectedFixtures) {
+      const abs = path.join(REPO_ROOT, "apps/desktop/tests/fixtures/script-tests", ...rel.split("/"));
+      assert.equal(fs.existsSync(abs), true, `Missing relocated fixture: ${rel}`);
+    }
+
+    for (const rel of [
+      "apps/desktop/tests/ui/script-document.test.ts",
+      "apps/desktop/tests/ui/script-review.test.tsx",
+    ]) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      assert.equal(content.includes("test-projects"), false, `${rel} still references test-projects`);
+      assert.equal(
+        content.includes("../fixtures/script-tests/04-yunshang-zaoshi/剧本.md"),
+        true,
+        `${rel} must reference relocated fixture path`
+      );
+      assert.equal(content.includes("import.meta.url"), true, `${rel} must resolve fixture relative to import.meta.url`);
+    }
+    const scriptReview = fs.readFileSync(
+      path.join(REPO_ROOT, "apps/desktop/tests/ui/script-review.test.tsx"),
+      "utf8"
+    );
+    assert.equal(
+      scriptReview.includes("fileURLToPath(import.meta.url)"),
+      true,
+      "script-review.test.tsx runs under jsdom and must pass a string path via fileURLToPath(import.meta.url) to readFileSync"
+    );
+
+    const bilingualScript = fs.readFileSync(path.join(REPO_ROOT, "scripts/check-bilingual-docs.mjs"), "utf8");
+    assert.equal(bilingualScript.includes('"test-projects"'), false);
   });
 });

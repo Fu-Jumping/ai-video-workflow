@@ -1,6 +1,6 @@
 # MCP Adapter
 
-The MCP adapter exposes an `cranefilm` project to agent clients as read-only context, alongside an explicit `review_push` tool for submitting external edit summaries to Desktop review.
+The MCP adapter exposes a `cranefilm` project to agent clients as read-only context, alongside an explicit `review_push` tool for submitting external edit summaries to Desktop review.
 
 MCP adapter work starts with resources, prompts, and read-only tools. Except for `review_push` (which writes only to `.cranefilm/review-queue/`), it must not become another workflow source, and it must not edit project Step files.
 

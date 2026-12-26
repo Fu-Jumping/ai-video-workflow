@@ -63,7 +63,7 @@ Initialization and sync follow three distinct write policies:
 ### Core Protections That Must Never Regress
 
 - `sync` never overwrites existing `AGENTS.md`, `文档/智能体工作区/*`, `CLAUDE.md`, or unmanaged user host files.
-- `verify` ignores `_views/`, `.obsidian/`, `SOUL.md`, `USER.md`, and `memory/` when scanning project-level Markdown links, and detects custom `AGENTS.md` files that need the shared workflow block merged instead of overwritten.
+- `verify` ignores `_views/`, `.obsidian/`, `.agents/`, `.cranefilm/`, `SOUL.md`, `USER.md`, and `memory/` when scanning project-level Markdown links, and detects custom `AGENTS.md` files that need the shared workflow block merged instead of overwritten.
 - Obsidian incremental export preserves `04_个人笔记/` and user-edited files, refuses `--force` deletion when `.git` is present, and forbids targeting the project root or parent directory.
 - MCP read-only tools and Obsidian manifests never leak machine-local absolute paths and never mutate Step source files (only the controlled `review_push` tool pushes pending review batches to `.cranefilm/review-queue/`).
 
