@@ -11,6 +11,9 @@ import "@fontsource-variable/jetbrains-mono/index.css";
 import "./app.css";
 import { App } from "./app.js";
 import { ErrorBoundary } from "./components/ui/error-boundary.js";
+import { resetProposalSelections } from "./components/workspace/proposal-selection-store.js";
+import { applyDocumentLocale, getLocaleMode } from "./lib/i18n.js";
+import { navigate } from "./lib/router.js";
 
 // 仅开发演示：dev server 下带 ?demo=1 打开时装内存桥桩（夹具数据），供浏览器截图验收。
 const demoReady =
@@ -22,11 +25,14 @@ const container = document.getElementById("root");
 if (container === null) {
   throw new Error("挂载点 #root 不存在：请检查 src/ui/index.html。");
 }
+// 渲染首帧前立即同步 <html lang> / data-locale / dir，避免异步设置未返回时短暂停留在默认 zh-CN。
+applyDocumentLocale(getLocaleMode());
 void demoReady.then(() => {
   createRoot(container).render(
     <ErrorBoundary
       onGoHome={() => {
-        window.location.hash = "#/open";
+        resetProposalSelections();
+        navigate("open", {}, { skipGuards: true });
       }}
     >
       <App />

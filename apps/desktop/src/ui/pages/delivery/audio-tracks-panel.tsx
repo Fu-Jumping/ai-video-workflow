@@ -156,8 +156,10 @@ export function AudioTracksPanel({
         const minDeltaByTrim = -cur.origTrimStart;
         const minDeltaByZero = -cur.origStart;
         const clampedDelta = Math.max(Math.max(minDeltaByTrim, minDeltaByZero), Math.min(maxStart - cur.origStart, deltaSec));
-        nextStart = Math.max(0, quantizeAudioFrame(cur.origStart + clampedDelta, fps));
-        nextTrimStart = Math.max(0, quantizeAudioFrame(cur.origTrimStart + (nextStart - cur.origStart), fps));
+        const quantizedStart = quantizeAudioFrame(cur.origStart + clampedDelta, fps);
+        nextStart = Math.max(0, Math.min(maxStart, quantizedStart));
+        const appliedDelta = nextStart - cur.origStart;
+        nextTrimStart = Math.max(0, quantizeAudioFrame(cur.origTrimStart + appliedDelta, fps));
         nextEnd = cur.origEnd;
       } else if (cur.mode === "trim-right") {
         const minEnd = cur.origStart + MIN_AUDIO_CLIP_SECONDS;

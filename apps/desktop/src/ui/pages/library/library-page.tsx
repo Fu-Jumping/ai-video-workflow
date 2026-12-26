@@ -5,7 +5,7 @@
 // - 局部裁切、设为定妆（0 额度）、指派关键帧/镜头；
 // - 项目内自由创作台（生图 + 无声生视频，65 模型目录 + 切换降级拦截 + 有序槽位重排联动占位符）。
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowRight, Copy, FileText, FolderInput, FolderOpen, FolderSearch, Images, Pencil, Trash2, Upload } from "lucide-react";
+import { ArchiveRestore, ArrowRight, Copy, FileText, FolderInput, FolderOpen, FolderSearch, Images, Pencil, RefreshCw, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { SurfaceHeader, Zone } from "../../components/surface.js";
@@ -18,6 +18,7 @@ import {
 } from "../../components/workspace/external-files-changed-banner.js";
 import { ApiError } from "../../lib/api-client.js";
 import { getDesktopBridge, type ProjectFilesChangedEvent } from "../../lib/desktop.js";
+import { useLocale } from "../../lib/i18n.js";
 import { hasOpenModalDialog } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { copyTextToClipboard, promptClient } from "../../lib/prompt-client.js";
@@ -25,12 +26,15 @@ import { navigate } from "../../lib/router.js";
 import { getOpenSummary, subscribeOpenSummary } from "../../lib/session-store.js";
 import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { step2SettingsClient } from "../../lib/step2-settings-client.js";
+import { formatTimestampLocalized } from "../../../shared/i18n/formatter.js";
 import {
   referencesClient,
   type OrphanReferenceFile,
   type ReferenceDocumentViewItem,
   type ReferenceFilterTab,
   type ReferenceViewItem,
+  type SafeTrashEntry,
+  type SafeTrashEntryKind,
 } from "../../lib/references-client.js";
 import {
   CropDialog,
@@ -143,6 +147,20 @@ const EMPTY_COUNTS: Record<ReferenceFilterTab, number> = {
   missing: 0,
 };
 
+const TRASH_KIND_LABELS: Record<SafeTrashEntryKind, string> = {
+  "crop-cache": "裁切缓存",
+  reference: "参考图",
+  media: "媒体",
+  other: "其他",
+};
+
+function formatTrashBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function LibraryPage() {
   const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary, getOpenSummary);
   const projectRoot = summary?.projectRoot ?? null;
@@ -154,6 +172,7 @@ export function LibraryPage() {
   const prevRootRef = useRef(projectRoot);
   const loadSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const effectiveLocale = useLocale();
   const missingPollCountsRef = useRef<Map<string, number>>(new Map());
 
   const [filter, setFilter] = useState<ReferenceFilterTab>("all");
@@ -174,6 +193,19 @@ export function LibraryPage() {
   const [lightbox, setLightbox] = useState<{ title: string; items: LightboxImageItem[] } | null>(null);
   const [metaEditTarget, setMetaEditTarget] = useState<MetaEditTarget | null>(null);
   const [cleanDialogOpen, setCleanDialogOpen] = useState(false);
+  const [trashDialogOpen, setTrashDialogOpen] = useState(false);
+  const [trashItems, setTrashItems] = useState<SafeTrashEntry[]>([]);
+  const [trashTotalCount, setTrashTotalCount] = useState(0);
+  const [trashTotalBytes, setTrashTotalBytes] = useState(0);
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [trashBusy, setTrashBusy] = useState(false);
+  const [trashError, setTrashError] = useState<string | null>(null);
+  const [trashNotice, setTrashNotice] = useState<string | null>(null);
+  const [trashConfirmDeleteId, setTrashConfirmDeleteId] = useState<string | null>(null);
+  const [trashConfirmEmpty, setTrashConfirmEmpty] = useState(false);
+  const [trashConflictEntryId, setTrashConflictEntryId] = useState<string | null>(null);
+  const trashSeqRef = useRef(0);
+  const trashActionLockRef = useRef(false);
   const [relinkFolderOpen, setRelinkFolderOpen] = useState(false);
   const [relinkFolderPath, setRelinkFolderPath] = useState("");
   const [ingestBarOpen, setIngestBarOpen] = useState(false);
@@ -271,6 +303,19 @@ export function LibraryPage() {
     setRecentBatchIngest(null);
     setPendingFreeformTaskIds([]);
     setCleanDialogOpen(false);
+    trashSeqRef.current += 1;
+    trashActionLockRef.current = false;
+    setTrashDialogOpen(false);
+    setTrashItems([]);
+    setTrashTotalCount(0);
+    setTrashTotalBytes(0);
+    setTrashLoading(false);
+    setTrashBusy(false);
+    setTrashError(null);
+    setTrashNotice(null);
+    setTrashConfirmDeleteId(null);
+    setTrashConfirmEmpty(false);
+    setTrashConflictEntryId(null);
     setAssignTarget(null);
     setAssignCropId("");
     setCropTarget(null);
@@ -704,6 +749,138 @@ export function LibraryPage() {
     }
   };
 
+  const loadTrash = useCallback(async (): Promise<void> => {
+    const seq = ++trashSeqRef.current;
+    const startedRoot = rootRef.current;
+    setTrashLoading(true);
+    setTrashError(null);
+    try {
+      const res = await referencesClient.listTrash();
+      if (!mountedRef.current || seq !== trashSeqRef.current || rootRef.current !== startedRoot) return;
+      const list = Array.isArray(res?.items) ? res.items : [];
+      setTrashItems(list);
+      setTrashTotalCount(typeof res?.totalCount === "number" ? res.totalCount : list.length);
+      setTrashTotalBytes(typeof res?.totalBytes === "number" ? res.totalBytes : 0);
+    } catch (err: unknown) {
+      if (!mountedRef.current || seq !== trashSeqRef.current || rootRef.current !== startedRoot) return;
+      setTrashError(err instanceof Error ? err.message : "读取回收站失败");
+    } finally {
+      if (mountedRef.current && seq === trashSeqRef.current && rootRef.current === startedRoot) {
+        setTrashLoading(false);
+      }
+    }
+  }, []);
+
+  const openTrashDialog = (): void => {
+    setTrashError(null);
+    setTrashNotice(null);
+    setTrashConfirmDeleteId(null);
+    setTrashConfirmEmpty(false);
+    setTrashConflictEntryId(null);
+    setTrashDialogOpen(true);
+    void loadTrash();
+  };
+
+  const closeTrashDialog = (): void => {
+    if (trashBusy) return;
+    trashSeqRef.current += 1;
+    setTrashDialogOpen(false);
+    setTrashError(null);
+    setTrashNotice(null);
+    setTrashConfirmDeleteId(null);
+    setTrashConfirmEmpty(false);
+    setTrashConflictEntryId(null);
+  };
+
+  const handleRestoreTrash = async (entry: SafeTrashEntry, overwrite = false): Promise<void> => {
+    if (isReadOnly || trashActionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    trashActionLockRef.current = true;
+    setTrashBusy(true);
+    setTrashError(null);
+    setTrashNotice(null);
+    setTrashConfirmDeleteId(null);
+    setTrashConfirmEmpty(false);
+    try {
+      await referencesClient.restoreTrash({
+        entryId: entry.id,
+        ...(overwrite ? { overwrite: true } : {}),
+      });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setTrashConflictEntryId(null);
+      setTrashNotice("已恢复文件");
+      await loadTrash();
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      await loadLibrary(filterRef.current, { silent: true });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      refreshShellStatus();
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      if (err instanceof ApiError && err.code === "trash-restore-target-exists") {
+        setTrashConflictEntryId(entry.id);
+      } else {
+        setTrashConflictEntryId(null);
+      }
+      setTrashError(err instanceof Error ? err.message : "恢复回收站文件失败");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        trashActionLockRef.current = false;
+        setTrashBusy(false);
+      }
+    }
+  };
+
+  const handlePruneTrashEntry = async (entryId: string): Promise<void> => {
+    if (isReadOnly || trashActionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    trashActionLockRef.current = true;
+    setTrashBusy(true);
+    setTrashError(null);
+    setTrashNotice(null);
+    setTrashConflictEntryId(null);
+    try {
+      await referencesClient.pruneTrash({ confirmed: true, entryId });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setTrashConfirmDeleteId(null);
+      setTrashNotice("已彻底删除");
+      await loadTrash();
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setTrashError(err instanceof Error ? err.message : "清理回收站文件失败");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        trashActionLockRef.current = false;
+        setTrashBusy(false);
+      }
+    }
+  };
+
+  const handleEmptyTrash = async (): Promise<void> => {
+    if (isReadOnly || trashActionLockRef.current) return;
+    const startedRoot = rootRef.current;
+    trashActionLockRef.current = true;
+    setTrashBusy(true);
+    setTrashError(null);
+    setTrashNotice(null);
+    setTrashConfirmDeleteId(null);
+    setTrashConflictEntryId(null);
+    try {
+      await referencesClient.pruneTrash({ confirmed: true, all: true });
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setTrashConfirmEmpty(false);
+      setTrashNotice("已清空回收站");
+      await loadTrash();
+    } catch (err: unknown) {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setTrashError(err instanceof Error ? err.message : "清理回收站文件失败");
+    } finally {
+      if (mountedRef.current && rootRef.current === startedRoot) {
+        trashActionLockRef.current = false;
+        setTrashBusy(false);
+      }
+    }
+  };
+
   const handleCleanOrphans = async (): Promise<void> => {
     if (isReadOnly || actionLockRef.current) return;
     const startedRoot = rootRef.current;
@@ -893,7 +1070,7 @@ export function LibraryPage() {
   };
 
   const hasPrimaryOverride =
-    cleanDialogOpen || assignTarget !== null || cropTarget !== null || lightbox !== null || metaEditTarget !== null;
+    cleanDialogOpen || trashDialogOpen || assignTarget !== null || cropTarget !== null || lightbox !== null || metaEditTarget !== null;
 
   const hasOpenOverlayRef = useRef(false);
   hasOpenOverlayRef.current = hasPrimaryOverride || relinkFolderOpen || ingestBarOpen;
@@ -1002,6 +1179,17 @@ export function LibraryPage() {
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
               <span>清理</span>
+            </button>
+            <button
+              type="button"
+              data-testid="library-trash-btn"
+              title="回收站"
+              aria-label="回收站"
+              onClick={openTrashDialog}
+              className="wb-btn-chip"
+            >
+              <ArchiveRestore className="h-3.5 w-3.5" aria-hidden />
+              <span>回收站</span>
             </button>
             <button
               type="button"
@@ -1502,101 +1690,105 @@ export function LibraryPage() {
             }
           }}
         >
-          <div data-testid="ref-meta-dialog" className="wb-dialog w-full max-w-md p-4 text-[12px] text-[var(--wb-ink)]">
-            <UserText as="h2" className="mb-3 text-[14px] font-semibold">{metaEditTarget.displayName}</UserText>
-            <div className="mb-3 flex flex-col gap-2">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--wb-ink-2)]">标题</span>
-                <input
-                  type="text"
-                  data-testid="ref-meta-title"
-                  disabled={isReadOnly || busyAction}
-                  value={metaEditTarget.title}
-                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, title: e.target.value } : cur))}
-                  className="wb-input"
-                />
-              </label>
-              <div className="grid grid-cols-2 gap-2">
+          <div data-testid="ref-meta-dialog" className="wb-dialog w-full max-w-md text-[12px] text-[var(--wb-ink)]">
+            <div className="shrink-0 border-b border-[var(--wb-hairline)] px-4 py-3">
+              <UserText as="h2" className="text-[14px] font-semibold">{metaEditTarget.displayName}</UserText>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              <div className="flex flex-col gap-2">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-[var(--wb-ink-2)]">来源平台</span>
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">标题</span>
                   <input
                     type="text"
-                    data-testid="ref-meta-platform"
+                    data-testid="ref-meta-title"
                     disabled={isReadOnly || busyAction}
-                    value={metaEditTarget.sourcePlatform}
-                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourcePlatform: e.target.value } : cur))}
-                    placeholder="如 Midjourney / 即梦"
+                    value={metaEditTarget.title}
+                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, title: e.target.value } : cur))}
+                    className="wb-input"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[var(--wb-ink-2)]">来源平台</span>
+                    <input
+                      type="text"
+                      data-testid="ref-meta-platform"
+                      disabled={isReadOnly || busyAction}
+                      value={metaEditTarget.sourcePlatform}
+                      onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourcePlatform: e.target.value } : cur))}
+                      placeholder="如 Midjourney / 即梦"
+                      className="wb-input"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[var(--wb-ink-2)]">来源模型</span>
+                    <input
+                      type="text"
+                      data-testid="ref-meta-model"
+                      disabled={isReadOnly || busyAction}
+                      value={metaEditTarget.sourceModel}
+                      onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceModel: e.target.value } : cur))}
+                      placeholder="如 MJ v8.2"
+                      className="wb-input"
+                    />
+                  </label>
+                </div>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">来源说明</span>
+                  <input
+                    type="text"
+                    data-testid="ref-meta-note"
+                    disabled={isReadOnly || busyAction}
+                    value={metaEditTarget.sourceNote}
+                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceNote: e.target.value } : cur))}
                     className="wb-input"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-[var(--wb-ink-2)]">来源模型</span>
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">来源提示词</span>
+                  <textarea
+                    rows={3}
+                    data-testid="ref-meta-prompt"
+                    disabled={isReadOnly || busyAction}
+                    value={metaEditTarget.sourcePrompt}
+                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourcePrompt: e.target.value } : cur))}
+                    className="wb-textarea"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">来源网址</span>
+                  <input
+                    type="url"
+                    data-testid="ref-meta-url"
+                    disabled={isReadOnly || busyAction}
+                    value={metaEditTarget.sourceUrl}
+                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceUrl: e.target.value } : cur))}
+                    placeholder="https://..."
+                    className="wb-input"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--wb-ink-2)]">标签（逗号分隔）</span>
                   <input
                     type="text"
-                    data-testid="ref-meta-model"
+                    data-testid="ref-meta-tags"
                     disabled={isReadOnly || busyAction}
-                    value={metaEditTarget.sourceModel}
-                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceModel: e.target.value } : cur))}
-                    placeholder="如 MJ v8.2"
+                    value={metaEditTarget.tagsText}
+                    onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, tagsText: e.target.value } : cur))}
                     className="wb-input"
                   />
                 </label>
               </div>
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--wb-ink-2)]">来源说明</span>
-                <input
-                  type="text"
-                  data-testid="ref-meta-note"
-                  disabled={isReadOnly || busyAction}
-                  value={metaEditTarget.sourceNote}
-                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceNote: e.target.value } : cur))}
-                  className="wb-input"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--wb-ink-2)]">来源提示词</span>
-                <textarea
-                  rows={3}
-                  data-testid="ref-meta-prompt"
-                  disabled={isReadOnly || busyAction}
-                  value={metaEditTarget.sourcePrompt}
-                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourcePrompt: e.target.value } : cur))}
-                  className="wb-textarea"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--wb-ink-2)]">来源网址</span>
-                <input
-                  type="url"
-                  data-testid="ref-meta-url"
-                  disabled={isReadOnly || busyAction}
-                  value={metaEditTarget.sourceUrl}
-                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, sourceUrl: e.target.value } : cur))}
-                  placeholder="https://..."
-                  className="wb-input"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--wb-ink-2)]">标签（逗号分隔）</span>
-                <input
-                  type="text"
-                  data-testid="ref-meta-tags"
-                  disabled={isReadOnly || busyAction}
-                  value={metaEditTarget.tagsText}
-                  onChange={(e) => setMetaEditTarget((cur) => (cur ? { ...cur, tagsText: e.target.value } : cur))}
-                  className="wb-input"
-                />
-              </label>
+              {dialogError ? (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
+                >
+                  {dialogError}
+                </p>
+              ) : null}
             </div>
-            {dialogError ? (
-              <p
-                role="alert"
-                className="mb-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
-              >
-                {dialogError}
-              </p>
-            ) : null}
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[var(--wb-hairline)] px-4 py-3">
               <button
                 type="button"
                 disabled={busyAction}
@@ -1655,20 +1847,24 @@ export function LibraryPage() {
             }
           }}
         >
-          <div className="wb-dialog w-full max-w-md p-4 text-xs text-[var(--wb-ink)]">
-            <h2 className="mb-2 text-sm font-semibold">清理孤图</h2>
-            <p className="mb-3 text-[var(--wb-ink-2)]">
-              {`将 ${orphans.length} 个未登记文件移入回收站。`}
-            </p>
-            {dialogError ? (
-              <p
-                role="alert"
-                className="mb-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
-              >
-                {dialogError}
+          <div className="wb-dialog w-full max-w-md text-xs text-[var(--wb-ink)]">
+            <div className="shrink-0 border-b border-[var(--wb-hairline)] px-4 py-3">
+              <h2 className="text-sm font-semibold">清理孤图</h2>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              <p className="text-[var(--wb-ink-2)]">
+                {`将 ${orphans.length} 个未登记文件移入回收站。`}
               </p>
-            ) : null}
-            <div className="flex flex-wrap justify-end gap-2">
+              {dialogError ? (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
+                >
+                  {dialogError}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[var(--wb-hairline)] px-4 py-3">
               <button
                 type="button"
                 disabled={busyAction}
@@ -1712,9 +1908,12 @@ export function LibraryPage() {
             }
           }}
         >
-          <div className="wb-dialog w-full max-w-md p-4 text-[12px] text-[var(--wb-ink)]">
-            <h2 className="mb-2 text-[14px] font-semibold">{assignTarget.creatorView.title || "参考素材"}</h2>
-            <div className="mb-3 flex flex-col gap-2.5">
+          <div className="wb-dialog w-full max-w-md text-[12px] text-[var(--wb-ink)]">
+            <div className="shrink-0 border-b border-[var(--wb-hairline)] px-4 py-3">
+              <h2 className="text-[14px] font-semibold">{assignTarget.creatorView.title || "参考素材"}</h2>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              <div className="flex flex-col gap-2.5">
               {assignTarget.crops.length > 0 ? (
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] text-[var(--wb-ink-2)]">图片版本</span>
@@ -1828,16 +2027,17 @@ export function LibraryPage() {
                   />
                 </label>
               )}
+              </div>
+              {dialogError ? (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
+                >
+                  {dialogError}
+                </p>
+              ) : null}
             </div>
-            {dialogError ? (
-              <p
-                role="alert"
-                className="mb-3 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
-              >
-                {dialogError}
-              </p>
-            ) : null}
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[var(--wb-hairline)] px-4 py-3">
               <button
                 type="button"
                 disabled={busyAction}
@@ -1857,6 +2057,233 @@ export function LibraryPage() {
                 className="wb-btn-chip is-primary"
               >
                 确定
+              </button>
+            </div>
+          </div>
+        </FocusTrapDialog>
+      ) : null}
+
+      {trashDialogOpen ? (
+        <FocusTrapDialog
+          label="回收站"
+          testId="library-trash-dialog"
+          className="wb-modal-backdrop"
+          onClose={closeTrashDialog}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeTrashDialog();
+          }}
+        >
+          <div className="wb-dialog w-full max-w-2xl text-[12px] text-[var(--wb-ink)]">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--wb-hairline)] px-4 py-3">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[14px] font-semibold">回收站</h2>
+                {trashTotalCount > 0 ? (
+                  <span className="text-[11px] text-[var(--wb-ink-2)]" data-testid="library-trash-summary">
+                    {`${trashTotalCount} 项 · ${formatTrashBytes(trashTotalBytes)}`}
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={trashLoading || trashBusy}
+                  onClick={() => void loadTrash()}
+                  className="wb-btn-chip"
+                  data-testid="library-trash-refresh"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                  <span>刷新</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={trashBusy}
+                  aria-label="关闭"
+                  onClick={closeTrashDialog}
+                  className="wb-btn-chip"
+                  data-testid="library-trash-close-x"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              {trashNotice ? (
+                <p
+                  role="status"
+                  data-testid="library-trash-notice"
+                  className="mb-3 rounded-[var(--radius-control)] border border-[var(--wb-accent)] bg-[var(--wb-surface-2)] px-2.5 py-1.5 text-[12px] text-[var(--wb-ink)]"
+                >
+                  {trashNotice}
+                </p>
+              ) : null}
+              {trashError ? (
+                <div
+                  role="alert"
+                  data-testid="library-trash-error"
+                  className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
+                >
+                  <span>{trashError}</span>
+                  {trashConflictEntryId ? (
+                    <button
+                      type="button"
+                      disabled={isReadOnly || trashBusy}
+                      data-testid="library-trash-overwrite-confirm"
+                      onClick={() => {
+                        const target = trashItems.find((item) => item.id === trashConflictEntryId);
+                        if (target) void handleRestoreTrash(target, true);
+                      }}
+                      className="wb-btn-chip"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                      <span>覆盖恢复</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {trashLoading ? (
+                <p className="py-6 text-center text-[var(--wb-ink-2)]" data-testid="library-trash-loading">
+                  加载中…
+                </p>
+              ) : trashItems.length === 0 ? (
+                <p className="py-6 text-center text-[var(--wb-ink-2)]" data-testid="library-trash-empty-state">
+                  回收站为空
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-2" data-testid="library-trash-list">
+                  {trashItems.map((entry) => {
+                    const confirmingDelete = trashConfirmDeleteId === entry.id;
+                    return (
+                      <li
+                        key={entry.id}
+                        data-testid={`trash-item-${entry.id}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--wb-hairline)] bg-[var(--wb-surface-2)] px-3 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <UserText as="span" className="truncate font-medium text-[var(--wb-ink)]">
+                              {entry.originalName}
+                            </UserText>
+                            <span className="rounded border border-[var(--wb-hairline)] px-1.5 py-0.5 text-[11px] text-[var(--wb-ink-2)]">
+                              {TRASH_KIND_LABELS[entry.kind]}
+                            </span>
+                            <span className="text-[11px] text-[var(--wb-ink-2)]">
+                              {formatTrashBytes(entry.sizeBytes)}
+                            </span>
+                            <span className="text-[11px] text-[var(--wb-ink-2)]">
+                              {formatTimestampLocalized(entry.trashedAt, effectiveLocale)}
+                            </span>
+                          </div>
+                          {entry.originalRelPath ? (
+                            <UserText as="div" className="mt-0.5 truncate text-[11px] text-[var(--wb-ink-2)]">
+                              {entry.originalRelPath}
+                            </UserText>
+                          ) : null}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isReadOnly || trashBusy}
+                            data-testid={`trash-restore-${entry.id}`}
+                            onClick={() => void handleRestoreTrash(entry, false)}
+                            className="wb-btn-chip"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                            <span>恢复</span>
+                          </button>
+                          {confirmingDelete ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isReadOnly || trashBusy}
+                                data-testid={`trash-delete-confirm-${entry.id}`}
+                                onClick={() => void handlePruneTrashEntry(entry.id)}
+                                className="wb-btn-chip is-primary"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                                <span>确认删除</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={trashBusy}
+                                onClick={() => setTrashConfirmDeleteId(null)}
+                                className="wb-btn-chip"
+                              >
+                                取消
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isReadOnly || trashBusy}
+                              data-testid={`trash-delete-${entry.id}`}
+                              onClick={() => {
+                                setTrashConfirmEmpty(false);
+                                setTrashConfirmDeleteId(entry.id);
+                              }}
+                              className="wb-btn-chip"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                              <span>彻底删除</span>
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--wb-hairline)] px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {trashConfirmEmpty ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isReadOnly || trashBusy || trashItems.length === 0}
+                      data-testid="library-trash-empty-confirm"
+                      onClick={() => void handleEmptyTrash()}
+                      className="wb-btn-chip is-primary"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                      <span>确认清空</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={trashBusy}
+                      onClick={() => setTrashConfirmEmpty(false)}
+                      className="wb-btn-chip"
+                    >
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isReadOnly || trashBusy || trashItems.length === 0}
+                    data-testid="library-trash-empty-btn"
+                    onClick={() => {
+                      setTrashConfirmDeleteId(null);
+                      setTrashConfirmEmpty(true);
+                    }}
+                    className="wb-btn-chip"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    <span>清空回收站</span>
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={trashBusy}
+                onClick={closeTrashDialog}
+                className="wb-btn-chip"
+                data-testid="library-trash-close"
+              >
+                关闭
               </button>
             </div>
           </div>

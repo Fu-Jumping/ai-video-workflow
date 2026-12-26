@@ -17,7 +17,7 @@ import { rememberWorkspaceShot, resetWorkspaceSelections } from "./components/wo
 import { ApiError, desktopClient } from "./lib/api-client.js";
 import { clearGenerationHandoff } from "./lib/darkroom-client.js";
 import type { ProjectFilesChangedEvent } from "./lib/desktop.js";
-import { bindLocaleListener, LOCALE_CHANGE_EVENT, type LocaleMode } from "./lib/i18n.js";
+import { bindLocaleListener, getLocaleMode, LOCALE_CHANGE_EVENT, type LocaleMode } from "./lib/i18n.js";
 import { isImeComposing } from "./lib/keyboard-guards.js";
 import { clearSettingEntityHandoff } from "./lib/overview-generation-client.js";
 import { canonicalRoute, isStepRoute, navigate, onRouteChange, resolveRoute } from "./lib/router.js";
@@ -108,7 +108,11 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
           setLocaleMode(resolvedLocale);
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled && !userChangedLocaleRef.current) {
+          setLocaleMode(getLocaleMode());
+        }
+      });
     const onThemeEvent = (event: Event): void => {
       const detail = (event as CustomEvent<{ themeMode?: ThemeMode; localeMode?: LocaleMode }>).detail;
       if (detail?.themeMode) {
@@ -387,7 +391,7 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
       </ErrorBoundary>
       <GenerationExtensionHost projectRoot={summary?.projectRoot ?? null} />
       {settingsOpen && (
-        <ErrorBoundary resetKey="app-settings" onGoHome={goHomeFromCrash}>
+        <ErrorBoundary overlay homeLabel="关闭" resetKey="app-settings" onGoHome={closeOverlay}>
           <SettingsPage
             onClose={closeOverlay}
             registerCloseHandler={(handler) => {
@@ -397,7 +401,7 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
         </ErrorBoundary>
       )}
       {projectConfigOpen && summary !== null && (
-        <ErrorBoundary resetKey={`project-config:${summary.projectRoot}`} onGoHome={goHomeFromCrash}>
+        <ErrorBoundary overlay homeLabel="关闭" resetKey={`project-config:${summary.projectRoot}`} onGoHome={closeOverlay}>
           <ProjectConfigModal
             key={summary.projectRoot}
             onClose={closeOverlay}

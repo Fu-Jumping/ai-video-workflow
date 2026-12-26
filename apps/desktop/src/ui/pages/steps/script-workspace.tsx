@@ -227,6 +227,21 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
   const [impactOpen, setImpactOpen] = useState(false);
   const [researchBusy, setResearchBusy] = useState(false);
 
+  const mountedRef = useRef(true);
+  const savingDraftRef = useRef(false);
+  const resolvingConflictRef = useRef(false);
+  const togglingResearchRef = useRef(false);
+  const creatingRef = useRef(false);
+  const analyzingImpactRef = useRef(false);
+  const importingRefsRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const panelRef = useRef<PanelState | null>(null);
   panelRef.current = panel;
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -248,6 +263,12 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     currentRootRef.current = projectRoot;
     loadSeqRef.current += 1;
     refSeqRef.current += 1;
+    savingDraftRef.current = false;
+    resolvingConflictRef.current = false;
+    togglingResearchRef.current = false;
+    creatingRef.current = false;
+    analyzingImpactRef.current = false;
+    importingRefsRef.current = false;
     const nextMem = getScriptMemory(projectRoot);
     const nextNarrow = isViewportNarrow(920);
     setLoadedRoot(projectRoot);
@@ -326,7 +347,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     try {
       const loader = loadDocuments ?? ((step: "planning") => desktopClient.projectDocuments(step));
       const result = await loader("planning");
-      if (seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
+      if (!mountedRef.current || seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
       const docs = result.documents ?? [];
       if (options?.shouldCommit && !options.shouldCommit(docs)) {
         setLoading(false);
@@ -340,7 +361,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       options?.onCommitted?.(docs);
       return docs;
     } catch (reason: unknown) {
-      if (seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
+      if (!mountedRef.current || seq !== loadSeqRef.current || currentRootRef.current !== reqRoot) return null;
       setLoadError(reason instanceof ApiError ? reason.message : String(reason));
       setLoading(false);
       return null;
@@ -355,7 +376,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     const seq = ++refSeqRef.current;
     const reqRoot = projectRoot;
     void referencesClient.list("all").then((res) => {
-      if (seq !== refSeqRef.current || currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || seq !== refSeqRef.current || currentRootRef.current !== reqRoot) return;
       if (Array.isArray(res?.items)) setReferences(res.items);
     }).catch(() => undefined);
   }, [projectRoot]);
@@ -365,7 +386,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
     let cancelled = false;
     const reqRoot = projectRoot;
     void desktopClient.storyboardReview().then((view) => {
-      if (!cancelled && currentRootRef.current === reqRoot) setStoryboard(view);
+      if (!cancelled && mountedRef.current && currentRootRef.current === reqRoot) setStoryboard(view);
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [projectRoot]);
@@ -1035,9 +1056,11 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       setSaveError("只读模式，不可修改");
       return { ok: false, latestDoc: null };
     }
+    if (savingDraftRef.current) return { ok: false, latestDoc: null };
     if (selected === null || !dirty) return { ok: true, latestDoc: selected };
     const reqRoot = projectRoot;
     const editSeqAtStart = activeEditingSeqRef.current;
+    savingDraftRef.current = true;
     setSavingDraft(true);
     setSaveError(null);
     setSaveNotice(null);
@@ -1066,7 +1089,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                   scriptHeader: headerDraft ?? {},
                 },
       );
-      if (currentRootRef.current !== reqRoot) return { ok: false, latestDoc: null };
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return { ok: false, latestDoc: null };
 
       if (result.status === "conflict") {
         setSaveError(null);
@@ -1091,17 +1114,21 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       setSaveNotice(`已保存「${nextTitle}」`);
       return { ok: !hasConcurrentEdit, latestDoc: updatedDoc };
     } catch (error: unknown) {
-      if (currentRootRef.current !== reqRoot) return { ok: false, latestDoc: null };
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return { ok: false, latestDoc: null };
       setSaveError(error instanceof Error ? error.message : String(error));
       return { ok: false, latestDoc: null };
     } finally {
-      if (currentRootRef.current === reqRoot) setSavingDraft(false);
+      if (currentRootRef.current === reqRoot) {
+        savingDraftRef.current = false;
+        if (mountedRef.current) setSavingDraft(false);
+      }
     }
   };
 
   const handleResolveConflict = async (strategy: "keep-disk" | "overwrite" | "merge"): Promise<void> => {
-    if (isReadOnly || conflictDialog === null) return;
+    if (isReadOnly || conflictDialog === null || resolvingConflictRef.current) return;
     const reqRoot = projectRoot;
+    resolvingConflictRef.current = true;
     setResolvingConflict(true);
     setSaveError(null);
     try {
@@ -1115,7 +1142,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
             ? { content: conflictDialog.mergedText }
             : {}),
       });
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       const currentTarget = documents.find((doc) => doc.relPath === resolved.relPath) ?? (selected?.relPath === resolved.relPath ? selected : null);
       const nextTitle = extractMarkdownH1Title(resolved.content) ?? currentTarget?.title ?? resolved.relPath;
       const updatedDoc: WorkspaceDocument = currentTarget !== null
@@ -1141,31 +1168,38 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
         pending.run(updatedDoc);
       }
     } catch (error: unknown) {
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (currentRootRef.current === reqRoot) setResolvingConflict(false);
+      if (currentRootRef.current === reqRoot) {
+        resolvingConflictRef.current = false;
+        if (mountedRef.current) setResolvingConflict(false);
+      }
     }
   };
 
   const handleToggleResearch = async (): Promise<void> => {
-    if (isReadOnly) return;
+    if (isReadOnly || togglingResearchRef.current) return;
     const reqRoot = projectRoot;
+    togglingResearchRef.current = true;
     setResearchBusy(true);
     setSaveError(null);
     try {
       const next = !showResearch;
       const res = await steps13Client.toggleResearch(next);
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       setLoadedResearchEnabled(res.researchEnabled);
       if (injected === undefined) await reloadPlanningDocuments(false);
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       setSaveNotice(res.researchEnabled ? "已开启前期研究" : "已关闭前期研究");
     } catch (error: unknown) {
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (currentRootRef.current === reqRoot) setResearchBusy(false);
+      if (currentRootRef.current === reqRoot) {
+        togglingResearchRef.current = false;
+        if (mountedRef.current) setResearchBusy(false);
+      }
     }
   };
 
@@ -1177,12 +1211,13 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
   };
 
   const handleCreateSubmit = async (): Promise<void> => {
-    if (isReadOnly || createDialog === null) return;
+    if (isReadOnly || createDialog === null || creatingRef.current) return;
     if (createDialog.title.trim().length === 0) {
       setCreateDialog((prev) => (prev ? { ...prev, error: "请填写名称" } : null));
       return;
     }
     const reqRoot = projectRoot;
+    creatingRef.current = true;
     setCreateDialog((prev) => (prev ? { ...prev, busy: true, error: null } : null));
     try {
       const created = await steps13Client.createPlanningItem({
@@ -1192,7 +1227,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
         ...(createDialog.timeOfDay.trim() ? { timeOfDay: createDialog.timeOfDay.trim() } : {}),
         ...(createDialog.summary.trim() ? { summary: createDialog.summary.trim() } : {}),
       });
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       setCreateDialog(null);
       clearEditingState();
       if (mode === "draft") { setMode("review"); rememberScriptView(projectRoot, "review"); }
@@ -1210,7 +1245,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
         setFileId(existingDoc?.id ?? created.relPath);
       } else if (injected === undefined) {
         const reloaded = await reloadPlanningDocuments(false);
-        if (currentRootRef.current !== reqRoot) return;
+        if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
         const hit = reloaded?.find((d) => d.relPath === created.relPath);
         if (hit) setFileId(hit.id);
       } else {
@@ -1231,14 +1266,19 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
           : `已新建「${created.title}」`,
       );
     } catch (error: unknown) {
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       setCreateDialog((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
+    } finally {
+      if (currentRootRef.current === reqRoot) {
+        creatingRef.current = false;
+      }
     }
   };
 
   const handleAnalyzeImpact = async (): Promise<void> => {
-    if (selected === null) return;
+    if (selected === null || analyzingImpactRef.current) return;
     const reqRoot = projectRoot;
+    analyzingImpactRef.current = true;
     setImpactLoading(true);
     setSaveError(null);
     try {
@@ -1272,20 +1312,24 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                 ? { scriptHeader: headerDraft }
                 : {}),
       });
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       setImpactResult(res);
       setImpactOpen(true);
     } catch (error: unknown) {
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (currentRootRef.current === reqRoot) setImpactLoading(false);
+      if (currentRootRef.current === reqRoot) {
+        analyzingImpactRef.current = false;
+        if (mountedRef.current) setImpactLoading(false);
+      }
     }
   };
 
   const handleImportReferences = async (): Promise<void> => {
-    if (isReadOnly) return;
+    if (isReadOnly || importingRefsRef.current) return;
     const reqRoot = projectRoot;
+    importingRefsRef.current = true;
     setImportingRef(true);
     setImportNotice(null);
     const importedItems: ReferenceViewItem[] = [];
@@ -1295,7 +1339,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
         multiple: true,
         filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
       });
-      if (currentRootRef.current !== reqRoot || files.length === 0) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot || files.length === 0) return;
       const srcTag = selectedSrcId.trim() || "SRC-0001";
       for (const filePath of files) {
         const res = await referencesClient.importAsset({
@@ -1304,21 +1348,21 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
           intent: "scene_mood",
           sourceNote: `[${srcTag}] ${selected?.relPath ?? "前期参考"}`,
         });
-        if (currentRootRef.current !== reqRoot) return;
+        if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
         importedItems.push(res.item);
       }
       setRefsOpen(true);
       setImportNotice(`已导入 ${importedItems.length} 张参考图（${srcTag}）`);
     } catch (error: unknown) {
-      if (currentRootRef.current !== reqRoot) return;
+      if (!mountedRef.current || currentRootRef.current !== reqRoot) return;
       const partialNote = importedItems.length > 0 ? `，已导入 ${importedItems.length} 张` : "";
       setImportNotice(`${error instanceof Error ? `导入失败：${error.message}` : "导入失败"}${partialNote}`);
     } finally {
       if (currentRootRef.current === reqRoot) {
-        if (importedItems.length > 0) {
+        if (mountedRef.current && importedItems.length > 0) {
           const seq = ++refSeqRef.current;
           const listed = await referencesClient.list("all").catch(() => null);
-          if (currentRootRef.current === reqRoot && seq === refSeqRef.current) {
+          if (mountedRef.current && currentRootRef.current === reqRoot && seq === refSeqRef.current) {
             if (listed !== null) {
               setReferences(listed.items);
             } else {
@@ -1326,7 +1370,10 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
             }
           }
         }
-        if (currentRootRef.current === reqRoot) setImportingRef(false);
+        if (currentRootRef.current === reqRoot) {
+          importingRefsRef.current = false;
+          if (mountedRef.current) setImportingRef(false);
+        }
       }
     }
   };

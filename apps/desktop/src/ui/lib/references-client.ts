@@ -20,6 +20,7 @@ import type {
   ReferenceViewItem,
 } from "../../service/references/types.js";
 import type { OrphanReferenceFile } from "../../service/references/library.js";
+import type { SafeTrashEntry, SafeTrashEntryKind, SafeTrashListResult } from "../../service/references/trash.js";
 
 export interface ModelSwitchCheckResult {
   allowed: boolean;
@@ -44,6 +45,9 @@ export type {
   ReferenceFilterTab,
   ReferenceIntentTag,
   ReferenceViewItem,
+  SafeTrashEntry,
+  SafeTrashEntryKind,
+  SafeTrashListResult,
 };
 
 export interface CatalogModelChoice {
@@ -247,6 +251,27 @@ export const referencesClient = {
     includeUnreferencedItems?: boolean;
   }): Promise<{ trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> }> {
     return callApi("POST", "/api/project/references/clean-orphans", input);
+  },
+
+  listTrash(): Promise<SafeTrashListResult> {
+    return callApi("GET", "/api/project/references/trash");
+  },
+
+  restoreTrash(input: {
+    entryId: string;
+    targetRelPath?: string;
+    overwrite?: boolean;
+  }): Promise<{ entryId: string; restoredRelPath: string; trashRelPath: string }> {
+    return callApi("POST", "/api/project/references/trash/restore", input);
+  },
+
+  pruneTrash(input: {
+    confirmed: boolean;
+    entryId?: string;
+    all?: boolean;
+    olderThanDays?: number;
+  }): Promise<{ deletedIds: string[]; deletedCount: number; freedBytes: number; remainingCount: number }> {
+    return callApi("POST", "/api/project/references/trash/prune", input);
   },
 
   assign(

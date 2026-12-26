@@ -591,6 +591,8 @@ export function VideosWorkspace({
   const [mergedText, setMergedText] = useState("");
   const [cropTarget, setCropTarget] = useState<{ item: ReferenceViewItem; slotIndex: number } | null>(null);
   const [navConfirmProceed, setNavConfirmProceed] = useState<(() => void) | null>(null);
+  const [navSaveError, setNavSaveError] = useState<string | null>(null);
+  const lastSaveErrorRef = useRef<string | null>(null);
   const [copiedAction, setCopiedAction] = useState<"prompt" | "canvas" | "external" | "relpath" | null>(null);
 
   const markDirty = useCallback((next: boolean) => {
@@ -866,6 +868,8 @@ export function VideosWorkspace({
       setConflictOpen(false);
       setCropTarget(null);
       setNavConfirmProceed(null);
+      setNavSaveError(null);
+      lastSaveErrorRef.current = null;
       setLeftDrawer(false);
       setRightDrawer(false);
     }
@@ -1113,6 +1117,7 @@ export function VideosWorkspace({
     const baseDraft = draftRef.current;
     if (isReadOnly || saveBusyRef.current || !activeShot || !baseDraft) return false;
     saveBusyRef.current = true;
+    lastSaveErrorRef.current = null;
     const startedRoot = projectRoot;
     const seq = loadSeqRef.current;
     const selSeq = selectionSeqRef.current;
@@ -1158,9 +1163,11 @@ export function VideosWorkspace({
       return true;
     } catch (error: unknown) {
       if (!mountedRef.current || selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return false;
+      const errMsg = error instanceof ApiError ? error.message : error instanceof Error ? error.message : String(error);
+      lastSaveErrorRef.current = errMsg;
       setBanner({
         tone: "error",
-        text: error instanceof ApiError ? error.message : error instanceof Error ? error.message : String(error),
+        text: errMsg,
       });
       return false;
     } finally {
@@ -3508,10 +3515,16 @@ export function VideosWorkspace({
           label="未保存修改"
           testId="prompt-nav-guard-dialog"
           onClose={() => {
-            if (!saving) setNavConfirmProceed(null);
+            if (!saving) {
+              setNavSaveError(null);
+              setNavConfirmProceed(null);
+            }
           }}
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !saving) setNavConfirmProceed(null);
+            if (e.target === e.currentTarget && !saving) {
+              setNavSaveError(null);
+              setNavConfirmProceed(null);
+            }
           }}
           className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 pt-11"
         >
@@ -3519,8 +3532,25 @@ export function VideosWorkspace({
             <div className="flex flex-col gap-3 text-xs">
               <h3 className="text-sm font-semibold">未保存修改</h3>
               <p>有未保存修改，是否先保存？</p>
+              {navSaveError ? (
+                <p
+                  role="alert"
+                  data-testid="prompt-nav-save-error"
+                  className="rounded-[var(--radius-control)] border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-[12px] text-[var(--wb-danger)]"
+                >
+                  {navSaveError}
+                </p>
+              ) : null}
               <div className="flex justify-end gap-2">
-                <Button size="sm" variant="outline" disabled={saving} onClick={() => setNavConfirmProceed(null)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={saving}
+                  onClick={() => {
+                    setNavSaveError(null);
+                    setNavConfirmProceed(null);
+                  }}
+                >
                   留在此页
                 </Button>
                 <Button
@@ -3532,6 +3562,7 @@ export function VideosWorkspace({
                     const proceed = navConfirmProceed;
                     clearHotExitStash(stashKey);
                     markDirty(false);
+                    setNavSaveError(null);
                     setNavConfirmProceed(null);
                     proceed();
                   }}
@@ -3546,21 +3577,25 @@ export function VideosWorkspace({
                   onClick={async () => {
                     if (navSaveLockRef.current || isReadOnly) return;
                     navSaveLockRef.current = true;
+                    setNavSaveError(null);
                     try {
                       const proceed = navConfirmProceed;
                       const ok = await handleSave();
                       if (!mountedRef.current) return;
                       if (ok) {
                         markDirty(false);
+                        setNavSaveError(null);
                         setNavConfirmProceed(null);
                         proceed();
+                      } else {
+                        setNavSaveError(lastSaveErrorRef.current ?? "保存失败");
                       }
                     } finally {
                       navSaveLockRef.current = false;
                     }
                   }}
                 >
-                  保存离开
+                  {saving ? "保存中…" : "保存离开"}
                 </Button>
               </div>
             </div>

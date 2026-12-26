@@ -26,7 +26,14 @@ let finishingLeaveCount = 0;
 export const getSelectionLeave = (): (() => void) | null => leave;
 const dirty = (): Array<[string, SelectionState]> => [...selections].filter(([, state]) => state.revision !== state.savedRevision);
 function syncGuard(): void {
-  if (dirty().length && !removeGuard) removeGuard = registerNavigationGuard((proceed) => { leave = proceed; emit(); });
+  if (dirty().length && !removeGuard) {
+    removeGuard = registerNavigationGuard((proceed) => {
+      // 重入导航时若确认弹窗已打开，保留首次离开回调，避免静默覆盖。
+      if (leave !== null) return;
+      leave = proceed;
+      emit();
+    });
+  }
   if (!dirty().length) {
     if (removeGuard) { removeGuard(); removeGuard = null; }
     if (finishingLeaveCount === 0) leave = null;

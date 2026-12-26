@@ -1,13 +1,15 @@
 // 根级与工作区错误边界：捕获未预期的页面渲染异常，展示简体中文恢复卡片并保留技术明细折叠区。
-import { AlertTriangle, Home, RotateCcw } from "lucide-react";
+import { AlertTriangle, Home, RotateCcw, X } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
-import { translateText } from "../../lib/i18n.js";
+import { subscribeLocale, translateText } from "../../lib/i18n.js";
 import { Button } from "./button.js";
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
   onGoHome?: () => void;
+  homeLabel?: string;
+  overlay?: boolean;
   resetKey?: string | number;
   onError?: (error: Error, info: ErrorInfo) => void;
 }
@@ -18,9 +20,23 @@ interface ErrorBoundaryState {
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = { error: null };
+  private unsubscribeLocale: (() => void) | null = null;
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { error };
+  }
+
+  override componentDidMount(): void {
+    this.unsubscribeLocale = subscribeLocale(() => {
+      if (this.state.error !== null) {
+        this.forceUpdate();
+      }
+    });
+  }
+
+  override componentWillUnmount(): void {
+    this.unsubscribeLocale?.();
+    this.unsubscribeLocale = null;
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
@@ -49,11 +65,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
     const detail = error.stack ? `${error.message}\n\n${error.stack}` : error.message;
     const t = (zh: string): string => translateText(zh);
-    return (
+    const isOverlay = this.props.overlay === true;
+    const actionLabel = this.props.homeLabel ?? (isOverlay ? "关闭" : "返回主页");
+    const card = (
       <div
         role="alert"
         data-testid="error-boundary-fallback"
-        className="flex min-h-[16rem] w-full flex-1 items-center justify-center p-6"
+        data-i18n-skip="true"
+        className={
+          isOverlay
+            ? "flex w-full max-w-md items-center justify-center"
+            : "flex min-h-[16rem] w-full flex-1 items-center justify-center p-6"
+        }
       >
         <div className="w-full max-w-md space-y-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow-sm">
           <div className="flex items-center gap-2 text-base font-semibold">
@@ -79,8 +102,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 data-testid="error-boundary-home"
                 onClick={this.handleGoHome}
               >
-                <Home aria-hidden className="h-3.5 w-3.5" />
-                <span>{t("返回主页")}</span>
+                {isOverlay ? <X aria-hidden className="h-3.5 w-3.5" /> : <Home aria-hidden className="h-3.5 w-3.5" />}
+                <span>{t(actionLabel)}</span>
               </Button>
             )}
           </div>
@@ -93,5 +116,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         </div>
       </div>
     );
+    if (isOverlay) {
+      return (
+        <div
+          className="wb-modal-backdrop"
+          role="presentation"
+          data-testid="error-boundary-overlay"
+        >
+          {card}
+        </div>
+      );
+    }
+    return card;
   }
 }

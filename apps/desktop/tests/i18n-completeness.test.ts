@@ -25,6 +25,7 @@ import {
   SUPPORTED_LOCALES,
   TARGET_LOCALES,
 } from "../src/shared/i18n/locales.js";
+import patternsData from "../src/shared/i18n/patterns-data.json" with { type: "json" };
 import { SHARED_PATTERN_RULES } from "../src/shared/i18n/patterns.js";
 
 const CJK_RE = /[\u4e00-\u9fff]/u;
@@ -744,5 +745,150 @@ describe("Shared i18n architecture completeness (6 languages incl. zh-TW)", () =
     }
 
     expect(leaks).toEqual([]);
+  });
+
+  it("U-174: deduplicates boundary whitespace, removes glued placeholders in patterns-data.json, and avoids redundant catalog leading spaces", () => {
+    expect(translateUiText(" 个文件、", "en")).toBe(" file(s), ");
+    expect(translateUiText("原文： ", "en")).toBe("Before: ");
+    expect(translateUiText("原文：", "en")).toBe("Before: ");
+    expect(translateUiText(" （缺失）", "en")).toBe(" (Missing)");
+    expect(translateUiText("（缺失）", "en")).toBe(" (Missing)");
+
+    for (const key of [
+      "个文件、",
+      "处改动。将替换该范围内已有选择，范围外保留。",
+      "处未应用，如需采用请另起提案",
+    ]) {
+      for (const loc of ["en", "ja", "fr", "es"] as const) {
+        expect(LOCALE_CATALOGS[loc][key], `${loc}:${key}`).not.toMatch(/^\s/u);
+      }
+    }
+
+    const glueRight = /[A-Za-zÀ-ÿ]{2,}\{\d+\}/u;
+    const glueLeft = /\{\d+\}(?!(?:ms|px|fps|KB|MB|GB|TB|th|st|nd|rd|er|re|ème|e|s|h|m|x)\b)[A-Za-zÀ-ÿ]{2,}/u;
+    const glued: string[] = [];
+    (patternsData as unknown as readonly (readonly unknown[])[]).forEach((tuple, idx) => {
+      const entries: ReadonlyArray<readonly [string, string]> = [
+        ["en", String(tuple[3] ?? "")],
+        ["fr", String(tuple[5] ?? "")],
+        ["es", String(tuple[6] ?? "")],
+      ];
+      for (const [loc, tpl] of entries) {
+        if (glueRight.test(tpl) || glueLeft.test(tpl)) {
+          glued.push(`pat-${String(idx + 1).padStart(3, "0")}[${loc}]: ${tpl}`);
+        }
+      }
+    });
+    expect(glued).toEqual([]);
+
+    expect(
+      translateUiText("导出目标文件或播放器正在占用资源（/tmp/a.mp4）。请先关闭正在播放或打开该目录的程序后再试。", "en"),
+    ).toContain("another app (/tmp/a.mp4).");
+    expect(translateUiText("已安装 · v1.2.0", "en")).toBe("Installed · v1.2.0");
+    expect(translateUiText("已安装（v1.2）", "en")).toBe("Installed (v1.2)");
+    expect(translateUiText("已导入 3 个素材至暗房，重复 1 个", "en")).toBe("Imported 3 assets to Darkroom, 1 duplicate");
+    expect(translateUiText("第 3 步（v2）分镜时长已修改", "en")).toBe("Step 3 (v2) Storyboard duration modified");
+  });
+
+  it("U-175: zero shadowing across ALL SHARED_PATTERN_RULES (CORE + patterns-data + FALLBACK) and unified hyphenated Shot IDs", () => {
+    const synthFull = (id: string, source: string): string => {
+      const explicitSamples: Record<string, string> = {
+        "core-errors-warnings-stale": "错误 2 · 提醒 3 · 过期 1",
+        "core-shot-duration-progress": "镜头时长 8 / 12 秒（1 段未填）",
+        "core-next-step-advice": "TOK1（下一步：TOK2）",
+        "core-keyframes-approved-ratio": "2 / 4 关键帧已审",
+        "core-videos-generated-ratio": "2 / 4 视频已生成",
+        "core-step-n-with-rest": "第 2 步 · 世界设定",
+        "core-candidates-waiting-review": "3 张候选图等你看",
+        "core-step-n": "第 2 步",
+        "fallback-max-shot-seconds": "单镜上限 15s",
+        "fallback-scene-n": "第 3 场",
+        "fallback-group-n": "第 2 组",
+        "fallback-shot-n": "第 01a 镜",
+        "fallback-shot-key": "镜头-01A",
+        "fallback-scene-key": "场-01",
+        "fallback-count-scenes": "3 场",
+        "fallback-count-shots": "3 镜",
+        "fallback-count-beats": "3 段",
+        "fallback-count-images": "3 张",
+        "fallback-count-items": "3 项",
+        "fallback-count-units": "3 个",
+        "fallback-count-entries": "3 条",
+        "fallback-count-ratio-shots": "3 / 5 镜",
+        "fallback-total-items": "共 3 项",
+        "fallback-total-shots": "共 3 镜",
+        "fallback-total-scenes": "共 3 场",
+        "fallback-new-prefix": "新建角色",
+        "fallback-close-prefix": "关闭弹窗",
+        "fallback-delete-prefix": "删除角色",
+      };
+      if (explicitSamples[id] !== undefined) return explicitSamples[id]!;
+      let inner = source.replace(/^\^\(\?!\.\*\(\?:：\| · \)\)/u, "").replace(/^\^/u, "").replace(/\$$/u, "");
+      let n = 0;
+      inner = inner.replace(/\(\?:\\d\+\(\?:\\\.\\d\+\)\?\)|\(\\d\+\(\?:\\\.\\d\+\)\?\)|\(\\d\+\)/gu, "3");
+      inner = inner.replace(/\(\\d\+\[a-z\]\*\)/gu, "001a");
+      inner = inner.replace(/\(\[\^\\s×）\]\+\)|\(\\S\+\)/gu, "3");
+      inner = inner.replace(/\(\(\?:\(\?!：\| · \)\.\)\+\??\)/gu, () => `TOK${++n}`);
+      inner = inner.replace(/\(\?:([^()]*)\)\?/gu, "$1");
+      inner = inner.replace(/\(\.\+\??\)/gu, () => `TOK${++n}`);
+      inner = inner.replace(/\\s\*/gu, " ").replace(/\\s\+/gu, " ");
+      inner = inner.replace(/\\n/gu, "\n");
+      inner = inner.replace(/\\([.+*?^${}()|[\]\\/])/gu, "$1");
+      return inner;
+    };
+
+    const shadowed: string[] = [];
+    for (let i = 0; i < SHARED_PATTERN_RULES.length; i += 1) {
+      const rule = SHARED_PATTERN_RULES[i]!;
+      const sample = synthFull(rule.id, rule.pattern.source);
+      expect(rule.pattern.test(sample), `sample ${JSON.stringify(sample)} must match ${rule.id}`).toBe(true);
+      const winner = SHARED_PATTERN_RULES.find((candidate) => candidate.pattern.test(sample));
+      if (winner?.id !== rule.id) {
+        shadowed.push(`${rule.id} (${rule.pattern.source}) shadowed by ${winner?.id ?? "none"} (${winner?.pattern.source ?? ""})`);
+      }
+    }
+    expect(shadowed).toEqual([]);
+
+    expect(translateUiText("镜头-01a", "en")).toBe("Shot-01a");
+    expect(translateUiText("镜头-01A", "en")).toBe("Shot-01A");
+    expect(translateUiText("镜头-01A", "zh-TW")).toBe("鏡頭-01A");
+    expect(translateUiText("镜头-01A", "ja")).toBe("カット-01A");
+    expect(translateUiText("镜头-01A", "fr")).toBe("Plan-01A");
+    expect(translateUiText("镜头-01A", "es")).toBe("Plano-01A");
+    expect(translateUiText("3 项", "zh-TW")).toBe("3 項");
+    expect(translateUiText("3 个", "zh-TW")).toBe("3 個");
+    expect(translateUiText("3 条", "zh-TW")).toBe("3 則");
+  });
+
+  it("U-176: cleans Japanese particle spaces in patterns-data.json, eliminates fr/es English leftovers, and keeps short UI buttons concise", () => {
+    const jaParticleSpaceRe = /\{\d+\} [のがをにでへとはもやからまで]/u;
+    const jaViolations: string[] = [];
+    (patternsData as unknown as readonly (readonly unknown[])[]).forEach((tuple, idx) => {
+      const jaTpl = String(tuple[4] ?? "");
+      if (jaParticleSpaceRe.test(jaTpl)) {
+        jaViolations.push(`pat-${String(idx + 1).padStart(3, "0")}: ${jaTpl}`);
+      }
+    });
+    expect(jaViolations).toEqual([]);
+
+    expect(FR_CATALOG["段）"]).toBe("segments)");
+    expect(ES_CATALOG["段）"]).toBe("segmentos)");
+    expect(FR_CATALOG["标签"]).toBe("Étiquettes");
+    expect(FR_CATALOG["标签（逗号分隔）"]).not.toMatch(/\bTags\b/u);
+    expect(FR_CATALOG["已清空瑕疵标记"]).not.toMatch(/\bTags\b/u);
+    expect(FR_CATALOG["主话题"]).not.toMatch(/\bTag\b/u);
+
+    const descriptivePlaceholders = new Set(["雨夜斗笠", "老街茶馆"]);
+    const pureHanLe4 = /^[\u4e00-\u9fff]{1,4}$/u;
+    const tooLong: string[] = [];
+    for (const [loc, dict] of [["fr", FR_CATALOG], ["es", ES_CATALOG]] as const) {
+      for (const [key, val] of Object.entries(dict)) {
+        if (!pureHanLe4.test(key) || descriptivePlaceholders.has(key)) continue;
+        if (val.length > 22) {
+          tooLong.push(`${loc}:${key} (${val.length}) => ${val}`);
+        }
+      }
+    }
+    expect(tooLong).toEqual([]);
   });
 });

@@ -1348,8 +1348,8 @@ export function GenerationPage() {
   const handleVideoToggle = () => {
     const targets = getActiveVideoTargets();
     if (targets.length === 0) return;
-    const primary = targets[0]!;
-    const shouldPlay = primary.paused;
+    const anyPlaying = targets.some((el) => !el.paused && !el.ended);
+    const shouldPlay = !anyPlaying;
     if (!shouldPlay) {
       for (const el of targets) {
         el.pause?.();
@@ -1360,20 +1360,34 @@ export function GenerationPage() {
     }
     const toggleCandKey = activeCandidateKeyRef.current;
     const toggleCompareMode = compareMode;
+    const allEnded = targets.every((el) => el.ended);
     setVideoPlaying(true);
     for (let i = 0; i < targets.length; i += 1) {
       const el = targets[i]!;
+      if (allEnded) {
+        try {
+          el.currentTime = 0;
+        } catch {
+          // ignore unseekable state
+        }
+      }
       try {
         const result = el.play?.();
         if (result && typeof result.then === "function") {
           void result.catch(() => {
-            if (i === 0 && mountedRef.current && activeCandidateKeyRef.current === toggleCandKey) {
-              setVideoPlaying(false);
+            if (mountedRef.current && activeCandidateKeyRef.current === toggleCandKey) {
+              const live = getActiveVideoTargets();
+              if (live.every((v) => v.paused || v.ended)) {
+                setVideoPlaying(false);
+              }
             }
           });
         }
       } catch {
-        if (i === 0) setVideoPlaying(false);
+        const live = getActiveVideoTargets();
+        if (live.every((v) => v.paused || v.ended)) {
+          setVideoPlaying(false);
+        }
       }
       if (toggleCompareMode && !compareVideoSync) break;
     }
@@ -2211,12 +2225,22 @@ export function GenerationPage() {
                                     }
                                   }}
                                   onPause={() => {
-                                    if (idx === selectedCandIndex || compareVideoSync) {
+                                    if (compareVideoSync) {
+                                      const live = getActiveVideoTargets();
+                                      if (live.length === 0 || live.every((el) => el.paused || el.ended)) {
+                                        setVideoPlaying(false);
+                                      }
+                                    } else if (idx === selectedCandIndex) {
                                       setVideoPlaying(false);
                                     }
                                   }}
                                   onEnded={() => {
-                                    if (idx === selectedCandIndex || compareVideoSync) {
+                                    if (compareVideoSync) {
+                                      const live = getActiveVideoTargets();
+                                      if (live.length === 0 || live.every((el) => el.paused || el.ended)) {
+                                        setVideoPlaying(false);
+                                      }
+                                    } else if (idx === selectedCandIndex) {
                                       setVideoPlaying(false);
                                     }
                                   }}

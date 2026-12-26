@@ -146,7 +146,7 @@ describe("V6 Goal R1-C Part A 回归（U1-03..U1-16）", () => {
     }
   });
 
-  it("U1-04: OpenProjectPage 新建项目弹层自动预填 defaultWorkspaceDir 且不覆盖用户输入", async () => {
+  it("U1-04 / U-166: OpenProjectPage 新建项目弹层展示默认打开位置提示而不把总目录预填进空文件夹输入框，且不覆盖用户输入", async () => {
     installDesktopStub({
       apiRequest: routingApiRequest([
         { method: "GET", path: "/api/settings", respond: () => okBody(makeSettingsView({ defaultWorkspaceDir: "D:/默认作品目录" })) },
@@ -157,16 +157,19 @@ describe("V6 Goal R1-C Part A 回归（U1-03..U1-16）", () => {
     render(<OpenProjectPage />);
     await user.click(screen.getByRole("button", { name: "新建项目" }));
     const parentInput = await screen.findByTestId("create-project-parent-dir");
-    await waitFor(() => expect(parentInput).toHaveValue("D:/默认作品目录"));
+    expect(parentInput).toHaveValue("");
+    const hint = await screen.findByTestId("create-project-default-dir-hint");
+    expect(hint).toHaveTextContent("D:/默认作品目录");
 
     fireEvent.change(parentInput, { target: { value: "E:/自定义工作区" } });
     expect(parentInput).toHaveValue("E:/自定义工作区");
 
-    // 即使后续收到配置更新广播，也不得冲掉用户手工输入的目录
+    // 即使后续收到配置更新广播，只更新提示，绝不冲掉用户手工输入的目录
     act(() => {
       window.dispatchEvent(new CustomEvent("avw-settings-updated", { detail: { defaultWorkspaceDir: "F:/另一目录" } }));
     });
     expect(parentInput).toHaveValue("E:/自定义工作区");
+    expect(screen.getByTestId("create-project-default-dir-hint")).toHaveTextContent("F:/另一目录");
   });
 
   it("U1-06: ExternalLinkConfirmDialog 阻断非 https 与 xn-- 域名，且 openExternalUrl 返回 false 时报错不静默关闭", async () => {

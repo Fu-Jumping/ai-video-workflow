@@ -53,6 +53,7 @@ import {
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
 import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
+import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
@@ -77,19 +78,6 @@ import {
 
 function cleanCandidateText(raw: string): string {
   return raw.replace(/^(?:备选\s*\d*\s*[：:]\s*)/u, "").trim();
-}
-
-function isImeComposing(event: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
-  return Boolean(
-    event.isComposing ||
-    event.nativeEvent?.isComposing ||
-    event.keyCode === 229 ||
-    event.nativeEvent?.keyCode === 229,
-  );
-}
-
-function hasOpenModalDialog(): boolean {
-  return document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null;
 }
 
 const COVER_ENTITY_UUID_PREFIX_RE = /^(chr|scn|sta|ang|prop|sty|style|shot|scene|group|grp|seg)-[0-9a-f]{24}[_-]?/iu;

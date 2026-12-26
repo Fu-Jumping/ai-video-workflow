@@ -163,7 +163,7 @@ export function StructureReceiptView({ controller }: { controller: StructureEdit
           {receipt.error === undefined ? null : <li key="receipt-error">回执错误 {receipt.error}</li>}
           {restore === undefined ? null : restore.files.map((file) => (
             <li key={"restore-" + file.relPath}>
-              {file.relPath} · restore · {file.status}
+              {file.relPath} · <span>恢复</span> · {file.status}
               {file.reason === undefined ? null : " · 原因 " + file.reason}
             </li>
           ))}

@@ -431,6 +431,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const [referenceDialog, setReferenceDialog] = useState<{ category: StoryboardReferenceCategory["category"] | "all"; item: StoryboardReferenceItem | null } | null>(null);
   const [materialDialog, setMaterialDialog] = useState<"script" | "raw" | "image" | null>(null);
   const [addState, setAddState] = useState<{ kind: "scene" | "group" | "shot" | "storyboard"; parentId: string; parentLabel: string; name: string } | null>(null);
+  const [addDialogError, setAddDialogError] = useState<string | null>(null);
+  const [previewAddBusy, setPreviewAddBusy] = useState(false);
   const [structurePreview, setStructurePreview] = useState<PreparedStructurePreview | null>(null);
   const [structureApplying, setStructureApplying] = useState(false);
   const [docTarget, setDocTarget] = useState<string | null>(null);
@@ -739,6 +741,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     setReferenceDialog(null);
     setMaterialDialog(null);
     setAddState(null);
+    setAddDialogError(null);
+    setPreviewAddBusy(false);
     setStructurePreview(null);
     setStructureModalOpen(false);
     setSettingPickerOpen(false);
@@ -1353,7 +1357,11 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const openAdd = (kind: "scene" | "group" | "shot" | "storyboard", parentId: string, parentLabel: string): void => {
     if (isReadOnly) return;
     setLeftDrawer(false);
-    const go = (): void => setAddState({ kind, parentId, parentLabel, name: "" });
+    const go = (): void => {
+      setAddDialogError(null);
+      setPreviewAddBusy(false);
+      setAddState({ kind, parentId, parentLabel, name: "" });
+    };
     if (shouldGuardSwitch) { setLeave({ proceed: go, over: hasDurationBlock, target: "add" }); return; }
     go();
   };
@@ -1361,9 +1369,12 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   async function previewAdd(): Promise<void> {
     if (isReadOnly || addState === null || previewAddBusyRef.current) return;
     const name = addState.name.trim();
-    if (addState.kind !== "storyboard" && name.length === 0) { setBanner({ tone: "error", text: "请填写名称" }); return; }
+    if (addState.kind !== "storyboard" && name.length === 0) {
+      setAddDialogError("请填写名称");
+      return;
+    }
     if ((addState.kind === "scene" || addState.kind === "group") && Array.from(name).length > NAME_LIMIT) {
-      setBanner({ tone: "error", text: `最多 ${NAME_LIMIT} 字` });
+      setAddDialogError(`最多 ${NAME_LIMIT} 字`);
       return;
     }
     let position: number | undefined;
@@ -1379,17 +1390,21 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     const startedRoot = currentRootRef.current;
     const seq = ++previewAddSeqRef.current;
     previewAddBusyRef.current = true;
+    setPreviewAddBusy(true);
+    setAddDialogError(null);
     try {
       const preview = await desktopClient.previewStructure([operation]);
       if (!mountedRef.current || currentRootRef.current !== startedRoot || seq !== previewAddSeqRef.current) return;
       setStructurePreview(preview);
       setAddState(null);
+      setAddDialogError(null);
     } catch (error: unknown) {
       if (!mountedRef.current || currentRootRef.current !== startedRoot || seq !== previewAddSeqRef.current) return;
-      setBanner({ tone: "error", text: `新增预览没有完成：${error instanceof ApiError ? error.message : String(error)}` });
+      setAddDialogError(`新增预览没有完成：${error instanceof ApiError ? error.message : String(error)}`);
     } finally {
       if (seq === previewAddSeqRef.current) {
         previewAddBusyRef.current = false;
+        if (mountedRef.current) setPreviewAddBusy(false);
       }
     }
   }
@@ -2245,10 +2260,17 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       {addState !== null && (
         <AddDialog
           state={addState}
-          onChange={(name) => setAddState({ ...addState, name })}
+          busy={previewAddBusy}
+          error={addDialogError}
+          onChange={(name) => {
+            setAddDialogError(null);
+            setAddState({ ...addState, name });
+          }}
           onCancel={() => {
             previewAddSeqRef.current += 1;
             previewAddBusyRef.current = false;
+            setPreviewAddBusy(false);
+            setAddDialogError(null);
             setAddState(null);
           }}
           onConfirm={() => void previewAdd()}
@@ -3471,8 +3493,10 @@ function MaterialDialog({ kind, shot, segment, keyframe, documents, onClose }: {
   );
 }
 
-function AddDialog({ state, onChange, onCancel, onConfirm }: {
+function AddDialog({ state, busy, error, onChange, onCancel, onConfirm }: {
   state: { kind: "scene" | "group" | "shot" | "storyboard"; parentId: string; parentLabel: string; name: string };
+  busy: boolean;
+  error: string | null;
   onChange: (name: string) => void;
   onCancel: () => void;
   onConfirm: () => void;
@@ -3494,9 +3518,14 @@ function AddDialog({ state, onChange, onCancel, onConfirm }: {
             className="field-input mt-1 w-full text-body-md" placeholder={state.kind === "scene" || state.kind === "group" ? "12 字以内" : "名称（可选）"} />
         </label>
         {(state.kind === "scene" || state.kind === "group") && <p className="text-ink-muted text-label-xs mt-1">{Array.from(state.name.trim()).length} / 12 字</p>}
+        {error !== null && (
+          <p role="alert" data-testid="storyboard-add-error" className="mt-2 rounded border border-[var(--wb-danger)] bg-[var(--wb-danger-wash)] px-2.5 py-1.5 text-label-xs text-[var(--wb-danger)]">
+            {error}
+          </p>
+        )}
         <div className="mt-3 flex justify-end gap-1.5">
           <Button variant="outline" size="sm" onClick={onCancel}>取消</Button>
-          <Button size="sm" onClick={onConfirm}>预览</Button>
+          <Button size="sm" disabled={busy} onClick={onConfirm}>{busy ? "预览中…" : "预览"}</Button>
         </div>
       </FocusTrapDialog>
     </div>

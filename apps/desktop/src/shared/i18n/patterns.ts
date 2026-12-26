@@ -1,6 +1,7 @@
 // Shared structured dynamic sentence pattern rules for CraneFilm Desktop.
 // Single regex parser per pattern; all 5 target locales (zh-TW, en, ja, fr, es) supply native word-order & ICU plural templates.
 import type { SharedPatternRule } from "./catalogs/types.js";
+import type { TargetLocale } from "./locales.js";
 import patternsData from "./patterns-data.json" with { type: "json" };
 
 type CompactPatternTuple = readonly [
@@ -120,7 +121,7 @@ const FALLBACK_UI_ACTION_NOUNS =
 const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   {
     id: "fallback-max-shot-seconds",
-    pattern: /^(?:·\s*)?单镜上限\s*(\d+)s$/u,
+    pattern: /^(?:·\s*)?单镜上限\s*(\d+(?:\.\d+)?)s$/u,
     params: (m) => ({ s: m[1]!, dot: m[0]!.startsWith("·") ? "· " : "" }),
     templates: {
       "zh-TW": "{dot}單鏡上限 {s} 秒",
@@ -132,13 +133,13 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
   {
     id: "fallback-scene-n",
-    pattern: /^第\s*(\d+)\s*场$/u,
+    pattern: /^第\s*(\d+[a-zA-Z]*)\s*场$/u,
     params: (m) => ({ n: m[1]! }),
     templates: { "zh-TW": "第 {n} 場", en: "Scene {n}", ja: "シーン {n}", fr: "Scène {n}", es: "Escena {n}" },
   },
   {
     id: "fallback-group-n",
-    pattern: /^第\s*(\d+)\s*组$/u,
+    pattern: /^第\s*(\d+[a-zA-Z]*)\s*组$/u,
     params: (m) => ({ n: m[1]! }),
     templates: { "zh-TW": "第 {n} 組", en: "Group {n}", ja: "グループ {n}", fr: "Groupe {n}", es: "Grupo {n}" },
   },
@@ -152,7 +153,7 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
     id: "fallback-shot-key",
     pattern: /^镜头-(\d+[a-zA-Z]*)$/u,
     params: (m) => ({ n: m[1]! }),
-    templates: { "zh-TW": "鏡頭-{n}", en: "Shot {n}", ja: "カット {n}", fr: "Plan {n}", es: "Plano {n}" },
+    templates: { "zh-TW": "鏡頭-{n}", en: "Shot-{n}", ja: "カット-{n}", fr: "Plan-{n}", es: "Plano-{n}" },
   },
   {
     id: "fallback-scene-key",
@@ -162,7 +163,7 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
   {
     id: "fallback-count-scenes",
-    pattern: /^(\d+)\s*场$/u,
+    pattern: /^(\d+(?:\.\d+)?)\s*场$/u,
     params: (m) => ({ n: Number(m[1]) }),
     templates: {
       "zh-TW": "{n} 場",
@@ -174,7 +175,7 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
   {
     id: "fallback-count-shots",
-    pattern: /^(\d+)\s*(?:镜|镜头)$/u,
+    pattern: /^(\d+(?:\.\d+)?)\s*(?:镜|镜头)$/u,
     params: (m) => ({ n: Number(m[1]) }),
     templates: {
       "zh-TW": "{n} 個鏡頭",
@@ -186,7 +187,7 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
   {
     id: "fallback-count-beats",
-    pattern: /^(\d+)\s*段$/u,
+    pattern: /^(\d+(?:\.\d+)?)\s*段$/u,
     params: (m) => ({ n: Number(m[1]) }),
     templates: {
       "zh-TW": "{n} 段",
@@ -198,7 +199,7 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
   {
     id: "fallback-count-images",
-    pattern: /^(\d+)\s*张$/u,
+    pattern: /^(\d+(?:\.\d+)?)\s*张$/u,
     params: (m) => ({ n: Number(m[1]) }),
     templates: {
       "zh-TW": "{n} 張",
@@ -210,10 +211,34 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
   {
     id: "fallback-count-items",
-    pattern: /^(\d+)\s*(?:项|个|条)$/u,
+    pattern: /^(\d+(?:\.\d+)?)\s*项$/u,
     params: (m) => ({ n: Number(m[1]) }),
     templates: {
       "zh-TW": "{n} 項",
+      en: "{n, plural, one {# item} other {# items}}",
+      ja: "{n}件",
+      fr: "{n, plural, one {# élément} other {# éléments}}",
+      es: "{n, plural, one {# elemento} other {# elementos}}",
+    },
+  },
+  {
+    id: "fallback-count-units",
+    pattern: /^(\d+(?:\.\d+)?)\s*个$/u,
+    params: (m) => ({ n: Number(m[1]) }),
+    templates: {
+      "zh-TW": "{n} 個",
+      en: "{n, plural, one {# item} other {# items}}",
+      ja: "{n}件",
+      fr: "{n, plural, one {# élément} other {# éléments}}",
+      es: "{n, plural, one {# elemento} other {# elementos}}",
+    },
+  },
+  {
+    id: "fallback-count-entries",
+    pattern: /^(\d+(?:\.\d+)?)\s*条$/u,
+    params: (m) => ({ n: Number(m[1]) }),
+    templates: {
+      "zh-TW": "{n} 則",
       en: "{n, plural, one {# item} other {# items}}",
       ja: "{n}件",
       fr: "{n, plural, one {# élément} other {# éléments}}",
@@ -276,13 +301,19 @@ const FALLBACK_COUNT_RULES: readonly SharedPatternRule[] = [
   },
 ];
 
-export function normalizePatternOutput(formatted: string, hasEmptyCapture: boolean): string {
-  if (!hasEmptyCapture) return formatted;
-  return formatted
+export function normalizePatternOutput(
+  formatted: string,
+  hasEmptyCapture = false,
+  locale?: TargetLocale,
+): string {
+  let out = formatted
     .replace(/ {2,}/gu, " ")
-    .replace(/ ([.,;!?）)])/gu, "$1")
-    .replace(/([（(]) /gu, "$1")
-    .trim();
+    .replace(/ ([.,）)])/gu, "$1")
+    .replace(/([（(]) /gu, "$1");
+  if (hasEmptyCapture && locale !== "fr") {
+    out = out.replace(/ ([;!?])/gu, "$1");
+  }
+  return out.trim();
 }
 
 function compileTuple(tuple: CompactPatternTuple, idx: number): SharedPatternRule {

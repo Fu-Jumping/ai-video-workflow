@@ -233,15 +233,49 @@ export function buildFieldChanges(
     if (isMultilineText(change.oldText) || isMultilineText(change.newText)) return undefined;
     const needle = (change.oldText ?? "").trim();
     const addedNeedle = (change.newText ?? "").trim();
+    const labelOf = (line: string): string | undefined => splitFieldText(line)?.label;
+    const valueOf = (line: string): string => {
+      const parsed = splitFieldText(line);
+      return parsed !== null && parsed.value !== "" ? parsed.value : line;
+    };
+    const labelsCompatible = (pair: { oldLine: string; newLine: string }): boolean => {
+      const oldLabel = labelOf(pair.oldLine);
+      const newLabel = labelOf(pair.newLine);
+      return oldLabel === undefined || newLabel === undefined || oldLabel === newLabel;
+    };
+    const sameLabelStructure = (pair: { oldLine: string; newLine: string }): boolean =>
+      labelOf(pair.oldLine) === labelOf(pair.newLine);
     if (needle !== "" && addedNeedle !== "") {
-      const exact = linePairs.find((pair) => pair.oldLine.includes(needle) && pair.newLine.includes(addedNeedle));
-      if (exact !== undefined) return exact;
+      return linePairs.find(
+        (pair) => pair.oldLine.includes(needle) && pair.newLine.includes(addedNeedle) && labelsCompatible(pair),
+      );
     }
     if (needle !== "") {
-      const hit = linePairs.find((pair) => pair.oldLine.includes(needle));
-      if (hit !== undefined) return hit;
+      return (
+        linePairs.find((pair) => pair.oldLine.includes(needle) && pair.newLine === "") ??
+        linePairs.find(
+          (pair) =>
+            pair.newLine !== "" &&
+            pair.oldLine.includes(needle) &&
+            pair.oldLine.trim() !== needle &&
+            sameLabelStructure(pair) &&
+            valueOf(pair.oldLine).replace(needle, "") === valueOf(pair.newLine),
+        )
+      );
     }
-    if (addedNeedle !== "") return linePairs.find((pair) => pair.newLine.includes(addedNeedle));
+    if (addedNeedle !== "") {
+      return (
+        linePairs.find((pair) => pair.oldLine === "" && pair.newLine.includes(addedNeedle)) ??
+        linePairs.find(
+          (pair) =>
+            pair.oldLine !== "" &&
+            pair.newLine.includes(addedNeedle) &&
+            pair.newLine.trim() !== addedNeedle &&
+            sameLabelStructure(pair) &&
+            valueOf(pair.newLine).replace(addedNeedle, "") === valueOf(pair.oldLine),
+        )
+      );
+    }
     return undefined;
   };
 
@@ -330,10 +364,14 @@ export function buildFieldChanges(
     } else if (singleLineChange && pair !== undefined && (pairMatchCounts.get(pair) ?? 0) === 1) {
       const oldField = splitFieldText(pair.oldLine);
       const newField = splitFieldText(pair.newLine);
-      if (oldField !== null && oldField.value !== "") before = oldField.value;
-      else if (oldField === null && pair.oldLine !== "") before = pair.oldLine;
-      if (newField !== null && newField.value !== "") after = newField.value;
-      else if (newField === null && pair.newLine !== "") after = pair.newLine;
+      if (pair.oldLine !== "") {
+        if (oldField !== null && oldField.value !== "") before = oldField.value;
+        else if (oldField === null) before = pair.oldLine;
+      }
+      if (pair.newLine !== "") {
+        if (newField !== null && newField.value !== "") after = newField.value;
+        else if (newField === null) after = pair.newLine;
+      }
     }
 
     let label = beforeField?.label ?? afterField?.label ?? "";
@@ -372,8 +410,74 @@ export function fieldChangesFromEntries(entries: readonly LineDiffEntry[]): Fiel
       .join(" ");
   const flush = (): void => {
     if (removes.length === 0 && adds.length === 0) return;
-    const beforeField = removes.length > 0 ? splitFieldText(removes[0]!) : null;
-    const afterField = adds.length > 0 ? splitFieldText(adds[0]!) : null;
+    const parsedRemoves = removes.map((text) => ({ raw: text, field: splitFieldText(text) }));
+    const parsedAdds = adds.map((text) => ({ raw: text, field: splitFieldText(text) }));
+    const distinctLabels = new Set<string>();
+    for (const item of parsedRemoves) {
+      if (item.field !== null) distinctLabels.add(item.field.label);
+    }
+    for (const item of parsedAdds) {
+      if (item.field !== null) distinctLabels.add(item.field.label);
+    }
+
+    // 连续增删块中包含 >=2 个独立「键：值」字段时，按字段名拆块配对，避免把多个字段揉成一行。
+    if (distinctLabels.size >= 2) {
+      const addBuckets = new Map<string, Array<{ raw: string; value: string }>>();
+      const unlabeledAdds: string[] = [];
+      for (const item of parsedAdds) {
+        if (item.field !== null) {
+          const val = item.field.value !== "" ? item.field.value : item.raw;
+          const bucket = addBuckets.get(item.field.label) ?? [];
+          bucket.push({ raw: item.raw, value: val });
+          addBuckets.set(item.field.label, bucket);
+        } else {
+          unlabeledAdds.push(item.raw);
+        }
+      }
+      const unlabeledRemoves: string[] = [];
+      for (const item of parsedRemoves) {
+        if (item.field !== null) {
+          const beforeVal = item.field.value !== "" ? item.field.value : item.raw;
+          const bucket = addBuckets.get(item.field.label);
+          const matchedAdd = bucket && bucket.length > 0 ? bucket.shift()! : undefined;
+          out.push({
+            changeId: `entry-${seq}`,
+            label: item.field.label,
+            before: beforeVal,
+            after: matchedAdd ? matchedAdd.value : "",
+          });
+          seq += 1;
+        } else {
+          unlabeledRemoves.push(item.raw);
+        }
+      }
+      for (const [label, remaining] of addBuckets.entries()) {
+        for (const addItem of remaining) {
+          out.push({
+            changeId: `entry-${seq}`,
+            label,
+            before: "",
+            after: addItem.value,
+          });
+          seq += 1;
+        }
+      }
+      if (unlabeledRemoves.length > 0 || unlabeledAdds.length > 0) {
+        out.push({
+          changeId: `entry-${seq}`,
+          label: "本段",
+          before: unlabeledRemoves.join(" "),
+          after: unlabeledAdds.join(" "),
+        });
+        seq += 1;
+      }
+      removes = [];
+      adds = [];
+      return;
+    }
+
+    const beforeField = parsedRemoves[0]?.field ?? null;
+    const afterField = parsedAdds[0]?.field ?? null;
     let label = "";
     if (afterField !== null && (beforeField === null || beforeField.label === afterField.label)) label = afterField.label;
     else if (beforeField !== null) label = beforeField.label;

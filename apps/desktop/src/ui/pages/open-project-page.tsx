@@ -172,10 +172,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const [primaryIde, setPrimaryIde] = useState<Ide>("codex");
   const [projectName, setProjectName] = useState("");
   const [defaultWorkspaceDir, setDefaultWorkspaceDir] = useState<string | null>(null);
-  const defaultWorkspaceDirRef = useRef<string | null>(defaultWorkspaceDir);
-  defaultWorkspaceDirRef.current = defaultWorkspaceDir;
   const [createParentDir, setCreateParentDir] = useState("");
-  const [createDirPickedExplicitly, setCreateDirPickedExplicitly] = useState(false);
   const [initialScript, setInitialScript] = useState("");
   const [lastAttemptedPath, setLastAttemptedPath] = useState<string | null>(null);
   const [relinkingRoot, setRelinkingRoot] = useState<string | null>(null);
@@ -212,9 +209,6 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
           ? settings.defaultWorkspaceDir.trim()
           : null;
         setDefaultWorkspaceDir(dir);
-        if (dir !== null && createDialogOpenRef.current) {
-          setCreateParentDir((prev) => (prev.trim().length > 0 ? prev : dir));
-        }
       })
       .catch(() => undefined);
     const onSettingsUpdated = (event: Event): void => {
@@ -224,9 +218,6 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
         ? detail.defaultWorkspaceDir.trim()
         : null;
       setDefaultWorkspaceDir(dir);
-      if (dir !== null && createDialogOpenRef.current) {
-        setCreateParentDir((prev) => (prev.trim().length > 0 ? prev : dir));
-      }
     };
     window.addEventListener("avw-settings-updated", onSettingsUpdated);
     return () => {
@@ -246,10 +237,6 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       setError(null);
       setShowErrorDetails(false);
       setCreateDialogOpen(true);
-      const dir = defaultWorkspaceDirRef.current;
-      if (dir) {
-        setCreateParentDir((prev) => (prev.trim().length > 0 ? prev : dir));
-      }
     }
   }, [initialAction]);
 
@@ -432,9 +419,6 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     setCreateNotice(null);
     setScriptImportError(null);
     presentError(null);
-    if (defaultWorkspaceDir) {
-      setCreateParentDir((prev) => (prev.trim().length > 0 ? prev : defaultWorkspaceDir));
-    }
     setCreateDialogOpen(true);
   };
 
@@ -443,7 +427,6 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
     setCreateDialogOpen(false);
     setProjectName("");
     setCreateParentDir("");
-    setCreateDirPickedExplicitly(false);
     setStarterMode("idea");
     setWorkflowProfile("standard");
     setKeyframeMode("on_demand");
@@ -466,7 +449,6 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
       if (!mountedRef.current) return;
       if (picked !== null) {
         setCreateParentDir(picked);
-        setCreateDirPickedExplicitly(true);
       }
     } catch (pickError: unknown) {
       if (!mountedRef.current) return;
@@ -505,7 +487,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   /** 新建：弹层选完起步选项 → 选空文件夹 → 建立完整目录结构；已有大纲/剧本直落第 1 步策划与剧本，从点子开始进入项目总览。 */
   const createProject = async (): Promise<void> => {
     if (pickerBusyRef.current) return;
-    const explicitDir = createDirPickedExplicitly ? createParentDir.trim() : "";
+    const explicitDir = createParentDir.trim();
     if (explicitDir.length === 0) {
       pickerBusyRef.current = true;
     }
@@ -561,7 +543,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
               type="button"
               className="start-btn start-btn--primary"
               data-testid="open-create-modal"
-              disabled={creating || relinkingRoot !== null}
+              disabled={anyBusy}
               onClick={openCreateDialog}
             >
               {creating ? <Loader2 aria-hidden size={18} className="animate-spin" /> : <FolderPlus aria-hidden size={18} strokeWidth={1.9} />}
@@ -836,9 +818,14 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                   data-testid="create-project-parent-dir"
                   onChange={(event) => {
                     setCreateParentDir(event.target.value);
-                    setCreateDirPickedExplicitly(true);
                   }}
                 />
+                {defaultWorkspaceDir !== null && (
+                  <p className="text-[11px] text-[var(--wb-ink-2)]" data-testid="create-project-default-dir-hint">
+                    <span>默认打开位置：</span>
+                    <UserText>{defaultWorkspaceDir}</UserText>
+                  </p>
+                )}
               </div>
 
               <div className="start-field">

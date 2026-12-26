@@ -79,6 +79,12 @@ export function AudioClipInspector({
   const isMuted = track.muted === true;
   const isLoop = track.loop === true;
   const isMissing = item.availability !== "ready";
+  const sourceDuration =
+    typeof track.sourceDurationSeconds === "number" &&
+    Number.isFinite(track.sourceDurationSeconds) &&
+    track.sourceDurationSeconds > 0
+      ? track.sourceDurationSeconds
+      : null;
 
   const startDisplayValue = Number(item.resolvedStartSeconds.toFixed(3));
   const endDisplayValue = Number(item.resolvedEndSeconds.toFixed(3));
@@ -192,7 +198,11 @@ export function AudioClipInspector({
       return;
     }
     const minEnd = quantizeFrame(item.resolvedStartSeconds + MIN_AUDIO_CLIP_SECONDS, fps);
-    const nextEnd = Math.max(minEnd, quantizeFrame(parsed, fps));
+    const maxEnd =
+      !isLoop && sourceDuration !== null
+        ? item.resolvedStartSeconds + Math.max(MIN_AUDIO_CLIP_SECONDS, sourceDuration - trimStart)
+        : Number.POSITIVE_INFINITY;
+    const nextEnd = Math.max(minEnd, Math.min(maxEnd, quantizeFrame(parsed, fps)));
     setEndDraft(String(Number(nextEnd.toFixed(3))));
     if (Math.abs(nextEnd - item.resolvedEndSeconds) <= 1e-4) {
       return;
@@ -213,12 +223,27 @@ export function AudioClipInspector({
       setTrimStartDraft(String(trimStartDisplayValue));
       return;
     }
-    const nextTrimStart = quantizeFrame(parsed, fps);
+    const maxTrimStart =
+      sourceDuration !== null ? Math.max(0, sourceDuration - MIN_AUDIO_CLIP_SECONDS) : Number.POSITIVE_INFINITY;
+    const nextTrimStart = Math.max(0, Math.min(maxTrimStart, quantizeFrame(parsed, fps)));
     setTrimStartDraft(String(Number(nextTrimStart.toFixed(3))));
-    if (Math.abs(nextTrimStart - trimStart) <= 1e-4) {
+    let nextEnd = item.resolvedEndSeconds;
+    if (!isLoop && sourceDuration !== null) {
+      const maxEndForTrim = item.resolvedStartSeconds + Math.max(MIN_AUDIO_CLIP_SECONDS, sourceDuration - nextTrimStart);
+      if (nextEnd > maxEndForTrim + 1e-4) {
+        nextEnd = Math.max(item.resolvedStartSeconds + MIN_AUDIO_CLIP_SECONDS, maxEndForTrim);
+        setEndDraft(String(Number(nextEnd.toFixed(3))));
+      }
+    }
+    const trimChanged = Math.abs(nextTrimStart - trimStart) > 1e-4;
+    const endChanged = Math.abs(nextEnd - item.resolvedEndSeconds) > 1e-4;
+    if (!trimChanged && !endChanged) {
       return;
     }
-    onPatch({ trimStartSeconds: nextTrimStart });
+    onPatch({
+      trimStartSeconds: nextTrimStart,
+      ...(endChanged ? { endSeconds: nextEnd } : {}),
+    });
   };
 
   const commitFade = (field: "fadeInSeconds" | "fadeOutSeconds", raw: string) => {

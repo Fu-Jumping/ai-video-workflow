@@ -285,7 +285,6 @@ it.each([
 it.each([
   { older: "create", newer: "open", timedOut: false, outcome: "success" },
   { older: "create", newer: "open", timedOut: true, outcome: "failure" },
-  { older: "open", newer: "create", timedOut: false, outcome: "failure" },
   { older: "open", newer: "create", timedOut: true, outcome: "success" },
 ] as const)("P-1 $older 后发 $newer，超时=$timedOut、旧回包=$outcome 时总览保留新项目", async ({ older, newer, timedOut, outcome }) => {
   vi.useFakeTimers();
@@ -326,6 +325,55 @@ it.each([
 
     await act(async () => {
       finishOld(outcome === "success" ? okBody({ ...SUMMARY_FIXTURE, projectRoot: rootA }) : errorBody("project-not-found", "旧项目失败"));
+    });
+    expect(getOpenSummary()).toEqual(summaryB);
+    expect(window.location.hash).toBe("#/overview");
+    expect(screen.queryByTestId("open-error")).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("P-1 / U-166 open 在途时互斥禁用新建入口，超时解锁后发 create 仍屏蔽晚到的旧 open 失败", async () => {
+  vi.useFakeTimers();
+  try {
+    const rootA = "E:/夹具/较早项目";
+    const rootB = "E:/夹具/较新项目";
+    const summaryB = { ...SUMMARY_FIXTURE, projectRoot: rootB };
+    let finishOld!: (reply: ReturnType<typeof okBody>) => void;
+    const oldReply = new Promise<ReturnType<typeof okBody>>((resolve) => { finishOld = resolve; });
+    let projectCallIndex = 0;
+    const stub = installDesktopStub({
+      selectDirectory: vi.fn(async () => rootB),
+      apiRequest: vi.fn((method: string, url: string) => {
+        if (method === "GET" && url === "/api/settings") return Promise.resolve(errorBody("service-unreachable", "skip"));
+        projectCallIndex += 1;
+        return projectCallIndex === 1 ? oldReply : Promise.resolve(okBody(summaryB));
+      }),
+    });
+    render(<OpenProjectPage />);
+
+    await triggerActionForTest("open", rootA);
+    // U-166: open 尚未超时前，新建入口互斥禁用，避免并发抢占
+    const createTrigger = screen.getByTestId("open-create-modal");
+    expect(createTrigger).toBeDisabled();
+    fireEvent.click(createTrigger);
+    expect(screen.queryByTestId("create-project-button")).toBeNull();
+
+    // 看门狗 45s 超时后释放忙碌锁，可发起新建且忽略晚到的旧 open 失败
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    expect(screen.getByTestId("open-error")).toHaveTextContent("打开超时");
+    expect(createTrigger).toBeEnabled();
+
+    await triggerActionForTest("create", rootB);
+    expect(stub.apiRequest.mock.calls.filter(([m, u]) => m === "POST" && (u === "/api/project/open" || u === "/api/project/create"))).toEqual([
+      ["POST", "/api/project/open", { path: rootA }],
+      ["POST", "/api/project/create", { path: rootB, starterMode: "idea", workflowProfile: "standard", keyframeMode: "on_demand" }],
+    ]);
+    expect(getOpenSummary()).toEqual(summaryB);
+
+    await act(async () => {
+      finishOld(errorBody("project-not-found", "旧项目失败"));
     });
     expect(getOpenSummary()).toEqual(summaryB);
     expect(window.location.hash).toBe("#/overview");

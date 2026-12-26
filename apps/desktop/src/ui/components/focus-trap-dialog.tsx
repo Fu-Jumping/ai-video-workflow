@@ -1,5 +1,7 @@
 import { useEffect, useRef, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 
+import { isImeComposing } from "../lib/keyboard-guards.js";
+
 interface FocusTrapDialogProps {
   label: string;
   onClose: () => void;
@@ -28,8 +30,17 @@ export function FocusTrapDialog({ label, onClose, returnFocusRef, children, clas
     const dialog = dialogRef.current;
     if (!dialog) return;
     priorFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const focusables = () => Array.from(dialog.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]")).filter((element) => {
-      if (element.tabIndex < 0 || element.matches(":disabled, input[type='hidden']") || element.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+    const focusables = () => Array.from(dialog.querySelectorAll<HTMLElement>(
+      "button, input, select, textarea, a[href], summary, video[controls], audio[controls], [contenteditable]:not([contenteditable='false']), [tabindex]",
+    )).filter((element) => {
+      const explicitTabIndex = element.getAttribute("tabindex");
+      const isNativeMediaOrEditable = element.matches(
+        "video[controls], audio[controls], [contenteditable]:not([contenteditable='false'])",
+      );
+      const focusableByTabIndex = isNativeMediaOrEditable
+        ? explicitTabIndex !== "-1"
+        : element.tabIndex >= 0;
+      if (!focusableByTabIndex || element.matches(":disabled, input[type='hidden']") || element.closest("[hidden], [inert], [aria-hidden='true']")) return false;
       for (let parent: HTMLElement | null = element; parent && parent !== dialog; parent = parent.parentElement) {
         const style = getComputedStyle(parent);
         if (style.display === "none" || style.visibility === "hidden") return false;
@@ -47,7 +58,7 @@ export function FocusTrapDialog({ label, onClose, returnFocusRef, children, clas
       if (!isTopTrap()) return;
       if (event.key === "Escape") {
         // 中文等输入法合成态下的 Esc 用于取消选字，绝不误关弹窗。
-        if (event.isComposing || event.keyCode === 229) return;
+        if (isImeComposing(event)) return;
         event.preventDefault();
         event.stopPropagation();
         onCloseRef.current();

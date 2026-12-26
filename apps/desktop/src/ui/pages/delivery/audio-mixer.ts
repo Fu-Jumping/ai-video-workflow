@@ -186,6 +186,7 @@ interface ManagedChannel {
   failed: boolean;
   endedListener: (() => void) | null;
   errorListener: (() => void) | null;
+  loadedMetadataListener: (() => void) | null;
   track: AudioMixerTrackInput;
   window: ResolvedAudioWindow;
 }
@@ -319,6 +320,7 @@ export class MultiTrackAudioMixer {
       failed: false,
       endedListener: null,
       errorListener: null,
+      loadedMetadataListener: null,
       track,
       window: win,
     };
@@ -353,11 +355,42 @@ export class MultiTrackAudioMixer {
       this.failedUrls.add(channel.url);
       this.safePause(channel.audio);
     };
+    const onLoadedMetadata = () => {
+      if (this.disposed || channel.failed || this.lastState === null) return;
+      const track = channel.track;
+      if (!track.loop || track.sourceDurationSeconds !== null) return;
+      const dur = Number.isFinite(channel.audio.duration) && channel.audio.duration > 0 ? channel.audio.duration : null;
+      if (dur === null) return;
+      const elapsedSec = this.lastState.isPlaying ? Math.max(0, (Date.now() - this.lastSyncPerfMs) / 1000) : 0;
+      const timelineTime = this.lastState.currentTime + elapsedSec;
+      const localTime = timelineTime - channel.window.startSeconds;
+      if (localTime < -1e-4 || localTime >= channel.window.durationSeconds - 1e-4) return;
+      const wrappedOffset = computeTrackMediaOffset({
+        localTime,
+        trimStartSeconds: track.trimStartSeconds,
+        sourceDurationSeconds: dur,
+        loop: true,
+      });
+      if (wrappedOffset === null) {
+        if (channel.playing || !channel.audio.paused) {
+          this.safePause(channel.audio);
+        }
+        channel.playing = false;
+        this.applyChannelGain(channel, 0);
+        return;
+      }
+      const curTime = Number.isFinite(channel.audio.currentTime) ? channel.audio.currentTime : 0;
+      if (Math.abs(curTime - wrappedOffset) > (this.lastState.isPlaying ? this.driftToleranceSeconds : 0.05)) {
+        this.safeSeek(channel.audio, wrappedOffset);
+      }
+    };
     channel.endedListener = onEnded;
     channel.errorListener = onError;
+    channel.loadedMetadataListener = onLoadedMetadata;
     if (typeof audio.addEventListener === "function") {
       audio.addEventListener("ended", onEnded);
       audio.addEventListener("error", onError);
+      audio.addEventListener("loadedmetadata", onLoadedMetadata);
     }
 
     return channel;
@@ -375,6 +408,10 @@ export class MultiTrackAudioMixer {
     if (channel.errorListener && typeof channel.audio.removeEventListener === "function") {
       channel.audio.removeEventListener("error", channel.errorListener);
       channel.errorListener = null;
+    }
+    if (channel.loadedMetadataListener && typeof channel.audio.removeEventListener === "function") {
+      channel.audio.removeEventListener("loadedmetadata", channel.loadedMetadataListener);
+      channel.loadedMetadataListener = null;
     }
     try {
       channel.sourceNode?.disconnect();
@@ -637,8 +674,14 @@ export class MultiTrackAudioMixer {
         if (!channel.playing) {
           if (resolvedSyncOffset !== null) {
             this.safeSeek(channel.audio, resolvedSyncOffset);
-          } else if (shouldSkipUnknownLoopDrift && curAudioTime > 0 && track.trimStartSeconds <= 1e-4) {
-            this.safeSeek(channel.audio, 0);
+          } else if (shouldSkipUnknownLoopDrift) {
+            const initialTrimStart = Math.max(
+              0,
+              Number.isFinite(track.trimStartSeconds) ? track.trimStartSeconds : 0,
+            );
+            if (Math.abs(curAudioTime - initialTrimStart) > 1e-4) {
+              this.safeSeek(channel.audio, initialTrimStart);
+            }
           }
         } else if (
           resolvedSyncOffset !== null &&
@@ -669,10 +712,25 @@ export class MultiTrackAudioMixer {
         }
         channel.playing = false;
         this.applyChannelGain(channel, 0);
-        if (!state.isPlaying && inWindow && mediaOffset !== null) {
-          const curAudioTime = Number.isFinite(channel.audio.currentTime) ? channel.audio.currentTime : 0;
-          if (Math.abs(curAudioTime - mediaOffset) > 0.05) {
-            this.safeSeek(channel.audio, mediaOffset);
+        if (!state.isPlaying && inWindow) {
+          const pausedElementDuration =
+            Number.isFinite(channel.audio.duration) && channel.audio.duration > 0 ? channel.audio.duration : null;
+          const pausedSyncOffset =
+            track.loop && track.sourceDurationSeconds === null
+              ? pausedElementDuration !== null
+                ? computeTrackMediaOffset({
+                    localTime,
+                    trimStartSeconds: track.trimStartSeconds,
+                    sourceDurationSeconds: pausedElementDuration,
+                    loop: true,
+                  })
+                : Math.max(0, Number.isFinite(track.trimStartSeconds) ? track.trimStartSeconds : 0)
+              : mediaOffset;
+          if (pausedSyncOffset !== null) {
+            const curAudioTime = Number.isFinite(channel.audio.currentTime) ? channel.audio.currentTime : 0;
+            if (Math.abs(curAudioTime - pausedSyncOffset) > 0.05) {
+              this.safeSeek(channel.audio, pausedSyncOffset);
+            }
           }
         }
       }

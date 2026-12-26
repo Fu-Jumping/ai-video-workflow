@@ -5479,26 +5479,42 @@ html[data-theme="light"] .pg-gen .inspector-foot .btn-soft {
 }
 
 .wb-dialog--lightbox {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   width: min(1040px, 96vw);
   max-width: min(1040px, 96vw);
-  max-height: 92vh;
+  max-height: min(92dvh, 92vh);
   background: var(--wb-gutter);
+}
+
+.wb-dialog--lightbox .wb-dialog-head,
+.wb-dialog--lightbox .wb-dialog-foot {
+  flex-shrink: 0;
 }
 
 .wb-dialog--lightbox .lightbox-stage {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
-  min-height: 360px;
+  min-height: 0;
+  overflow: hidden;
   padding: 14px;
   background: var(--wb-gutter);
 }
 
 .wb-dialog--lightbox .lightbox-media {
   max-width: 100%;
-  max-height: 68vh;
+  max-height: 100%;
   object-fit: contain;
   border-radius: var(--radius-control);
+}
+
+.wb-dialog--lightbox .lightbox-prompt {
+  flex-shrink: 0;
+  max-height: 18vh;
+  overflow-y: auto;
 }
 
 .pg-gen .cand-grid-actions {

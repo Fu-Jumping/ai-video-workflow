@@ -182,6 +182,17 @@ const PAREN_FORMAT: Readonly<Record<TargetLocale, [string, string]>> = {
   es: [" (", ")"],
 };
 
+function joinWithEdgeWhitespace(leadingWs: string, translated: string, trailingWs: string): string {
+  let body = translated;
+  if (leadingWs.endsWith(" ") && body.startsWith(" ")) {
+    body = body.replace(/^ +/u, "");
+  }
+  if (trailingWs.startsWith(" ") && body.endsWith(" ")) {
+    body = body.replace(/ +$/u, "");
+  }
+  return `${leadingWs}${body}${trailingWs}`;
+}
+
 function translateInternal(raw: string, locale: TargetLocale, depth: number, precedingCount?: number): string {
   if (!raw || depth > 5 || !CJK_RE.test(raw)) return raw;
 
@@ -211,7 +222,7 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
   const catalog = LOCALE_CATALOGS[locale];
   const exact = catalog[trimmed];
   if (exact !== undefined) {
-    return `${leadingWs}${exact}${trailingWs}`;
+    return joinWithEdgeWhitespace(leadingWs, exact, trailingWs);
   }
 
   // 2.5 Exact "已知标签：值" decomposition before broad regex patterns so
@@ -224,12 +235,12 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
       const directTail = trimmed.slice(directColonIdx + 1).trim();
       if (!directTail) {
         const sep = locale === "ja" || locale === "zh-TW" ? "：" : locale === "fr" ? " :" : ":";
-        return `${leadingWs}${exactHead}${sep}${trailingWs}`;
+        return joinWithEdgeWhitespace(leadingWs, `${exactHead}${sep}`, trailingWs);
       }
       const tailTranslated = USER_CONTENT_COLON_LABELS.has(directHead)
         ? directTail
         : translateInternal(directTail, locale, depth + 1);
-      return `${leadingWs}${exactHead}${COLON_SEPARATOR[locale]}${tailTranslated}${trailingWs}`;
+      return joinWithEdgeWhitespace(leadingWs, `${exactHead}${COLON_SEPARATOR[locale]}${tailTranslated}`, trailingWs);
     }
   }
 
@@ -240,8 +251,12 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
     if (match) {
       const hasEmptyCapture = match.slice(1).some((cap) => cap === undefined || cap === "");
       const params = rule.params(match, subTranslate);
-      const formatted = normalizePatternOutput(formatMessage(rule.templates[locale], params, locale), hasEmptyCapture);
-      return `${leadingWs}${formatted}${trailingWs}`;
+      const formatted = normalizePatternOutput(
+        formatMessage(rule.templates[locale], params, locale),
+        hasEmptyCapture,
+        locale,
+      );
+      return joinWithEdgeWhitespace(leadingWs, formatted, trailingWs);
     }
   }
 
@@ -255,7 +270,7 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
       return next;
     });
     if (changed) {
-      return `${leadingWs}${mapped.join(" · ")}${trailingWs}`;
+      return joinWithEdgeWhitespace(leadingWs, mapped.join(" · "), trailingWs);
     }
   }
 
@@ -270,12 +285,12 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
     if (headTranslated !== head) {
       if (!tail) {
         const sep = locale === "ja" || locale === "zh-TW" ? "：" : locale === "fr" ? " :" : ":";
-        return `${leadingWs}${headTranslated}${sep}${trailingWs}`;
+        return joinWithEdgeWhitespace(leadingWs, `${headTranslated}${sep}`, trailingWs);
       }
       const tailTranslated = USER_CONTENT_COLON_LABELS.has(head)
         ? tail
         : translateInternal(tail, locale, depth + 1);
-      return `${leadingWs}${headTranslated}${COLON_SEPARATOR[locale]}${tailTranslated}${trailingWs}`;
+      return joinWithEdgeWhitespace(leadingWs, `${headTranslated}${COLON_SEPARATOR[locale]}${tailTranslated}`, trailingWs);
     }
   }
 
@@ -288,7 +303,7 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
     const innerT = translateInternal(inner, locale, depth + 1);
     if (baseT !== base || innerT !== inner) {
       const [openP, closeP] = PAREN_FORMAT[locale];
-      return `${leadingWs}${baseT}${openP}${innerT}${closeP}${trailingWs}`;
+      return joinWithEdgeWhitespace(leadingWs, `${baseT}${openP}${innerT}${closeP}`, trailingWs);
     }
   }
   const standaloneParen = trimmed.match(/^（([^（）]+)）$/u);
@@ -298,7 +313,7 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
     if (innerT !== inner) {
       const openP = locale === "zh-TW" || locale === "ja" ? "（" : "(";
       const closeP = locale === "zh-TW" || locale === "ja" ? "）" : ")";
-      return `${leadingWs}${openP}${innerT}${closeP}${trailingWs}`;
+      return joinWithEdgeWhitespace(leadingWs, `${openP}${innerT}${closeP}`, trailingWs);
     }
   }
 
@@ -312,7 +327,7 @@ function translateInternal(raw: string, locale: TargetLocale, depth: number, pre
       return next;
     });
     if (changed) {
-      return `${leadingWs}${mapped.join("\n")}${trailingWs}`;
+      return joinWithEdgeWhitespace(leadingWs, mapped.join("\n"), trailingWs);
     }
   }
 
