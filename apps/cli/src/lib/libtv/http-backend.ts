@@ -526,8 +526,10 @@ export class HttpLibTvBackend implements LibTvBackend {
     const existingParams = (existing.data?.params ?? {}) as Record<string, unknown>;
     const mergedParams: Record<string, unknown> = { ...existingParams, ...(input.params ?? {}) };
     const prompt = input.prompt ?? (typeof existingParams.prompt === "string" ? existingParams.prompt : undefined);
-    const leftRemoveSet = new Set(leftRemove);
     const rightRemoveSet = new Set(rightRemove);
+    const groupIds = new Set(
+      (detail.nodes ?? []).filter((node) => node.type === "group").map((node) => node.id)
+    );
     const mixedOrder = Array.isArray(existingParams.mixedListOrder)
       ? (existingParams.mixedListOrder as string[])
       : [];
@@ -542,27 +544,60 @@ export class HttpLibTvBackend implements LibTvBackend {
         : imageOrder.length > 0
           ? imageOrder
           : mixedOrder;
-    const leftForRecord = [
-      ...new Set([
-        ...existingOrder.filter((id) => !leftRemoveSet.has(id)),
-        ...leftAdd
-      ])
-    ];
+
+    let leftForRecord: string[];
+    let effectiveLeftAdd: string[];
+    let effectiveLeftRemoveSet: Set<string>;
+    const hasExactLeft = input.left !== undefined;
+
+    if (hasExactLeft) {
+      const desiredLeft = [...new Set(input.left!)];
+      const desiredSet = new Set(desiredLeft);
+      const currentRefSources = (detail.edges ?? [])
+        .filter((edge) => edge.target === existing.nodeKey && !groupIds.has(edge.source))
+        .map((edge) => edge.source);
+      const currentRefSet = new Set(currentRefSources);
+      leftForRecord = desiredLeft;
+      effectiveLeftAdd = desiredLeft.filter((id) => !currentRefSet.has(id));
+      effectiveLeftRemoveSet = new Set(currentRefSources.filter((id) => !desiredSet.has(id)));
+    } else {
+      const leftRemoveSet = new Set(leftRemove);
+      leftForRecord = [
+        ...new Set([
+          ...existingOrder.filter((id) => !leftRemoveSet.has(id)),
+          ...leftAdd
+        ])
+      ];
+      effectiveLeftAdd = leftAdd;
+      effectiveLeftRemoveSet = leftRemoveSet;
+    }
+
     const existingImageList = Array.isArray(existingParams.imageList) ? existingParams.imageList as Array<{ nodeId?: string; url?: string }> : [];
     const leftUrls: Record<string, string> = {};
     for (const item of existingImageList) {
       if (item.nodeId && item.url) leftUrls[item.nodeId] = item.url;
     }
     Object.assign(leftUrls, input.leftUrls ?? {});
-    if (leftAdd.length > 0 || leftRemove.length > 0) {
+    if (hasExactLeft || leftAdd.length > 0 || leftRemove.length > 0) {
       if (leftForRecord.length === 0) {
         mergedParams.imageList = [];
         mergedParams.imageListOrder = [];
         if (type === "video") {
           mergedParams.mixedListOrder = [];
         }
-      } else if (type === "video") {
+      } else {
         mergedParams.imageList = leftForRecord.map((nodeId) => ({ nodeId, url: leftUrls[nodeId] ?? "" }));
+        mergedParams.imageListOrder = leftForRecord;
+        if (type === "video") {
+          mergedParams.mixedListOrder = leftForRecord;
+        }
+      }
+      if (hasExactLeft && input.params?.modeType === undefined) {
+        if (type === "image") {
+          mergedParams.modeType = leftForRecord.length > 0 ? "image2image" : "text2image";
+        } else if (type === "video") {
+          mergedParams.modeType = leftForRecord.length > 0 ? "mixed2video" : "text2video";
+        }
       }
     }
     const nodesUpdate = [
@@ -585,12 +620,14 @@ export class HttpLibTvBackend implements LibTvBackend {
       })
     ];
     const connectionsCreate = [
-      ...leftAdd.map((source) => connectionRecord(source, existing.nodeKey)),
+      ...effectiveLeftAdd.map((source) => connectionRecord(source, existing.nodeKey)),
       ...rightAdd.map((target) => connectionRecord(existing.nodeKey, target))
     ];
     const connectionsDelete = (detail.edges ?? []).filter(
       (edge) =>
-        (edge.target === existing.nodeKey && leftRemoveSet.has(edge.source)) ||
+        (edge.target === existing.nodeKey &&
+          effectiveLeftRemoveSet.has(edge.source) &&
+          (!hasExactLeft || !groupIds.has(edge.source))) ||
         (edge.source === existing.nodeKey && rightRemoveSet.has(edge.target))
     );
     const body = {

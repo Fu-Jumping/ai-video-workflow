@@ -478,9 +478,10 @@ describe("F1f overnight audit regressions (LibTV adapter)", () => {
       pollIntervalMs: 1,
       timeoutMs: 2000
     });
-    // With planned keyframe-02 unapproved/failed, order check blocks submission instead of wiring i-kf-2 or deleted i-kf-99.
+    // With planned keyframe-02 unapproved/failed, the all-planned-keyframes approval gate blocks submission instead of wiring i-kf-2 or deleted i-kf-99.
     expect(res05.summary.videos.skipped).toBe(1);
-    expect(res05.actions.some((line) => line.includes("shot001keyframe02"))).toBe(true);
+    expect(res05.actions.some((line) => line.includes("关键帧未通过人工审核") && line.includes("keyframe-02"))).toBe(true);
+    expect(backend.getTotalGenerationCallCount()).toBe(0);
 
     // When only keyframe-01 is planned (stale keyframe-02 failed & keyframe-99 approved linger in state),
     // video left inputs wire ONLY the approved planned keyframe-01.

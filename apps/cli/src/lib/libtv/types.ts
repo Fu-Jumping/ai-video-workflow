@@ -392,6 +392,8 @@ export interface LibTvApplySectionSummary {
   failed: number;
   /** 远端状态未知（状态写 unknown），不算失败、不消耗 --retry。 */
   unknown: number;
+  /** 远端已生成成功，但本地落盘保存失败（状态与 taskId/cdnUrl 仍保留，可免费补下载）。 */
+  downloadFailed: number;
   failures: LibTvApplyFailure[];
 }
 

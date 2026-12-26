@@ -5,7 +5,32 @@ import path from "node:path";
 import { CliUserError } from "../cli-errors.js";
 import { assertNoSymlinkInsideRoot } from "../fs-utils.js";
 import { withProjectFileLock } from "../project-file-lock.js";
-import type { LibTvProjectBinding, LibTvState } from "./types.js";
+import type { LibTvAnchorState, LibTvProjectBinding, LibTvState } from "./types.js";
+
+/**
+ * 按 token 查找锚点状态，优先返回带有非空 finalNodeId/nodeId 的最新有效记录，
+ * 避免历史脏数据中的空 nodeId 占位记录遮蔽已重新上传的有效锚点。
+ */
+export function findBestAnchorByToken(
+  anchors: readonly LibTvAnchorState[] | undefined,
+  token: string
+): LibTvAnchorState | undefined {
+  if (!anchors || anchors.length === 0) return undefined;
+  const normalizedTarget = token.replace(/^@/u, "").trim();
+  let fallback: LibTvAnchorState | undefined;
+  for (let i = anchors.length - 1; i >= 0; i -= 1) {
+    const candidate = anchors[i]!;
+    const matches =
+      candidate.token === token ||
+      (normalizedTarget.length > 0 && candidate.token.replace(/^@/u, "").trim() === normalizedTarget);
+    if (!matches) continue;
+    if (candidate.finalNodeId?.trim() || candidate.nodeId?.trim()) {
+      return candidate;
+    }
+    if (!fallback) fallback = candidate;
+  }
+  return fallback;
+}
 
 const BINDING_FILE = ".libtv/project.json";
 const STATE_FILE = ".libtv/state.json";

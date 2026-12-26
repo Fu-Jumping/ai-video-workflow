@@ -1,6 +1,6 @@
 import type { LibTvBackend } from "./backend.js";
 import { buildLibTvPlan } from "./assets.js";
-import { readState, requireBinding } from "./project-binding.js";
+import { assertStateMatchesBinding, findBestAnchorByToken, readState, requireBinding } from "./project-binding.js";
 import { describeLibTvFailureClass } from "./failures.js";
 import type { LibTvGenerationProgress, LibTvRefineRound, LibTvStatusResult } from "./types.js";
 
@@ -26,6 +26,7 @@ export async function buildStatus(projectRoot: string, backend: LibTvBackend): P
   const binding = await requireBinding(projectRoot);
   const plan = await buildLibTvPlan(projectRoot);
   const state = await readState(projectRoot, { strict: true });
+  assertStateMatchesBinding(state, binding.projectUuid);
   const remote = await backend.getProjectDetail(binding.projectUuid);
   const remoteNodes = new Map(remote.nodes.map((node) => [node.name, node]));
   const remoteIds = new Set(remote.nodes.map((node) => node.id));
@@ -83,8 +84,11 @@ export async function buildStatus(projectRoot: string, backend: LibTvBackend): P
   };
 
   const anchors = plan.anchors.map((anchor) => {
-    const stateAnchor = state?.anchors.find((item) => item.token === anchor.token);
-    const remoteNode = stateAnchor ? remoteIds.has(stateAnchor.nodeId) : remoteNodes.has(anchor.token.replace(/^@/, ""));
+    const stateAnchor = findBestAnchorByToken(state?.anchors, anchor.token);
+    const effectiveNodeId = stateAnchor?.finalNodeId?.trim() || stateAnchor?.nodeId?.trim();
+    const remoteNode = stateAnchor
+      ? Boolean(effectiveNodeId) && remoteIds.has(effectiveNodeId!)
+      : remoteNodes.has(anchor.token.replace(/^@/, ""));
     const activeTaskId = latestActiveRefineTaskId(stateAnchor?.refineRounds);
     return {
       token: anchor.token,
@@ -102,7 +106,8 @@ export async function buildStatus(projectRoot: string, backend: LibTvBackend): P
     const key = `${item.groupId}/${item.shotId}/${item.keyframeId}`;
     const stateItem = state?.keyframes.find((candidate) => `${candidate.groupId}/${candidate.shotId}/${candidate.keyframeId}` === key);
     const nodeId = stateItem?.nodeId;
-    const remoteNode = nodeId ? remoteIds.has(nodeId) : false;
+    const effectiveNodeId = stateItem?.finalNodeId?.trim() || nodeId?.trim();
+    const remoteNode = effectiveNodeId ? remoteIds.has(effectiveNodeId) : false;
     const activeTaskId = activeTaskIdForStateItem(stateItem);
     return {
       id: key,

@@ -14,7 +14,14 @@ import {
   LibTvGenerationError,
   runNodeGeneration
 } from "./execution.js";
-import { assertStateMatchesBinding, mutateLibTvState, readBinding, readState, requireBinding } from "./project-binding.js";
+import {
+  assertStateMatchesBinding,
+  findBestAnchorByToken,
+  mutateLibTvState,
+  readBinding,
+  readState,
+  requireBinding
+} from "./project-binding.js";
 import { classifyLibTvGenerationError, describeLibTvFailureClass } from "./failures.js";
 import { firstNodeOutputUrl, saveNodeOutput, saveUrlOutput, type LibTvDownloadResult } from "./download.js";
 import { findMissingOrderTokens, pickOrderList } from "./order.js";
@@ -79,6 +86,26 @@ function ensureBaseState(latest: LibTvState | null, projectUuid: string): LibTvS
   };
 }
 
+function upsertInMemoryAnchor(state: LibTvState, anchor: LibTvAnchorState): void {
+  const copy: LibTvAnchorState = { ...anchor };
+  let replaced = false;
+  const next: LibTvAnchorState[] = [];
+  for (const candidate of state.anchors) {
+    if (candidate.token === anchor.token) {
+      if (!replaced) {
+        next.push(copy);
+        replaced = true;
+      }
+    } else {
+      next.push(candidate);
+    }
+  }
+  if (!replaced) {
+    next.push(copy);
+  }
+  state.anchors = next;
+}
+
 async function upsertAnchorLocked(
   projectRoot: string,
   projectUuid: string,
@@ -86,10 +113,7 @@ async function upsertAnchorLocked(
 ): Promise<void> {
   await mutateLibTvState(projectRoot, (latest) => {
     const base = ensureBaseState(latest, projectUuid);
-    const idx = base.anchors.findIndex((candidate) => candidate.token === anchor.token);
-    const copy: LibTvAnchorState = { ...anchor };
-    if (idx >= 0) base.anchors[idx] = copy;
-    else base.anchors.push(copy);
+    upsertInMemoryAnchor(base, anchor);
     return { state: base, result: undefined };
   });
 }
@@ -182,7 +206,8 @@ async function claimKeyframeGenerationLocked(
   target: LibTvKeyframeState,
   requestId: string,
   expectedPriorPendingRequestId: string | undefined,
-  expectedPriorTaskId: string | undefined
+  expectedPriorTaskId: string | undefined,
+  options: { clearPriorTaskId?: boolean } = {}
 ): Promise<{ claimed: boolean; existingTaskId?: string }> {
   return mutateLibTvState<{ claimed: boolean; existingTaskId?: string }>(projectRoot, (latest) => {
     const base = ensureBaseState(latest, projectUuid);
@@ -207,6 +232,7 @@ async function claimKeyframeGenerationLocked(
       ...(diskItem ?? target),
       nodeId: diskItem?.nodeId || target.nodeId,
       status: "generating",
+      ...(options.clearPriorTaskId ? { taskId: undefined, progressPercent: undefined } : {}),
       pendingRequestId: requestId,
       lastRequestId: requestId
     };
@@ -437,6 +463,7 @@ async function recordOutcomeSafely(projectRoot: string, args: Parameters<typeof 
  * 也不清掉 taskId/cdnUrl —— 补下载要靠它们。
  */
 async function persistNodeOutput(
+  projectRoot: string,
   node: { data?: { url?: unknown } },
   outputDir: string,
   fileNameBase: string,
@@ -445,7 +472,7 @@ async function persistNodeOutput(
   actions: string[],
   label: string
 ): Promise<LibTvDownloadResult> {
-  const result = await saveNodeOutput(node, { outputDir, fileNameBase, fetchImpl });
+  const result = await saveNodeOutput(node, { outputDir, fileNameBase, projectRoot, fetchImpl });
   if (result.status === "saved") {
     item.localOutput = result.path;
     item.downloadError = undefined;
@@ -490,15 +517,17 @@ function stateNameForId(state: LibTvState, id: string): string | undefined {
 }
 
 function finalAnchorNodeId(state: LibTvState, token: string): string | undefined {
-  const anchor = state.anchors.find((item) => item.token === token);
-  return anchor?.finalNodeId ?? anchor?.nodeId;
+  const anchor = findBestAnchorByToken(state.anchors, token);
+  return anchor?.finalNodeId?.trim() || anchor?.nodeId?.trim() || undefined;
 }
 
 function anchorCdnUrlForNode(state: LibTvState, id: string): string | undefined {
-  const anchor = state.anchors.find((item) => item.nodeId === id || item.finalNodeId === id);
+  const trimmed = id.trim();
+  if (!trimmed) return undefined;
+  const anchor = state.anchors.find((item) => item.nodeId === trimmed || item.finalNodeId === trimmed);
   if (!anchor) return undefined;
-  if (anchor.nodeId === id) return anchor.cdnUrl;
-  return anchor.refineRounds?.find((round) => round.refineNodeId === id)?.cdnUrl;
+  if (anchor.nodeId === trimmed) return anchor.cdnUrl;
+  return anchor.refineRounds?.find((round) => round.refineNodeId === trimmed)?.cdnUrl;
 }
 
 function keyframeCdnUrlForNode(state: LibTvState, id: string): string | undefined {
@@ -521,6 +550,9 @@ function videoKey(groupId: string, shotId: string): string {
 }
 
 function isKeyframeComplete(item: LibTvKeyframeState): boolean {
+  if (item.reviewDecision === "regenerate") {
+    return false;
+  }
   return ["pending-approval", "approved", "final_approved", "generated", "refined_generated"].includes(item.status) && Boolean(item.nodeId);
 }
 
@@ -528,15 +560,98 @@ function isVideoComplete(item: LibTvVideoState): boolean {
   return item.status === "generated" && Boolean(item.nodeId);
 }
 
-function isKeyframeApproved(item: LibTvKeyframeState): boolean {
+export function isKeyframeApproved(item: LibTvKeyframeState): boolean {
   if (item.reviewDecision === "refine" || item.reviewDecision === "regenerate") {
     return false;
   }
-  return (item.status === "approved" || item.status === "final_approved") && Boolean(item.finalNodeId ?? item.nodeId);
+  return (item.status === "approved" || item.status === "final_approved") && Boolean(item.finalNodeId?.trim() || item.nodeId?.trim());
+}
+
+export function findUnapprovedPlannedKeyframeIds(
+  plannedKeyframeIds: Iterable<string>,
+  stateKeyframes: readonly LibTvKeyframeState[],
+  groupId: string,
+  shotId: string
+): string[] {
+  const unapproved: string[] = [];
+  for (const keyframeId of plannedKeyframeIds) {
+    const matched = stateKeyframes.find(
+      (item) =>
+        item.groupId === groupId &&
+        item.shotId === shotId &&
+        item.keyframeId === keyframeId &&
+        isKeyframeApproved(item)
+    );
+    if (!matched) {
+      unapproved.push(keyframeId);
+    }
+  }
+  return unapproved;
 }
 
 function emptySection(total: number): LibTvApplySectionSummary {
-  return { total, skipped: 0, generated: 0, failed: 0, unknown: 0, failures: [] };
+  return { total, skipped: 0, generated: 0, failed: 0, unknown: 0, downloadFailed: 0, failures: [] };
+}
+
+async function syncExistingNodeBeforeGeneration(params: {
+  backend: LibTvBackend;
+  projectUuid: string;
+  node: LibTvNodeDetail;
+  desiredLeft: string[];
+  desiredLeftUrls: Record<string, string>;
+  desiredPrompt: string;
+  desiredParams: Record<string, unknown>;
+  kindLabel: string;
+  key: string;
+  actions: string[];
+}): Promise<LibTvNodeDetail> {
+  const {
+    backend,
+    projectUuid,
+    node,
+    desiredLeft,
+    desiredLeftUrls,
+    desiredPrompt,
+    desiredParams,
+    kindLabel,
+    key,
+    actions
+  } = params;
+  if (typeof backend.updateNode !== "function") {
+    return node;
+  }
+  const currentParams = (node.data?.params ?? {}) as Record<string, unknown>;
+  const currentPrompt = typeof currentParams.prompt === "string" ? currentParams.prompt : "";
+  const detail = await backend.getProjectDetail(projectUuid);
+  const groupIds = new Set(
+    (detail.nodes ?? []).filter((candidate) => candidate.type === "group").map((candidate) => candidate.id)
+  );
+  const currentEdgeLeft = (detail.edges ?? [])
+    .filter((edge) => edge.target === node.nodeKey && !groupIds.has(edge.source))
+    .map((edge) => edge.source);
+  const currentOrder = pickOrderList(currentParams)?.order;
+  const sameList = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && a.every((entry, idx) => entry === b[idx]);
+  const edgesChanged = !sameList(currentEdgeLeft, desiredLeft);
+  const orderChanged = currentOrder !== undefined && !sameList(currentOrder, desiredLeft);
+  const promptChanged = currentPrompt !== desiredPrompt;
+  const paramsChanged = Object.entries(desiredParams).some(
+    ([paramKey, value]) => JSON.stringify(currentParams[paramKey]) !== JSON.stringify(value)
+  );
+  if (!edgesChanged && !orderChanged && !promptChanged && !paramsChanged) {
+    return node;
+  }
+  const updated = await backend.updateNode({
+    projectUuid,
+    nodeKey: node.nodeKey,
+    prompt: desiredPrompt,
+    params: desiredParams,
+    left: desiredLeft,
+    leftUrls: desiredLeftUrls,
+    run: false
+  });
+  actions.push(`同步${kindLabel}引用与提示词 ${key} -> ${updated.nodeKey}`);
+  return updated;
 }
 
 function buildSummary(dryRun: boolean, allowGeneration: boolean, keyframes: LibTvApplySectionSummary, videos: LibTvApplySectionSummary): LibTvApplySummary {
@@ -687,12 +802,53 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
       anchorGroupNodeKey = createdAnchorGroup.id;
       actions.push("创建分组 锚点素材");
     }
-    const existingAnchors = new Set(
-      state.anchors.filter((anchor) => Boolean(anchor.nodeId?.trim())).map((anchor) => anchor.token)
-    );
     for (const anchor of plan.anchors) {
-      if (existingAnchors.has(anchor.token)) {
-        actions.push(`锚点已存在 ${anchor.token}`);
+      const existingAnchor = findBestAnchorByToken(state.anchors, anchor.token);
+      const hasUploadedNode = Boolean(existingAnchor?.nodeId?.trim());
+      if (hasUploadedNode) {
+        if (!anchor.localPath) {
+          actions.push(`锚点已存在 ${anchor.token}`);
+          continue;
+        }
+        const currentHash = fileSha256(anchor.localPath);
+        if (!existingAnchor!.fileSha256 || currentHash === existingAnchor!.fileSha256) {
+          actions.push(`锚点已存在 ${anchor.token}`);
+          continue;
+        }
+        const node = await backend.uploadAsset({
+          projectUuid: binding.projectUuid,
+          nodeName: displayNameForAnchor(anchor.token),
+          filePath: anchor.localPath,
+          kind: anchor.kind === "character-triview" ? "image" : "image",
+          groupNodeKey: anchorGroupNodeKey ?? "锚点素材"
+        });
+        const uploadedNodeKey = (node.node?.nodeKey ?? node.nodeKey ?? "").trim();
+        if (!uploadedNodeKey) {
+          throw new CliUserError(`锚点上传失败：平台未返回有效节点 ID (${anchor.token})`);
+        }
+        const cdnUrl = node.cdnUrl ?? (Array.isArray(node.node?.data?.url) ? (node.node?.data?.url as string[])[0] : undefined);
+        const refreshedAnchor: LibTvAnchorState = {
+          ...existingAnchor!,
+          ...anchor,
+          nodeId: uploadedNodeKey,
+          fileSha256: currentHash,
+          uploadedAt: new Date().toISOString(),
+          localPath: anchor.localPath,
+          cdnUrl,
+          finalNodeId: undefined,
+          reviewDecision: undefined
+        };
+        upsertInMemoryAnchor(state, refreshedAnchor);
+        await upsertAnchorLocked(projectRoot, binding.projectUuid, refreshedAnchor);
+        actions.push(`锚点本地文件已变更，重新上传 ${anchor.token} -> ${uploadedNodeKey}`);
+        const affectedCount =
+          state.keyframes.filter((kf) => Boolean(kf.nodeId?.trim()) && kf.referenceTokens.includes(anchor.token)).length +
+          state.videos.filter((vid) => Boolean(vid.nodeId?.trim()) && vid.referenceTokens.includes(anchor.token)).length;
+        if (affectedCount > 0) {
+          actions.push(
+            `提示：锚点 ${anchor.token} 已更新，下游已有 ${affectedCount} 个关键帧/视频基于旧锚点生成，如需同步请标记重生成`
+          );
+        }
         continue;
       }
       if (!anchor.localPath) {
@@ -720,8 +876,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         localPath: anchor.localPath,
         cdnUrl
       };
-      state.anchors.push(uploadedAnchor);
-      existingAnchors.add(anchor.token);
+      upsertInMemoryAnchor(state, uploadedAnchor);
       await upsertAnchorLocked(projectRoot, binding.projectUuid, uploadedAnchor);
       actions.push(`上传锚点 ${anchor.token} -> ${uploadedNodeKey}`);
     }
@@ -769,6 +924,17 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         continue;
       }
 
+      if (!keyframe.prompt.trim()) {
+        keyframeSummary.failed += 1;
+        keyframeSummary.failures.push({
+          id: key,
+          reason: "prompt-missing",
+          message: "关键帧提示词为空或仍为未填写占位文本，已阻止提交生成"
+        });
+        actions.push(`跳过关键帧 ${key}：提示词为空或仍为未填写占位文本`);
+        continue;
+      }
+
       if (keyframe.modelKey) {
         const schema = await backend.getModelSchema(keyframe.modelKey);
         if (!schema) {
@@ -784,8 +950,26 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         continue;
       }
 
+      const desiredLeft = [
+        ...new Set(
+          keyframe.referenceTokens
+            .map((token) => finalAnchorNodeId(state, token))
+            .filter((id): id is string => Boolean(id))
+        )
+      ];
+      const desiredLeftUrls: Record<string, string> = {};
+      for (const id of desiredLeft) {
+        const url = anchorCdnUrlForNode(state, id);
+        if (url) desiredLeftUrls[id] = url;
+      }
+
       let item = existing;
       let generated = false;
+      const isRegenerating = Boolean(
+        item?.reviewDecision === "regenerate" &&
+          ["pending-approval", "generated", "refined_generated"].includes(item.status)
+      );
+      const reusedExistingNode = Boolean(item?.nodeId);
       try {
         let resumeTaskId: string | undefined;
         let loadedNode: LibTvNodeDetail | undefined;
@@ -814,14 +998,6 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         }
 
         if (!item || !item.nodeId) {
-          const left = keyframe.referenceTokens
-            .map((token) => finalAnchorNodeId(state, token))
-            .filter((id): id is string => Boolean(id));
-          const leftUrls: Record<string, string> = {};
-          for (const id of left) {
-            const url = anchorCdnUrlForNode(state, id);
-            if (url) leftUrls[id] = url;
-          }
           const node = await backend.createNode({
             projectUuid: binding.projectUuid,
             name: displayNameForKeyframe(keyframe.groupId, keyframe.shotId, keyframe.keyframeId),
@@ -832,8 +1008,8 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
               ...(keyframe.modelKey ? { model: keyframe.modelKey } : {})
             },
             groupNodeKey: groupIdMap.get(keyframe.groupId) ?? keyframe.groupId,
-            left,
-            leftUrls,
+            left: desiredLeft,
+            leftUrls: desiredLeftUrls,
             data: {
               avwKind: "keyframe",
               avwSourcePath: keyframe.sourcePath,
@@ -876,7 +1052,8 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           }
         }
 
-        const node = loadedNode ?? (await loadNodeForGeneration(backend, binding.projectUuid, item, key));
+        let node = loadedNode ?? (await loadNodeForGeneration(backend, binding.projectUuid, item, key));
+        let shouldSyncBeforeSubmit = isRegenerating;
 
         if (item.status === "failed" && retrySet.has(key)) {
           const preflight = await preflightFailedItemRetry({
@@ -894,6 +1071,8 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           }
           if (preflight.action === "resume") {
             resumeTaskId = preflight.taskId;
+          } else {
+            shouldSyncBeforeSubmit = true;
           }
         } else if (item.status === "generating") {
           const existingTaskId = item.taskId?.trim();
@@ -914,10 +1093,28 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           }
         }
 
+        if (reusedExistingNode && !resumeTaskId && shouldSyncBeforeSubmit) {
+          node = await syncExistingNodeBeforeGeneration({
+            backend,
+            projectUuid: binding.projectUuid,
+            node,
+            desiredLeft,
+            desiredLeftUrls,
+            desiredPrompt: keyframe.prompt,
+            desiredParams: {
+              ...(keyframe.params ?? {}),
+              ...(keyframe.modelKey ? { model: keyframe.modelKey } : {})
+            },
+            kindLabel: "关键帧",
+            key,
+            actions
+          });
+        }
+
         const expectedPriorPendingRequestId = item.pendingRequestId?.trim() || undefined;
         const expectedPriorTaskId = item.taskId?.trim() || undefined;
         const deterministicRequestId =
-          expectedPriorPendingRequestId ||
+          (!isRegenerating && expectedPriorPendingRequestId) ||
           deriveDeterministicRequestId(`${binding.projectUuid}:${item.nodeId}:a${item.attempts ?? 0}`);
         const result = await runNodeGeneration(backend, {
           projectUuid: binding.projectUuid,
@@ -937,7 +1134,8 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
               item!,
               requestId,
               expectedPriorPendingRequestId,
-              expectedPriorTaskId
+              expectedPriorTaskId,
+              { clearPriorTaskId: isRegenerating }
             );
             if (!claimed.claimed) {
               throw new LibTvGenerationError(
@@ -947,6 +1145,10 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
               );
             }
             item!.status = "generating";
+            if (isRegenerating) {
+              item!.taskId = undefined;
+              item!.progressPercent = undefined;
+            }
             item!.pendingRequestId = requestId;
             item!.lastRequestId = requestId;
           },
@@ -966,6 +1168,12 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
 
         // 平台生成成功：先把生成结果写实，再单独尝试下载。
         item.status = "pending-approval";
+        item.reviewDecision = undefined;
+        item.finalNodeId = undefined;
+        item.prompt = keyframe.prompt;
+        item.referenceTokens = [...keyframe.referenceTokens];
+        item.modelKey = keyframe.modelKey;
+        item.params = keyframe.params;
         item.taskId = result.taskId;
         item.pendingRequestId = undefined;
         item.progressPercent = 100;
@@ -987,6 +1195,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           const keyframeIdentity = keyframeMediaIdentity(keyframe.shotId, keyframe.keyframeId, locations);
           const keyframeTarget = await resolveLibtvMediaTarget(projectRoot, keyframeIdentity, item.taskId);
           const download = await persistNodeOutput(
+            projectRoot,
             result.node,
             keyframeTarget.outputDir,
             keyframeTarget.fileNameBase,
@@ -995,6 +1204,16 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
             actions,
             `关键帧 ${key}`
           );
+          if (download.status === "failed") {
+            keyframeSummary.downloadFailed += 1;
+            keyframeSummary.failures.push({
+              id: key,
+              reason: "local-save-failed",
+              message: download.error,
+              nodeId: item.nodeId || undefined,
+              failureClass: "local-save-failed"
+            });
+          }
           await recordOutcomeSafely(projectRoot, {
             identity: keyframeIdentity,
             displayName: displayNameForKeyframe(keyframe.groupId, keyframe.shotId, keyframe.keyframeId),
@@ -1012,9 +1231,18 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           );
           await upsertKeyframeLocked(projectRoot, binding.projectUuid, item);
         } catch (postErr) {
+          const message = errorMessage(postErr);
           item.failureClass = "local-save-failed";
-          item.downloadError = errorMessage(postErr);
-          actions.push(`关键帧 ${key} 已生成，但本地保存失败：${errorMessage(postErr)}`);
+          item.downloadError = message;
+          keyframeSummary.downloadFailed += 1;
+          keyframeSummary.failures.push({
+            id: key,
+            reason: "local-save-failed",
+            message,
+            nodeId: item.nodeId || undefined,
+            failureClass: "local-save-failed"
+          });
+          actions.push(`关键帧 ${key} 已生成，但本地保存失败：${message}`);
           await upsertKeyframeLocked(projectRoot, binding.projectUuid, item).catch(() => undefined);
         }
       } catch (error) {
@@ -1024,9 +1252,18 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           continue;
         }
         if (generated && item) {
+          const message = errorMessage(error);
           item.failureClass = "local-save-failed";
-          item.downloadError = errorMessage(error);
-          actions.push(`关键帧 ${key} 已生成，但本地保存失败：${errorMessage(error)}`);
+          item.downloadError = message;
+          keyframeSummary.downloadFailed += 1;
+          keyframeSummary.failures.push({
+            id: key,
+            reason: "local-save-failed",
+            message,
+            nodeId: item.nodeId || undefined,
+            failureClass: "local-save-failed"
+          });
+          actions.push(`关键帧 ${key} 已生成，但本地保存失败：${message}`);
           await upsertKeyframeLocked(projectRoot, binding.projectUuid, item).catch(() => undefined);
           continue;
         }
@@ -1145,15 +1382,33 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         keyframeMode,
         contentTreeMode
       );
-      const keyframeApproved = approvedPlannedKeyframes.length > 0;
+      const unapprovedKeyframeIds = shotHasPlannedKeyframes
+        ? findUnapprovedPlannedKeyframeIds(plannedKeyframeIdsForShot, state.keyframes, video.groupId, video.shotId)
+        : [];
+      const keyframeApproved = shotHasPlannedKeyframes
+        ? unapprovedKeyframeIds.length === 0
+        : matchingKeyframes.some(isKeyframeApproved);
       if (requireApprovedKeyframe && !keyframeApproved) {
         videoSummary.skipped += 1;
-        actions.push(`跳过视频 ${key}：关键帧未通过人工审核`);
+        const detailSuffix =
+          unapprovedKeyframeIds.length > 0 ? `（待通过：${unapprovedKeyframeIds.join(", ")}）` : "";
+        actions.push(`跳过视频 ${key}：关键帧未通过人工审核${detailSuffix}`);
         continue;
       }
 
       if (!allowGeneration) {
         actions.push(`[dry-run] 视频 ${key}：缺少 --allow-generation`);
+        continue;
+      }
+
+      if (!video.prompt.trim()) {
+        videoSummary.failed += 1;
+        videoSummary.failures.push({
+          id: key,
+          reason: "prompt-missing",
+          message: "视频提示词为空或仍为未填写占位文本，已阻止提交生成"
+        });
+        actions.push(`跳过视频 ${key}：提示词为空或仍为未填写占位文本`);
         continue;
       }
 
@@ -1198,6 +1453,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
 
       let item = existing;
       let videoGenerated = false;
+      const reusedExistingVideoNode = Boolean(item?.nodeId);
       try {
         let resumeTaskId: string | undefined;
         let loadedNode: LibTvNodeDetail | undefined;
@@ -1276,7 +1532,8 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           }
         }
 
-        const node = loadedNode ?? (await loadNodeForGeneration(backend, binding.projectUuid, item, key));
+        let node = loadedNode ?? (await loadNodeForGeneration(backend, binding.projectUuid, item, key));
+        let shouldSyncVideoBeforeSubmit = false;
 
         if (item.status === "failed" && retrySet.has(key)) {
           const preflight = await preflightFailedItemRetry({
@@ -1294,6 +1551,8 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           }
           if (preflight.action === "resume") {
             resumeTaskId = preflight.taskId;
+          } else {
+            shouldSyncVideoBeforeSubmit = true;
           }
         } else if (item.status === "generating") {
           const existingTaskId = item.taskId?.trim();
@@ -1312,6 +1571,24 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
             await upsertVideoLocked(projectRoot, binding.projectUuid, item);
             resumeTaskId = recoveredTaskId;
           }
+        }
+
+        if (reusedExistingVideoNode && !resumeTaskId && shouldSyncVideoBeforeSubmit) {
+          node = await syncExistingNodeBeforeGeneration({
+            backend,
+            projectUuid: binding.projectUuid,
+            node,
+            desiredLeft: left,
+            desiredLeftUrls: leftUrls,
+            desiredPrompt: video.prompt,
+            desiredParams: {
+              ...(video.params ?? {}),
+              ...(video.modelKey ? { model: video.modelKey } : {})
+            },
+            kindLabel: "视频",
+            key,
+            actions
+          });
         }
 
         const expectedPriorPendingRequestId = item.pendingRequestId?.trim() || undefined;
@@ -1366,6 +1643,11 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
 
         // 平台生成成功：先把生成结果写实，再单独尝试下载。
         item.status = "generated";
+        item.prompt = video.prompt;
+        item.referenceTokens = [...video.referenceTokens];
+        item.orderTokens = video.orderTokens ? [...video.orderTokens] : undefined;
+        item.modelKey = video.modelKey;
+        item.params = video.params;
         item.taskId = result.taskId;
         item.pendingRequestId = undefined;
         item.progressPercent = 100;
@@ -1392,6 +1674,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           const videoIdentity = videoMediaIdentity(video.shotId, locations);
           const videoTarget = await resolveLibtvMediaTarget(projectRoot, videoIdentity, item.taskId);
           const download = await persistNodeOutput(
+            projectRoot,
             result.node,
             videoTarget.outputDir,
             videoTarget.fileNameBase,
@@ -1400,6 +1683,16 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
             actions,
             `视频 ${key}`
           );
+          if (download.status === "failed") {
+            videoSummary.downloadFailed += 1;
+            videoSummary.failures.push({
+              id: key,
+              reason: "local-save-failed",
+              message: download.error,
+              nodeId: item.nodeId || undefined,
+              failureClass: "local-save-failed"
+            });
+          }
           await recordOutcomeSafely(projectRoot, {
             identity: videoIdentity,
             displayName: displayNameForVideo(video.groupId, video.shotId),
@@ -1415,9 +1708,18 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           actions.push(`生成视频 ${key} -> ${item.nodeId}${download.status === "saved" ? ` (${download.path})` : ""}`);
           await upsertVideoLocked(projectRoot, binding.projectUuid, item);
         } catch (postErr) {
+          const message = errorMessage(postErr);
           item.failureClass = "local-save-failed";
-          item.downloadError = errorMessage(postErr);
-          actions.push(`视频 ${key} 已生成，但本地保存失败：${errorMessage(postErr)}`);
+          item.downloadError = message;
+          videoSummary.downloadFailed += 1;
+          videoSummary.failures.push({
+            id: key,
+            reason: "local-save-failed",
+            message,
+            nodeId: item.nodeId || undefined,
+            failureClass: "local-save-failed"
+          });
+          actions.push(`视频 ${key} 已生成，但本地保存失败：${message}`);
           await upsertVideoLocked(projectRoot, binding.projectUuid, item).catch(() => undefined);
         }
       } catch (error) {
@@ -1427,9 +1729,18 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
           continue;
         }
         if (videoGenerated && item) {
+          const message = errorMessage(error);
           item.failureClass = "local-save-failed";
-          item.downloadError = errorMessage(error);
-          actions.push(`视频 ${key} 已生成，但本地保存失败：${errorMessage(error)}`);
+          item.downloadError = message;
+          videoSummary.downloadFailed += 1;
+          videoSummary.failures.push({
+            id: key,
+            reason: "local-save-failed",
+            message,
+            nodeId: item.nodeId || undefined,
+            failureClass: "local-save-failed"
+          });
+          actions.push(`视频 ${key} 已生成，但本地保存失败：${message}`);
           await upsertVideoLocked(projectRoot, binding.projectUuid, item).catch(() => undefined);
           continue;
         }
@@ -1518,11 +1829,18 @@ export function renderApplySummary(result: { actions: string[]; state: LibTvStat
   ];
   if (result.summary) {
     lines.push("");
-    lines.push(`关键帧：总 ${result.summary.keyframes.total}，跳过 ${result.summary.keyframes.skipped}，成功 ${result.summary.keyframes.generated}，失败 ${result.summary.keyframes.failed}，状态未知 ${result.summary.keyframes.unknown}`);
-    lines.push(`视频：总 ${result.summary.videos.total}，跳过 ${result.summary.videos.skipped}，成功 ${result.summary.videos.generated}，失败 ${result.summary.videos.failed}，状态未知 ${result.summary.videos.unknown}`);
+    lines.push(
+      `关键帧：总 ${result.summary.keyframes.total}，跳过 ${result.summary.keyframes.skipped}，成功 ${result.summary.keyframes.generated}，失败 ${result.summary.keyframes.failed}，状态未知 ${result.summary.keyframes.unknown}，下载失败 ${result.summary.keyframes.downloadFailed}`
+    );
+    lines.push(
+      `视频：总 ${result.summary.videos.total}，跳过 ${result.summary.videos.skipped}，成功 ${result.summary.videos.generated}，失败 ${result.summary.videos.failed}，状态未知 ${result.summary.videos.unknown}，下载失败 ${result.summary.videos.downloadFailed}`
+    );
     for (const failure of [...result.summary.keyframes.failures, ...result.summary.videos.failures]) {
       const label = describeLibTvFailureClass(failure.failureClass);
       lines.push(`- ${label ? label : "失败"} ${failure.id} [${failure.reason}] ${failure.message}${failure.nodeId ? ` (${failure.nodeId})` : ""}`);
+    }
+    if (result.summary.keyframes.downloadFailed > 0 || result.summary.videos.downloadFailed > 0) {
+      lines.push("提示：以上下载失败条目远端已生成成功，可运行 cranefilm libtv redownload 免费补下载（不重新计费）");
     }
   }
   return lines.join("\n");
@@ -1597,6 +1915,7 @@ export async function redownloadLibTvOutputs(
       const result = await saveUrlOutput(mutableRound.cdnUrl, {
         outputDir: target.outputDir,
         fileNameBase: target.fileNameBase,
+        projectRoot,
         fetchImpl: options.fetchImpl
       });
       await recordOutcomeSafely(projectRoot, {
@@ -1658,6 +1977,7 @@ export async function redownloadLibTvOutputs(
               const result = await saveUrlOutput(item.cdnUrl, {
                 outputDir: target.outputDir,
                 fileNameBase: target.fileNameBase,
+                projectRoot,
                 fetchImpl: options.fetchImpl
               });
               await recordOutcomeSafely(projectRoot, {
@@ -1766,6 +2086,7 @@ export async function redownloadLibTvOutputs(
         const result = await saveUrlOutput(item.cdnUrl, {
           outputDir: target.outputDir,
           fileNameBase: target.fileNameBase,
+          projectRoot,
           fetchImpl: options.fetchImpl
         });
         await recordOutcomeSafely(projectRoot, {
@@ -1872,6 +2193,7 @@ export async function pullLibTvTargets(
       const result = await saveUrlOutput(mutableRound.cdnUrl, {
         outputDir: target.outputDir,
         fileNameBase: target.fileNameBase,
+        projectRoot,
         fetchImpl: options.fetchImpl
       });
       await recordOutcomeSafely(projectRoot, {
@@ -1951,6 +2273,7 @@ export async function pullLibTvTargets(
           const result = await saveUrlOutput(item.cdnUrl, {
             outputDir: target.outputDir,
             fileNameBase: target.fileNameBase,
+            projectRoot,
             fetchImpl: options.fetchImpl
           });
           await recordOutcomeSafely(projectRoot, {
@@ -2078,6 +2401,7 @@ export async function pullLibTvTargets(
         const result = await saveUrlOutput(item.cdnUrl, {
           outputDir: target.outputDir,
           fileNameBase: target.fileNameBase,
+          projectRoot,
           fetchImpl: options.fetchImpl
         });
         await recordOutcomeSafely(projectRoot, {

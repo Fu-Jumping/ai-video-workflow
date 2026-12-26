@@ -23,6 +23,7 @@ import {
   extractBoundReferenceAssetsWithEntityRefs,
   extractDeclaredTokenFileLinks,
   extractReferenceAssets,
+  stripEntityRefSyntax,
   type ReferenceAssetKind,
   type ReferenceAssetToken
 } from "../reference-assets.js";
@@ -397,10 +398,26 @@ function isPlaceholderKeyframePromptText(prompt: string | null | undefined): boo
   if (!prompt) return true;
   const trimmed = unwrapFencedBlock(prompt).trim();
   if (trimmed.length === 0) return true;
-  return /^(?:（?本段关键帧(?:图片)?(?:可复制)?提示词尚未写）?|（?尚未写）?)$/u.test(trimmed);
+  return /^(?:（?本段关键帧(?:图片)?(?:可复制)?提示词尚未写）?|（?尚未写）?|（?待补全）?|（?待补充）?|TODO|TBD)$/iu.test(trimmed);
 }
 
-function extractStoryboardReferenceAssets(storyboard: ContentTreeStoryboard): ReferenceAssetToken[] {
+function normalizeLibTvPrompt(
+  rawPrompt: string | null | undefined,
+  options: { filterPlaceholders: boolean }
+): string {
+  if (!rawPrompt) return "";
+  const unwrapped = unwrapFencedBlock(rawPrompt).trim();
+  if (!unwrapped) return "";
+  if (options.filterPlaceholders && isPlaceholderKeyframePromptText(unwrapped)) {
+    return "";
+  }
+  return stripEntityRefSyntax(unwrapped).trim();
+}
+
+function extractStoryboardReferenceAssets(
+  storyboard: ContentTreeStoryboard,
+  declaredTokens?: ReadonlySet<string>
+): ReferenceAssetToken[] {
   const promptSources: string[] = [unwrapFencedBlock(storyboard.document.videoPromptSegment)];
   for (const keyframe of storyboard.document.keyframes) {
     if (!isPlaceholderKeyframePromptText(keyframe.prompt)) {
@@ -412,12 +429,14 @@ function extractStoryboardReferenceAssets(storyboard: ContentTreeStoryboard): Re
   }
   const directTokens = extractBoundReferenceAssetsWithEntityRefs(promptSources.join("\n\n"), {
     step: 4,
-    excludeSections: true
+    excludeSections: true,
+    declaredTokens
   });
   if (directTokens.length > 0) return directTokens;
   return extractBoundReferenceAssetsWithEntityRefs(storyboard.document.bodySection, {
     step: 4,
-    excludeSections: true
+    excludeSections: true,
+    declaredTokens
   });
 }
 
@@ -426,9 +445,10 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyframeRef[]> {
-  const [tree, overridesFile, defaultModelKey, configResult] = await Promise.all([
+  const [tree, overridesFile, materialIndex, defaultModelKey, configResult] = await Promise.all([
     buildContentTree(projectRoot),
     readShotOverridesForAssemble(projectRoot),
+    loadMaterialIndex(projectRoot),
     resolveLibtvImageModel(projectRoot),
     readProjectConfig(projectRoot)
   ]);
@@ -472,18 +492,23 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
 
     const seenKeyframeIds = new Set<string>();
     for (const storyboard of shot.storyboards) {
-      const fallbackTokens = extractStoryboardReferenceAssets(storyboard);
+      const fallbackTokens = extractStoryboardReferenceAssets(storyboard, materialIndex.declaredTokens);
       for (const keyframe of storyboard.document.keyframes) {
         if (deletedIds.has(keyframe.id)) continue;
         seenKeyframeIds.add(keyframe.id);
         const kfOverride = overrideKeyframes.get(keyframe.id);
         const useManual = isManualPromptOverrideActive(kfOverride);
-        const prompt = useManual
-          ? kfOverride!.manualPrompt!.trim()
-          : (keyframe.copyablePrompt ?? keyframe.prompt ?? "").trim();
+        const rawPrompt = useManual
+          ? kfOverride!.manualPrompt!
+          : (keyframe.copyablePrompt ?? keyframe.prompt ?? "");
+        const prompt = normalizeLibTvPrompt(rawPrompt, { filterPlaceholders: !useManual });
         const tokens = useManual
-          ? prompt
-            ? extractBoundReferenceAssetsWithEntityRefs(prompt, { step: 4, excludeSections: true })
+          ? rawPrompt.trim()
+            ? extractBoundReferenceAssetsWithEntityRefs(rawPrompt, {
+                step: 4,
+                excludeSections: true,
+                declaredTokens: materialIndex.declaredTokens
+              })
             : []
           : fallbackTokens;
         refs.push({
@@ -500,13 +525,19 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
       }
     }
 
-    const fallbackShotTokens = shotReferenceAssets(shot);
+    const fallbackShotTokens = shotReferenceAssets(shot, materialIndex);
     for (const [kfId, kfOverride] of overrideKeyframes.entries()) {
       if (seenKeyframeIds.has(kfId) || deletedIds.has(kfId)) continue;
       if (!isManualPromptOverrideActive(kfOverride)) continue;
-      const manualPrompt = kfOverride.manualPrompt!.trim();
+      const rawManualPrompt = kfOverride.manualPrompt!.trim();
+      if (!rawManualPrompt) continue;
+      const manualPrompt = normalizeLibTvPrompt(rawManualPrompt, { filterPlaceholders: false });
       if (!manualPrompt) continue;
-      const tokens = extractBoundReferenceAssetsWithEntityRefs(manualPrompt, { step: 4, excludeSections: true });
+      const tokens = extractBoundReferenceAssetsWithEntityRefs(rawManualPrompt, {
+        step: 4,
+        excludeSections: true,
+        declaredTokens: materialIndex.declaredTokens
+      });
       refs.push({
         groupId: shot.groupId,
         shotId: shot.shotId,
@@ -546,10 +577,19 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
         : []
     );
     const useManual = isManualPromptOverrideActive(videoOverride);
-    const prompt = useManual
-      ? videoOverride!.manualPrompt!.trim()
-      : (shot.assembly?.text ?? "").trim();
-    const tokens = shotReferenceAssets(shot);
+    const rawPrompt = useManual
+      ? videoOverride!.manualPrompt!
+      : (shot.assembly?.text ?? "");
+    const prompt = normalizeLibTvPrompt(rawPrompt, { filterPlaceholders: !useManual });
+    const tokens = useManual
+      ? rawPrompt.trim()
+        ? extractBoundReferenceAssetsWithEntityRefs(rawPrompt, {
+            step: 5,
+            excludeSections: true,
+            declaredTokens: materialIndex.declaredTokens
+          })
+        : []
+      : shotReferenceAssets(shot, materialIndex);
     const activeKeyframeIds = skipKeyframes
       ? []
       : shotKeyframeIds(shot).filter((id) => !deletedIds.has(id));
@@ -562,7 +602,12 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
       return materialIndex.previewPaths.get(canonicalKey) ?? keyframeId;
     });
     const card = buildCanvasExecutionCard(shot, materialIndex, shotOverride);
-    const parsedOrderTokens = card.uploadSlots.map((slot) => slot.token);
+    const parsedOrderTokens = useManual
+      ? [
+          ...tokens.map((token) => token.token),
+          ...card.uploadSlots.filter((slot) => slot.isKeyframe).map((slot) => slot.token)
+        ]
+      : card.uploadSlots.map((slot) => slot.token);
     const orderTokens = parsedOrderTokens.length > 0 ? parsedOrderTokens : undefined;
     const modelKey =
       typeof videoOverride?.model === "string" && videoOverride.model.trim()

@@ -307,31 +307,58 @@ export class MockLibTvBackend implements LibTvBackend {
     if (input.name) existing.name = input.name;
     const data = this.nodeData.get(existing.id) ?? { nodeKey: existing.id, nodeType: existing.type, name: existing.name, data: {} };
     data.name = input.name ?? data.name;
+    const nextParams: Record<string, unknown> = {
+      ...((data.data?.params as Record<string, unknown>) ?? {}),
+      ...(input.params ?? {}),
+      ...(input.prompt !== undefined ? { prompt: input.prompt } : {})
+    };
+    const groupIds = new Set(detail.nodes.filter((node) => node.type === "group").map((node) => node.id));
+    if (input.left !== undefined) {
+      const desiredLeft = [...new Set(input.left)];
+      detail.edges = detail.edges.filter(
+        (edge) => !(edge.target === existing.id && !groupIds.has(edge.source))
+      );
+      for (const source of desiredLeft) {
+        detail.edges.push({ id: makeEdgeId(), source, target: existing.id });
+      }
+      const leftUrls = input.leftUrls ?? {};
+      nextParams.imageList = desiredLeft.map((nodeId) => ({ nodeId, url: leftUrls[nodeId] ?? "" }));
+      nextParams.imageListOrder = desiredLeft;
+      if (existing.type === "video") {
+        nextParams.mixedListOrder = desiredLeft;
+      }
+    } else {
+      const leftRemoveSet = new Set(input.leftRemove ?? []);
+      const rightRemoveSet = new Set(input.rightRemove ?? []);
+      if (leftRemoveSet.size > 0 || rightRemoveSet.size > 0) {
+        detail.edges = detail.edges.filter(
+          (edge) =>
+            !(edge.target === existing.id && leftRemoveSet.has(edge.source)) &&
+            !(edge.source === existing.id && rightRemoveSet.has(edge.target))
+        );
+      }
+      if (input.leftAdd) {
+        for (const source of input.leftAdd) detail.edges.push({ id: makeEdgeId(), source, target: existing.id });
+      }
+      if (input.rightAdd) {
+        for (const target of input.rightAdd) detail.edges.push({ id: makeEdgeId(), source: existing.id, target });
+      }
+    }
+    if (input.left !== undefined && input.rightRemove && input.rightRemove.length > 0) {
+      const rightRemoveSet = new Set(input.rightRemove);
+      detail.edges = detail.edges.filter(
+        (edge) => !(edge.source === existing.id && rightRemoveSet.has(edge.target))
+      );
+    }
+    if (input.left !== undefined && input.rightAdd) {
+      for (const target of input.rightAdd) detail.edges.push({ id: makeEdgeId(), source: existing.id, target });
+    }
     data.data = {
       ...(data.data ?? {}),
       ...(input.data ?? {}),
-      params: {
-        ...((data.data?.params as Record<string, unknown>) ?? {}),
-        ...(input.params ?? {}),
-        ...(input.prompt !== undefined ? { prompt: input.prompt } : {})
-      }
+      params: nextParams
     };
     this.nodeData.set(existing.id, data);
-    if (input.leftAdd) {
-      for (const source of input.leftAdd) detail.edges.push({ id: makeEdgeId(), source, target: existing.id });
-    }
-    if (input.rightAdd) {
-      for (const target of input.rightAdd) detail.edges.push({ id: makeEdgeId(), source: existing.id, target });
-    }
-    const leftRemoveSet = new Set(input.leftRemove ?? []);
-    const rightRemoveSet = new Set(input.rightRemove ?? []);
-    if (leftRemoveSet.size > 0 || rightRemoveSet.size > 0) {
-      detail.edges = detail.edges.filter(
-        (edge) =>
-          !(edge.target === existing.id && leftRemoveSet.has(edge.source)) &&
-          !(edge.source === existing.id && rightRemoveSet.has(edge.target))
-      );
-    }
     if (input.run) {
       this.tasks.set(existing.id, { status: 2, progressPercent: 100, polls: 1, completeAfterPolls: 0, fail: false, timeout: false });
     }
@@ -371,16 +398,27 @@ export class MockLibTvBackend implements LibTvBackend {
   }
 
   async uploadAsset(input: LibTvUploadInput): Promise<LibTvUploadResult> {
-    const node = await this.createNode({
-      projectUuid: input.projectUuid,
+    const detail = await this.getProjectDetail(input.projectUuid);
+    const id = makeNodeId(input.kind);
+    const resolvedPath = path.resolve(input.filePath);
+    const summary: LibTvProjectNodeSummary = {
+      id,
       name: input.nodeName,
       type: input.kind,
-      groupNodeKey: input.groupNodeKey,
-      x: input.x,
-      y: input.y,
-      data: { url: [path.resolve(input.filePath)] }
-    });
-    return { node, url: path.resolve(input.filePath) };
+      position: { x: input.x ?? 0, y: input.y ?? 0 }
+    };
+    detail.nodes.push(summary);
+    const node: LibTvNodeDetail = {
+      nodeKey: id,
+      nodeType: input.kind,
+      name: input.nodeName,
+      data: { url: [resolvedPath], params: {} }
+    };
+    this.nodeData.set(id, node);
+    if (input.groupNodeKey) {
+      detail.edges.push({ id: makeEdgeId(), source: input.groupNodeKey, target: id });
+    }
+    return { node, url: resolvedPath };
   }
 
   async createGeneration(input: LibTvGenerationInput): Promise<LibTvGenerationResult> {

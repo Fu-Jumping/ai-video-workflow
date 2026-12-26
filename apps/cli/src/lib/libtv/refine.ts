@@ -10,7 +10,7 @@ import {
 } from "./execution.js";
 import { classifyLibTvGenerationError } from "./failures.js";
 import { saveUrlOutput } from "./download.js";
-import { assertStateMatchesBinding, mutateLibTvState, readBinding, readState } from "./project-binding.js";
+import { assertStateMatchesBinding, findBestAnchorByToken, mutateLibTvState, readBinding, readState } from "./project-binding.js";
 import {
   buildLibTvMediaLocations,
   keyframeMediaIdentity,
@@ -100,9 +100,7 @@ export function findImageTarget(state: LibTvState, id: string): LibTvImageTarget
   if (keyframe) {
     return { kind: "keyframe", item: keyframe, id };
   }
-  const anchor = state.anchors.find((candidate) =>
-    candidate.token === id || candidate.token.replace(/^@/u, "") === normalizeId(id)
-  );
+  const anchor = findBestAnchorByToken(state.anchors, id);
   if (anchor) {
     return { kind: "anchor", item: anchor, id };
   }
@@ -612,6 +610,7 @@ export async function runRefine(
         const saved = await saveUrlOutput(refineCdnUrl, {
           outputDir: mediaTarget.outputDir,
           fileNameBase: mediaTarget.fileNameBase,
+          projectRoot,
           fetchImpl: options.fetchImpl
         });
         if (saved.status === "saved") {

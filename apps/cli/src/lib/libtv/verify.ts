@@ -1,4 +1,5 @@
 import type { LibTvBackend } from "./backend.js";
+import { findUnapprovedPlannedKeyframeIds, isKeyframeApproved } from "./apply.js";
 import { buildLibTvPlan, shotRequiresApprovedKeyframe } from "./assets.js";
 import { readBinding, readState } from "./project-binding.js";
 import type { LibTvVerifyIssue } from "./types.js";
@@ -20,6 +21,14 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
   const plan = await buildLibTvPlan(projectRoot);
   const state = await readState(projectRoot, { strict: true });
 
+  if (state?.projectUuid?.trim() && binding.projectUuid.trim() && state.projectUuid.trim() !== binding.projectUuid.trim()) {
+    issues.push({
+      code: "state-binding-mismatch",
+      message: `本地状态文件 (.libtv/state.json) 绑定的画布 (${state.projectUuid}) 与 .libtv/project.json (${binding.projectUuid}) 不一致`,
+      path: ".libtv/state.json"
+    });
+  }
+
   for (const anchor of plan.anchors) {
     if (!anchor.localPath) {
       issues.push({
@@ -39,30 +48,45 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     if (!video.prompt) {
       issues.push({ code: "missing-video-prompt", message: `视频缺少可复制提示词: ${video.sourcePath}`, path: video.sourcePath });
     }
-    const shotHasPlannedKeyframes = plan.keyframes.some(
-      (item) => item.groupId === video.groupId && item.shotId === video.shotId
-    );
+    const plannedKeyframeIdsForShot = plan.keyframes
+      .filter((item) => item.groupId === video.groupId && item.shotId === video.shotId)
+      .map((item) => item.keyframeId);
+    const shotHasPlannedKeyframes = plannedKeyframeIdsForShot.length > 0;
     const requireApprovedKeyframe = shotRequiresApprovedKeyframe(
       shotHasPlannedKeyframes,
       keyframeMode,
       contentTreeMode
     );
-    if (
-      requireApprovedKeyframe &&
-      (!state ||
+    if (requireApprovedKeyframe) {
+      if (shotHasPlannedKeyframes) {
+        const unapproved = findUnapprovedPlannedKeyframeIds(
+          plannedKeyframeIdsForShot,
+          state?.keyframes ?? [],
+          video.groupId,
+          video.shotId
+        );
+        if (unapproved.length > 0) {
+          issues.push({
+            code: "keyframe-not-approved",
+            message: `视频前置关键帧未通过人工待审: ${video.groupId}/${video.shotId}（待通过：${unapproved.join(", ")}）`,
+            path: video.sourcePath
+          });
+        }
+      } else if (
+        !state ||
         !state.keyframes.some(
           (item) =>
             item.groupId === video.groupId &&
             item.shotId === video.shotId &&
-            (item.status === "approved" || item.status === "final_approved") &&
-            Boolean(item.finalNodeId ?? item.nodeId)
-        ))
-    ) {
-      issues.push({
-        code: "keyframe-not-approved",
-        message: `视频前置关键帧未通过人工待审: ${video.groupId}/${video.shotId}`,
-        path: video.sourcePath
-      });
+            isKeyframeApproved(item)
+        )
+      ) {
+        issues.push({
+          code: "keyframe-not-approved",
+          message: `视频前置关键帧未通过人工待审: ${video.groupId}/${video.shotId}`,
+          path: video.sourcePath
+        });
+      }
     }
   }
 
@@ -70,21 +94,36 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     const remote = await backend.getProjectDetail(binding.projectUuid);
     const remoteIds = new Set(remote.nodes.map((node) => node.id));
     for (const anchor of state.anchors) {
-      if (!anchor.nodeId) continue;
-      if (!remoteIds.has(anchor.nodeId)) {
-        issues.push({ code: "remote-anchor-missing", message: `画布缺少已记录锚点节点: ${anchor.token} (${anchor.nodeId})` });
+      const baseNodeId = anchor.nodeId?.trim();
+      if (baseNodeId && !remoteIds.has(baseNodeId)) {
+        issues.push({ code: "remote-anchor-missing", message: `画布缺少已记录锚点节点: ${anchor.token} (${baseNodeId})` });
+      }
+      const finalId = anchor.finalNodeId?.trim();
+      if (finalId && finalId !== baseNodeId && !remoteIds.has(finalId)) {
+        issues.push({
+          code: "remote-anchor-final-missing",
+          message: `画布缺少已记录锚点最终精修节点: ${anchor.token} (${finalId})`
+        });
       }
     }
     for (const keyframe of state.keyframes) {
-      if (!keyframe.nodeId) continue;
-      if (!remoteIds.has(keyframe.nodeId)) {
-        issues.push({ code: "remote-keyframe-missing", message: `画布缺少已记录关键帧节点: ${keyframe.nodeId}` });
+      const baseNodeId = keyframe.nodeId?.trim();
+      if (baseNodeId && !remoteIds.has(baseNodeId)) {
+        issues.push({ code: "remote-keyframe-missing", message: `画布缺少已记录关键帧节点: ${baseNodeId}` });
+      }
+      const finalId = keyframe.finalNodeId?.trim();
+      if (finalId && finalId !== baseNodeId && !remoteIds.has(finalId)) {
+        issues.push({
+          code: "remote-keyframe-final-missing",
+          message: `画布缺少已记录关键帧最终精修节点: ${keyframe.groupId}/${keyframe.shotId}/${keyframe.keyframeId} (${finalId})`
+        });
       }
     }
     for (const video of state.videos) {
-      if (!video.nodeId) continue;
-      if (!remoteIds.has(video.nodeId)) {
-        issues.push({ code: "remote-video-missing", message: `画布缺少已记录视频节点: ${video.nodeId}` });
+      const baseNodeId = video.nodeId?.trim();
+      if (!baseNodeId) continue;
+      if (!remoteIds.has(baseNodeId)) {
+        issues.push({ code: "remote-video-missing", message: `画布缺少已记录视频节点: ${baseNodeId}` });
       }
     }
   }

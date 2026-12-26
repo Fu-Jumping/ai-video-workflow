@@ -6,7 +6,7 @@ import { execFile, type ExecFileOptions } from "node:child_process";
 import fs from "fs-extra";
 import { confirm } from "@inquirer/prompts";
 import { runCliAction, runCliPrompt, CliUserError, isNonInteractiveRuntime } from "../cli-errors.js";
-import { sanitizeMediaFileNameBase, saveUrlOutput } from "./download.js";
+import { redactUrlForLog, sanitizeMediaFileNameBase, saveUrlOutput } from "./download.js";
 import {
   libTvCredentialsPath,
   libTvTokenFromEnv,
@@ -1393,7 +1393,7 @@ ${loginUrl}
           ...(mockFetch ? { fetchImpl: mockFetch } : {})
         });
         if (result.status !== "saved") {
-          throw new Error(result.status === "failed" ? result.error : `下载失败 ${url}: 没有可用地址`);
+          throw new Error(result.status === "failed" ? result.error : `下载失败 ${redactUrlForLog(url)}: 没有可用地址`);
         }
         saved.push(result.path);
       }
@@ -1458,7 +1458,9 @@ ${loginUrl}
         result.summary.keyframes.failed > 0 ||
         result.summary.videos.failed > 0 ||
         result.summary.keyframes.unknown > 0 ||
-        result.summary.videos.unknown > 0
+        result.summary.videos.unknown > 0 ||
+        result.summary.keyframes.downloadFailed > 0 ||
+        result.summary.videos.downloadFailed > 0
       ) {
         process.exitCode = 1;
       }

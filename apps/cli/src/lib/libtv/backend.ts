@@ -39,6 +39,8 @@ export interface LibTvUpdateNodeInput {
   prompt?: string;
   params?: Record<string, unknown>;
   data?: Record<string, unknown>;
+  /** 若提供，则以该列表精确同步非分组入边及引用顺序（imageListOrder / mixedListOrder）。 */
+  left?: string[];
   leftAdd?: string[];
   leftUrls?: Record<string, string>;
   leftRemove?: string[];
