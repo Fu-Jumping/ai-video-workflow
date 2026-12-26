@@ -105,7 +105,32 @@ export type PartialFieldMergeResult =
       message: string;
     };
 
-const KV_LINE_RE = /^(?!<!--)(?:[-*]\s+|\d+[.、]\s+)?\*{0,2}([^*\n：:]{1,28}?)\*{0,2}\s*[：:]\s*(.*)$/u;
+const KV_LINE_RE = /^(?!<!--)(?:[-*]\s+|\d+[.、]\s+)?\*{0,2}([^*\n：:]{1,28}?)\*{0,2}(\s*)([：:])(\s*)(.*)$/u;
+const URL_SCHEME_KEY_RE = /^[a-z][a-z0-9+.-]*$/iu;
+const URL_OPAQUE_SCHEMES = new Set(["mailto", "tel", "urn", "data"]);
+const TIMESTAMP_LEADING_RE = /^\d{1,2}$/u;
+const TIMESTAMP_TRAILING_RE = /^\d{2}(?::\d{2})?(?:[.,]\d+)?(?:\s|$|[-–—~～])/u;
+
+function isUrlOrTimestampKv(
+  keyName: string,
+  preSpace: string,
+  sep: string,
+  postSpace: string,
+  inlineValue: string
+): boolean {
+  if (sep !== ":" || preSpace.length > 0 || postSpace.length > 0) {
+    return false;
+  }
+  if (URL_SCHEME_KEY_RE.test(keyName)) {
+    if (inlineValue.startsWith("//") || URL_OPAQUE_SCHEMES.has(keyName.toLowerCase())) {
+      return true;
+    }
+  }
+  if (TIMESTAMP_LEADING_RE.test(keyName) && TIMESTAMP_TRAILING_RE.test(inlineValue)) {
+    return true;
+  }
+  return false;
+}
 const AUTO_HASH_COMMENT_RE = /^<!--\s*avw:[\s\S]*-->$/u;
 const NUMBERED_SECTION_HEADING_RE = /^(?:[一二三四五六七八九十百]+|\d+)[、.．]\s*/u;
 const DEGENERATE_FIELD_KEYS = new Set(["document", "format:encoding-eol", "binary-file", "large-file"]);
@@ -505,8 +530,16 @@ export function extractMarkdownFieldSpans(rawText: string, relPath = ""): Parsed
           : null;
       if (kvMatch) {
         const keyName = kvMatch[1]!.replace(/[*_`]/gu, "").trim();
-        const inlineValue = kvMatch[2]!.trim();
-        if (keyName.length > 0 && keyName.length <= 24 && !/[，。！？；]/u.test(keyName)) {
+        const preSpace = kvMatch[2] ?? "";
+        const sep = kvMatch[3] ?? "";
+        const postSpace = kvMatch[4] ?? "";
+        const inlineValue = kvMatch[5]!.trim();
+        if (
+          keyName.length > 0 &&
+          keyName.length <= 24 &&
+          !/[，。！？；]/u.test(keyName) &&
+          !isUrlOrTimestampKv(keyName, preSpace, sep, postSpace, inlineValue)
+        ) {
           flushProse();
           const startLine = i;
           const subBullets: string[] = [];

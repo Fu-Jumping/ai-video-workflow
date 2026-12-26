@@ -373,7 +373,9 @@ export function explainIssue(
     advice.push("在 Step 3 使用 1-6 个从 `分镜 1` 开始连续编号的分镜；默认 1-2 个，复杂内容最多 6 个。");
   }
   if (issue.code === "invalid-keyframe-mapping") {
-    advice.push("使用 `镜头-001-关键帧-01.md`，在 Step 4 元信息写清镜头组、镜头编号、对应分镜和关键时刻，并让 Step 3 链接全部已选关键帧。");
+    advice.push(
+      `在 \`${CONTENT_ROOT_DIRECTORY}/场-XXX/镜头组-XXX/镜头-NNN/分镜-NN.md\` 的 \`## 二、本段关键帧\` 中按 \`#### 关键帧 01\` 整镜连续编号，写清关键时刻与提示词，再运行 \`cranefilm content assemble --project <path>\` 刷新 \`${STEP4_PROMPT_SHEET_REL_PATH}\`。`
+    );
   }
   if (issue.code === "missing-ide-runtime") {
     const ide = ideForRuntimeIssue(issue);
@@ -475,7 +477,7 @@ export function explainIssue(
     issue.code === "content-execution-stale" ||
     issue.code === "content-summary-execution-mismatch"
   ) {
-    advice.push(`运行 \`cranefilm content assemble --project <path>\` 刷新 \`${SETTING_OVERVIEW_REL_PATH}\`、内容树总表、\`${STEP4_PROMPT_SHEET_REL_PATH}\` 与 \`${STEP5_PROMPT_SHEET_REL_PATH}\`（不要直接手改派生总单文件）。`);
+    advice.push(`运行 \`cranefilm content assemble --project <path>\` 刷新 \`${SETTING_OVERVIEW_REL_PATH}\`、内容树总表、\`${STEP4_PROMPT_SHEET_REL_PATH}\`、\`${STEP5_PROMPT_SHEET_REL_PATH}\` 与 \`06_执行计划/03_剪映后期剪辑清单.md\`（不要直接手改派生总单文件）。`);
   }
   if (issue.code === "content-block-marker-invalid" || issue.code === "content-summary-manual-drift") {
     advice.push(`自动区块标记损坏或被手改：请将改动写入 \`${CONTENT_ROOT_DIRECTORY}/\` 对应的分镜源文件，再运行 \`cranefilm content assemble --project <path> --force\` 恢复自动区块（覆盖前会备份到 \`.tmp/\`）。`);
@@ -606,21 +608,27 @@ export function buildDoctorReport({
 export async function diagnoseProject({
   issues,
   warnings,
+  acceptedDeviations,
   defaultVideoPlatform = "seedance",
   defaultVideoModel
 }: {
   issues: VerificationIssue[];
   warnings?: VerificationIssue[];
+  acceptedDeviations?: VerificationIssue[];
   defaultVideoPlatform?: string;
   defaultVideoModel?: string;
 }): Promise<string> {
   const report = buildDoctorReport({
     issues,
     warnings,
+    acceptedDeviations,
     defaultVideoPlatform,
     defaultVideoModel
   });
   const lines: string[] = ["# Doctor Report", ""];
+  if (report.groups.length === 0) {
+    lines.push("未发现阻塞性问题（0 个错误）。", "");
+  }
   for (const { group, items } of report.groups) {
     lines.push(`## ${group}`, "");
     for (const item of items) {
@@ -628,6 +636,13 @@ export async function diagnoseProject({
       for (const adviceLine of item.advice) {
         lines.push(adviceLine.length === 0 ? "" : `  ${adviceLine}`);
       }
+    }
+    lines.push("");
+  }
+  if (acceptedDeviations && acceptedDeviations.length > 0) {
+    lines.push("## 已登记偏离（不阻塞 verify）", "");
+    for (const deviation of acceptedDeviations) {
+      lines.push(`- [${deviation.code}] ${deviation.message}${deviation.path ? ` (${deviation.path})` : ""}`);
     }
     lines.push("");
   }

@@ -404,6 +404,17 @@ function entryMatchesDir(entry: ObsidianProjectionManifestEntry, dir: string): b
   return entry.vaultPath === dir || entry.vaultPath.startsWith(`${dir}/`);
 }
 
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\(["\\])/gu, "$1");
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/gu, "'");
+  }
+  return trimmed;
+}
+
 function readFrontmatter(content: string): Record<string, string> | null {
   const normalized = content.replace(/^\uFEFF/u, "").replace(/\r\n/g, "\n");
   if (!normalized.startsWith("---\n")) {
@@ -418,7 +429,7 @@ function readFrontmatter(content: string): Record<string, string> | null {
   for (const line of frontmatter.split("\n")) {
     const match = line.match(/^([^:\n]+):\s*(.*)$/u);
     if (match) {
-      values[match[1].trim()] = match[2].trim().replace(/^"|"$/g, "");
+      values[match[1].trim()] = unquoteYamlScalar(match[2]);
     }
   }
   return values;
@@ -733,7 +744,7 @@ function groupedOperationLines(operations: CleanViewOperation[]): string[] {
 
 function renderCleanViewNextCommand(result: CleanViewResult): string {
   return [
-    "node apps/cli/dist/index.js",
+    "cranefilm",
     "clean-view",
     "--project",
     quoteCliArg(result.projectRoot),

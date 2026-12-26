@@ -207,7 +207,7 @@ describe("createProject", () => {
         videoPlatform: "minimax",
         force: true
       })
-    ).rejects.toThrow("already an cranefilm project");
+    ).rejects.toThrow("already a cranefilm project");
 
     await expect(fs.readFile(path.join(root, "demo", "project.config.yaml"), "utf8")).resolves.toBe(originalConfig);
   });

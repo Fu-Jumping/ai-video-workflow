@@ -421,10 +421,16 @@ function parseAnnotationsFileStrict(rawText: string): ReviewAnnotationsFile | { 
   if (!Array.isArray(candidate.annotations)) {
     return { error: `返修工单文件 ${AVW_REVIEW_ANNOTATIONS_REL_PATH} 的 annotations 必须是数组。` };
   }
+  const seenIds = new Set<string>();
   for (let idx = 0; idx < candidate.annotations.length; idx += 1) {
-    if (!isValidAnnotationRecord(candidate.annotations[idx])) {
+    const entry = candidate.annotations[idx];
+    if (!isValidAnnotationRecord(entry)) {
       return { error: `返修工单文件 ${AVW_REVIEW_ANNOTATIONS_REL_PATH} 第 ${idx + 1} 条记录格式无效。` };
     }
+    if (seenIds.has(entry.id)) {
+      return { error: `返修工单文件 ${AVW_REVIEW_ANNOTATIONS_REL_PATH} 存在重复工单编号：${entry.id}。` };
+    }
+    seenIds.add(entry.id);
   }
   return {
     schemaVersion: 1,
@@ -880,8 +886,10 @@ export function formatAnnotationClipboardText(
 ): string {
   const rawIde = options.ide ?? "codex";
   const ide = /^[A-Za-z0-9_-]+$/u.test(rawIde) ? rawIde : "codex";
-  const safeTitleArg = sanitizeCliDoubleQuoted(`返修：${record.fieldLabel?.trim() || record.relPath}`);
-  const safeSummaryArg = sanitizeCliDoubleQuoted(record.instruction, 80);
+  const rawTitleArg = sanitizeCliDoubleQuoted(`返修：${record.fieldLabel?.trim() || record.relPath}`);
+  const safeTitleArg = rawTitleArg && !/^['"\s/]+$/u.test(rawTitleArg) ? rawTitleArg : "返修";
+  const rawSummaryArg = sanitizeCliDoubleQuoted(record.instruction, 80);
+  const safeSummaryArg = rawSummaryArg && !/^['"\s/]+$/u.test(rawSummaryArg) ? rawSummaryArg : "按导演批注修订";
 
   const lines = [
     "请根据以下导演返修意见修改项目正式文稿：",

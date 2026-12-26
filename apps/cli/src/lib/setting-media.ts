@@ -50,6 +50,7 @@ export async function resolveSettingMediaIdentity(
   if (!base) return null;
   const resolved = await resolveSettingEntityDir(projectRoot, stableId);
   if (!resolved) return base;
+  if (resolved.category !== base.category) return null;
   return {
     ...base,
     mediaDir: resolved.relDir,

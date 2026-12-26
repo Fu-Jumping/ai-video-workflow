@@ -205,7 +205,8 @@ async function atomicWriteUtf8WithRetry(projectRoot: string, targetPath: string,
 function relativeLink(fromRelPath: string, toRelPath: string): string {
   const relative = path.posix.relative(path.posix.dirname(fromRelPath), toRelPath);
   const withDot = relative.startsWith(".") ? relative : "./" + relative;
-  return /\s/u.test(withDot) ? `<${withDot}>` : withDot;
+  const encoded = withDot.replace(/</gu, "%3C").replace(/>/gu, "%3E");
+  return /[\s()[\]]/u.test(withDot) || encoded !== withDot ? `<${encoded}>` : encoded;
 }
 
 function singleLine(value: string | null | undefined): string {
@@ -2701,12 +2702,17 @@ export function step5FileRelPath(shot: ContentTreeShot): string {
 /**
  * 内容树自动生成的只读汇总与发片总单路径集合。
  *
- * 包含：`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`。
+ * 包含：`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`、`06_执行计划/03_剪映后期剪辑清单.md`。
  */
 export async function expectedExecutionPaths(projectRoot: string): Promise<Set<string>> {
   const resolution = await resolveContentMode(projectRoot);
   if (!resolution.supported || resolution.mode !== "content-tree") return new Set();
-  return new Set([SETTING_OVERVIEW_REL_PATH, STEP4_PROMPT_SHEET_REL_PATH, STEP5_PROMPT_SHEET_REL_PATH]);
+  return new Set([
+    SETTING_OVERVIEW_REL_PATH,
+    STEP4_PROMPT_SHEET_REL_PATH,
+    STEP5_PROMPT_SHEET_REL_PATH,
+    step6EdlRelPath()
+  ]);
 }
 
 /**
@@ -4401,6 +4407,7 @@ export interface ExecutionFreshnessScope {
   includeStep2?: boolean;
   includeStep4?: boolean;
   includeStep5?: boolean;
+  includeStep6?: boolean;
   config?: ProjectConfig | null;
   overrides?: ShotOverridesForAssemble | null;
 }
@@ -4418,6 +4425,7 @@ export async function checkExecutionFileFreshness(
   const includeStep2 = scope?.includeStep2 !== false;
   const includeStep4 = scope?.includeStep4 !== false;
   const includeStep5 = scope?.includeStep5 !== false;
+  const includeStep6 = scope?.includeStep6 !== false;
   const config = scope?.config !== undefined ? scope.config : (await readProjectConfig(projectRoot)).config;
   const overrides = scope?.overrides !== undefined ? scope.overrides : await readShotOverridesForAssemble(projectRoot);
   const rendered: Array<{ relPath: string; content: string }> = [];
@@ -4438,6 +4446,13 @@ export async function checkExecutionFileFreshness(
     rendered.push({
       relPath: step5PromptSheetRelPath(),
       content: renderStep5PromptSheet(tree, config, index, overrides)
+    });
+  }
+  if (includeStep6) {
+    const edlEntries = await extractEdlEntries(projectRoot, tree);
+    rendered.push({
+      relPath: step6EdlRelPath(),
+      content: renderJianyingEdlMarkdown(edlEntries)
     });
   }
 

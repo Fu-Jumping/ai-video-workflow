@@ -745,6 +745,7 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
   const items: MediaIngestItem[] = [];
   const skipped: string[] = [];
   const references: ImportedProjectReferenceItem[] = [];
+  const plannedVersionsByIdentity = new Map<string, Set<number>>();
 
   for (const group of groups) {
     if (isReferenceLibraryTarget(group.target)) {
@@ -861,7 +862,13 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
 
     const identity = await resolveMediaIngestTarget(projectRoot, group.target);
     const existing = await readMediaRecord(projectRoot, identity);
-    const version = nextMediaVersion(await existingMediaVersions(projectRoot, identity));
+    const identityCanonical = mediaIdentityCanonicalKey(identity);
+    let knownVersions = plannedVersionsByIdentity.get(identityCanonical);
+    if (!knownVersions) {
+      knownVersions = new Set(await existingMediaVersions(projectRoot, identity));
+      plannedVersionsByIdentity.set(identityCanonical, knownVersions);
+    }
+    const version = nextMediaVersion([...knownVersions]);
     const targetDir = mediaOutputDirectory(identity);
     const targetDirAbs = safeArchivePath(projectRoot, targetDir);
     // 候选号按主干占号，不能只看完整文件名：同一轮里 a.png 与 a.jpg 不是两个候选。
@@ -940,6 +947,7 @@ export async function ingestMediaFiles(args: IngestMediaFilesArgs): Promise<Medi
       if (!dryRun) {
         await writeImportedRecord(projectRoot, identity, existing, groupItems, provenance);
       }
+      knownVersions.add(version);
       items.push(...groupItems);
     } catch (error: unknown) {
       for (const copiedPath of copiedPaths.reverse()) {

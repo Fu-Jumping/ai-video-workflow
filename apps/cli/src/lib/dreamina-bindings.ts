@@ -39,9 +39,11 @@ export class CorruptDreaminaBindingsError extends Error {
   readonly backupPath: string;
 
   constructor(filePath: string, backupPath: string, detail?: string) {
-    super(
-      `即梦绑定文件已损坏，已备份至 ${path.basename(backupPath)} 并阻断静默覆盖${detail ? `：${detail}` : "。"}`
-    );
+    const backupNotice =
+      backupPath.trim().length > 0
+        ? `已备份至 ${path.basename(backupPath)} 并阻断静默覆盖`
+        : "已阻断读取（只读检查未写入备份）";
+    super(`即梦绑定文件已损坏，${backupNotice}${detail ? `：${detail}` : "。"}`);
     this.name = "CorruptDreaminaBindingsError";
     this.filePath = filePath;
     this.backupPath = backupPath;
@@ -721,8 +723,12 @@ export async function getCachedDreaminaReference(
 ): Promise<DreaminaReferenceBinding | null> {
   const normalizedSha = sha256.trim().toLowerCase();
   if (!SHA256_PATTERN.test(normalizedSha)) return null;
-  const bindings = await readDreaminaBindings(projectRoot);
-  const hit = bindings.references[normalizedSha];
+  const readResult = await readDreaminaBindingsReadOnly(projectRoot);
+  if (!readResult.ok) {
+    throw new CorruptDreaminaBindingsError(dreaminaBindingsPath(projectRoot), "", readResult.error);
+  }
+  if (!readResult.bindings) return null;
+  const hit = readResult.bindings.references[normalizedSha];
   if (!hit || hit.canvasId !== canvasId || hit.nodeId.length === 0) return null;
   return { ...hit };
 }

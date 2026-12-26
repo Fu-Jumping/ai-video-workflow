@@ -217,7 +217,7 @@ export async function assertCanInitializeProject(targetRoot: string, projectName
     throw new CliUserError(`Project target resolves outside target root: ${projectRoot}`);
   }
   if (await fs.pathExists(path.join(projectRoot, "project.config.yaml"))) {
-    throw new CliUserError(`Project target is already an cranefilm project. Use verify, doctor, or sync instead: ${projectRoot}`);
+    throw new CliUserError(`Project target is already a cranefilm project. Use verify, doctor, or sync instead: ${projectRoot}`);
   }
   if (await fs.pathExists(path.join(projectRoot, ".git")) && !force) {
     throw new CliUserError(

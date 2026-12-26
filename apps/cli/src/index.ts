@@ -692,6 +692,7 @@ program
       await diagnoseProject({
         issues: result.issues,
         warnings: result.warnings,
+        acceptedDeviations: result.acceptedDeviations,
         defaultVideoPlatform: config?.platforms.video.default,
         defaultVideoModel: config?.platforms.video.model
       })

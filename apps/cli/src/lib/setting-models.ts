@@ -3,6 +3,7 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
 
+import { CliUserError } from "./cli-errors.js";
 import {
   SETTING_CATEGORY_DIRS,
   SETTING_CATEGORY_DIR_NAMES,
@@ -111,26 +112,42 @@ export async function resolveSettingEntityDir(
     return null;
   }
   const docs = await listStep2SettingDocuments(projectRoot);
+  const matches = new Map<
+    string,
+    { category: TopLevelSettingKind; entityDir: string; relDir: string; relPath: string; name: string }
+  >();
   for (const doc of docs) {
     const parsed = parseSettingDocument(doc.content, doc.relPath);
     for (const item of parsed.items) {
       if (item.id === stableId || item.children.some((child) => child.id === stableId)) {
         const categoryDir = SETTING_CATEGORY_DIRS[item.kind];
-        const primaryDoc = docs.find(
-          (candidate) =>
-            candidate.category === item.kind &&
-            candidate.entityDir === doc.entityDir &&
-            candidate.fileName.startsWith("00_")
-        );
-        return {
-          category: item.kind,
-          entityDir: doc.entityDir,
-          relDir: `02_世界设定/${categoryDir}/${doc.entityDir}`,
-          relPath: primaryDoc?.relPath ?? doc.relPath,
-          name: item.name
-        };
+        const relDir = `02_世界设定/${categoryDir}/${doc.entityDir}`;
+        if (!matches.has(relDir)) {
+          const primaryDoc = docs.find(
+            (candidate) =>
+              candidate.category === item.kind &&
+              candidate.entityDir === doc.entityDir &&
+              candidate.fileName.startsWith("00_")
+          );
+          matches.set(relDir, {
+            category: item.kind,
+            entityDir: doc.entityDir,
+            relDir,
+            relPath: primaryDoc?.relPath ?? doc.relPath,
+            name: item.name
+          });
+        }
       }
     }
   }
-  return null;
+  if (matches.size === 0) {
+    return null;
+  }
+  if (matches.size > 1) {
+    const conflictingDirs = [...matches.keys()].sort(compareDeterministic);
+    throw new CliUserError(
+      `设定编号「${stableId}」在多个实体目录中重复声明，无法确定归属：${conflictingDirs.join("、")}。请先修复重复编号后再重试。`
+    );
+  }
+  return matches.values().next().value ?? null;
 }

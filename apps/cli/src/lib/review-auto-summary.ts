@@ -216,6 +216,29 @@ export function verifyAutoSummaryFileSafety(input: {
 
   if (tier === 1) {
     if (diskText === null) {
+      if (!hasBaselineEntry) {
+        return { ok: true };
+      }
+      if (baselineText === null) {
+        return {
+          ok: false,
+          reason: `「${relPath}」文件已缺失且改前基线快照缺失，无法确认原稿是否包含手工修改，请使用撤销恢复原稿而非自动重拼。`
+        };
+      }
+      const baselineRecorded = readGeneratedFileHash(baselineText);
+      if (baselineRecorded === null) {
+        return {
+          ok: false,
+          reason: `「${relPath}」文件已缺失且改前基线缺少自动生成哈希标记，疑似包含手工修改，请使用撤销恢复原稿而非自动重拼。`
+        };
+      }
+      const baselineStripped = stripTrailingNewlines(stripGeneratedFileHash(baselineText));
+      if (sha256Text(baselineStripped) !== baselineRecorded) {
+        return {
+          ok: false,
+          reason: `「${relPath}」文件已缺失且改前基线正文哈希校验失败，疑似包含手工修改，请使用撤销恢复原稿而非自动重拼。`
+        };
+      }
       return { ok: true };
     }
     const recorded = readGeneratedFileHash(diskText);

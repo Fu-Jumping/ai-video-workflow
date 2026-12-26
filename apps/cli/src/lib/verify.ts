@@ -2066,6 +2066,7 @@ async function verifyContentTree(
         includeStep2: true,
         includeStep4: (step === undefined || step >= 4) && (keyframeMode !== "skip" || hasStep4Files),
         includeStep5: step === undefined || step >= 5,
+        includeStep6: step === undefined || step >= 6,
         config,
         overrides
       }
@@ -2236,7 +2237,11 @@ export async function verifyProject({
 }: {
   projectRoot: string;
   ide: Ide;
-  pack: string;
+  /**
+   * Optional workflow pack name retained for caller signature compatibility; active pack
+   * configuration is always resolved from `project.config.yaml`.
+   */
+  pack?: string;
   /**
    * Optional step filter 0-7: verify only what has been completed so far. Checks that require
    * artifacts from later steps (for example Step 3 keyframe mapping before Step 4 files exist)

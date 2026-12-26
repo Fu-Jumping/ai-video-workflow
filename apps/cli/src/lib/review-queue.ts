@@ -1234,9 +1234,24 @@ export function computeLineDiffSummary(beforeText: string, afterText: string): {
     return { added: 0, removed: midA.length };
   }
 
-  // 对超大文本退化为行集估差，避免 DP 矩阵开销过大
+  // 对超大文本改用线性时间行频多重集求交估差，避免 DP 矩阵开销过大且不会把整段误判为全量增删
   if (midA.length * midB.length > 200_000) {
-    return { added: midB.length, removed: midA.length };
+    const freqA = new Map<string, number>();
+    for (const line of midA) {
+      freqA.set(line, (freqA.get(line) ?? 0) + 1);
+    }
+    let common = 0;
+    for (const line of midB) {
+      const remaining = freqA.get(line) ?? 0;
+      if (remaining > 0) {
+        common += 1;
+        freqA.set(line, remaining - 1);
+      }
+    }
+    return {
+      removed: midA.length - common,
+      added: midB.length - common
+    };
   }
 
   const rows = midA.length + 1;
@@ -1894,7 +1909,22 @@ async function archiveResolvedReviewBatchesUnlocked(
     };
   }
 
-  const toArchive = resolvedBatches.slice(keepRecent);
+  const compareIsoDesc = (a: string, b: string): number => {
+    const ta = Date.parse(a);
+    const tb = Date.parse(b);
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+      return tb - ta;
+    }
+    return b.localeCompare(a);
+  };
+  const orderedResolvedBatches = [...resolvedBatches].sort((a, b) => {
+    const byResolved = compareIsoDesc(a.resolvedAt ?? a.createdAt, b.resolvedAt ?? b.createdAt);
+    if (byResolved !== 0) return byResolved;
+    const byCreated = compareIsoDesc(a.createdAt, b.createdAt);
+    if (byCreated !== 0) return byCreated;
+    return b.batchId.localeCompare(a.batchId);
+  });
+  const toArchive = orderedResolvedBatches.slice(keepRecent);
   const archivedBatchIds: string[] = [];
   const archivePaths: string[] = [];
 
@@ -2706,6 +2736,10 @@ function isBatchFullyResolved(batch: ExternalReviewBatch, manifest: ReviewBaseli
       : null;
   return batch.files.every((file) => {
     if (file.resolution !== undefined) return true;
+    // 重拼回基准的无差异待确认条目（baselineSha256 === currentSha256）须由导演显式保留，不得随同批次其他文件自动结案
+    if (file.baselineSha256 === file.currentSha256) {
+      return false;
+    }
     const base = manifestIndex
       ? lookupCaseInsensitive(manifestIndex, file.relPath)?.value
       : manifest.files[file.relPath];

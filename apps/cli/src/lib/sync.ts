@@ -365,7 +365,7 @@ async function copyPackDirectoryIfExists(
   }
 }
 
-async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string): Promise<void> {
+async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string, packName: string): Promise<void> {
   const codexRoot = path.join(projectRoot, ".codex");
   await assertNoSymlinkInsideRoot(projectRoot, codexRoot);
   await fs.ensureDir(codexRoot);
@@ -402,7 +402,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
       "- 将 `project-step-files` 作为事实源。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四固定文件合同。",
-      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
+      "- 严禁手改 4 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`、`06_执行计划/03_剪映后期剪辑清单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对路径。",
       "- 凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
       "- 保持 `.codex/cranefilm/` 作为完整运行镜像，`.codex/skills/` 作为运行技能入口。",
@@ -417,7 +417,7 @@ async function syncCodex(repoRoot: string, projectRoot: string, packRoot: string
       "# 仓库上下文",
       "",
       "- 产品仓库：`cranefilm`",
-      "- 默认工作流包：`official-ai-video`",
+      `- 默认工作流包：\`${packName}\``,
       "- 共享入口：`AGENTS.md`",
       `- 共享 AI 文档：\`${sharedAgentDocsDir}/\``,
       "- 事实源：`project-step-files`",
@@ -457,7 +457,7 @@ async function syncCursor(repoRoot: string, projectRoot: string, packRoot: strin
       "- `.cursor/skills/` 是适配器可用的技能包。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
-      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
+      "- 严禁手改 4 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`、`06_执行计划/03_剪映后期剪辑清单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
       "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
@@ -505,7 +505,7 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       "- 不要把生成的 Obsidian 投影文件当作工作流源文件来编辑。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
-      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
+      "- 严禁手改 4 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`、`06_执行计划/03_剪映后期剪辑清单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
       "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
@@ -526,7 +526,7 @@ async function syncClaudeCode(repoRoot: string, projectRoot: string, packRoot: s
       `3. 读取 \`${sharedAgentDocsReadmePath}\` 和 \`${sharedAgentDocsBoundaryPath}\`。`,
       "4. 读取 `.claude/cranefilm/WORKFLOW_OVERVIEW.md`。",
       "5. 使用 `.claude/skills/film-workflow/SKILL.md` 执行工作流。",
-      "6. 只有在改变项目事实时才编辑步骤源文件；严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`，修改 `03_分镜与镜头/` 后须留意锁定冲突提示并保留 `[@显示名](ref:实体编号)` 引用标签；凡被正式采纳的外部资料须复制到项目对应目录（图片进 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
+      "6. 只有在改变项目事实时才编辑步骤源文件；严禁手改 4 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`、`06_执行计划/03_剪映后期剪辑清单.md`），严禁篡改 `.cranefilm/shot-overrides.json`，修改 `03_分镜与镜头/` 后须留意锁定冲突提示并保留 `[@显示名](ref:实体编号)` 引用标签；凡被正式采纳的外部资料须复制到项目对应目录（图片进 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
       "7. 修改后运行 `cranefilm content assemble --project <path>` 与 `cranefilm verify --project <path> --ide claude-code`。",
       "8. 校验通过后执行 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP 工具 `review_push({ resolves })`）推送至桌面端集中审核；若导演提出返修意见，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订后重推。",
       "",
@@ -574,7 +574,7 @@ async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string)
       "- 不要把生成的 Obsidian 投影文件当作工作流源文件来编辑。",
       "- 保持步骤三和步骤四逐镜头对齐。",
       "- 保持步骤四文件合同完整。",
-      "- 严禁手改 3 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
+      "- 严禁手改 4 份自动只读总单（`02_世界设定/00_设定总表.md`、`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`、`06_执行计划/03_剪映后期剪辑清单.md`），严禁篡改 `.cranefilm/shot-overrides.json`；修改 `03_分镜与镜头/` 后须留意锁定冲突提示，并保留 `[@显示名](ref:实体编号)` 引用标签。",
       "- 只使用相对链接。",
       "- 凡被剧本、设定或分镜正式采纳的外部资料须复制到项目对应目录（图片进参考素材库 `assets/library/references/` 或对称媒体目录，文本/研究资料进 `00_前期研究/` 或项目参考目录），严禁在正式 `.md` 正文中写入本机绝对路径或盘符。",
       "- 修改正式文件并运行 `content assemble` + `verify` 后，调用 `cranefilm review push --project <path> --title \"<标题>\" --summary \"<摘要>\"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或调用 MCP `review_push({ resolves })`）推送待审批次；收到返修意见时优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations` / 返修工单资源 `review/annotations` 与 `文档/智能体工作区/待返修批注.md` 核对修订。",
@@ -583,10 +583,10 @@ async function syncTrae(repoRoot: string, projectRoot: string, packRoot: string)
   );
 }
 
-async function syncIde(repoRoot: string, projectRoot: string, packRoot: string, ide: Ide): Promise<void> {
+async function syncIde(repoRoot: string, projectRoot: string, packRoot: string, packName: string, ide: Ide): Promise<void> {
   switch (ide) {
     case "codex":
-      await syncCodex(repoRoot, projectRoot, packRoot);
+      await syncCodex(repoRoot, projectRoot, packRoot, packName);
       break;
     case "cursor":
       await syncCursor(repoRoot, projectRoot, packRoot);
@@ -637,7 +637,7 @@ export async function syncProject(options: SyncProjectOptions): Promise<SyncProj
   await syncOpenStandardSkills(options.projectRoot, packRoot);
   const skippedCustomHostPointers = await syncExtraHostPointers(options.projectRoot);
   await ensureProjectGitignore(options.projectRoot);
-  await syncIde(options.repoRoot, options.projectRoot, packRoot, options.ide);
+  await syncIde(options.repoRoot, options.projectRoot, packRoot, options.pack, options.ide);
   const cleanedLegacyMirrorDirs = await cleanupLegacyBrandMirrorDirs(options.projectRoot, options.ide);
   return { skippedCustomHostPointers, cleanedLegacyMirrorDirs };
 }

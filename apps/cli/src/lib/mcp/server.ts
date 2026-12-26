@@ -1,6 +1,14 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import type { CallToolResult, GetPromptResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  GetPromptRequestSchema,
+  McpError,
+  type CallToolResult,
+  type GetPromptResult,
+  type ReadResourceResult
+} from "@modelcontextprotocol/sdk/types.js";
 import fs from "fs-extra";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +47,8 @@ export interface CreateAiVideoMcpServerOptions {
 }
 
 const FALLBACK_VERSION = "0.1.0";
+// MCP Resources 规范约定的 Resource Not Found JSON-RPC 错误码
+const MCP_RESOURCE_NOT_FOUND = -32002 as ErrorCode;
 
 let cachedVersion: string | undefined;
 
@@ -125,6 +135,15 @@ function toolErrorResult(error: unknown, sanitizer: McpPathSanitizer): CallToolR
   };
 }
 
+function createWireMcpError(code: ErrorCode, message: string, data?: unknown): McpError {
+  const cleanMessage = message.replace(/^MCP error -?\d+:\s*/u, "");
+  const err = new McpError(code, cleanMessage, data);
+  // SDK protocol._onrequest serializes err.message directly into JSON-RPC error.message,
+  // and Client wraps it with `MCP error <code>: ` again; strip constructor prefix on the wire.
+  err.message = cleanMessage;
+  return err;
+}
+
 function readTemplateVariable(variables: Record<string, string | string[]>, key: string): string {
   const raw = variables[key];
   const value = Array.isArray(raw) ? (raw[0] ?? "") : (raw ?? "");
@@ -145,7 +164,13 @@ function registerDynamicResources(
     try {
       return await fn();
     } catch (error) {
-      throw new Error(sanitizeErrorMessage(error, sanitizer));
+      const sanitized = sanitizeErrorMessage(error, sanitizer);
+      if (error instanceof McpError) {
+        const sanitizedData =
+          error.data === undefined ? undefined : sanitizer.sanitizeUnknownDeep(error.data);
+        throw createWireMcpError(error.code, sanitized, sanitizedData);
+      }
+      throw new Error(sanitized);
     }
   };
 
@@ -236,7 +261,7 @@ function registerDynamicResources(
           const latest = await loadContext();
           const found = buildStaticMcpResources(latest).find((candidate) => candidate.uri === resource.uri);
           if (!found) {
-            throw new Error(`Resource not found: ${resource.uri}`);
+            throw new McpError(MCP_RESOURCE_NOT_FOUND, `Resource not found: ${resource.uri}`);
           }
           return textResourceResult(found);
         })
@@ -269,12 +294,16 @@ function registerDynamicResources(
       title: "工作流步骤",
       mimeType: "application/json"
     },
-    async (uri) =>
+    async (uri, variables) =>
       withSanitizedReadError(async () => {
+        const rawStep = readTemplateVariable(variables, "step");
+        if (!/^\d+$/u.test(rawStep)) {
+          throw new McpError(ErrorCode.InvalidParams, `Invalid workflow step: ${rawStep}`);
+        }
         const latest = await loadContext();
         const found = buildWorkflowStepMcpResources(latest).find((item) => item.uri === uri.toString());
         if (!found) {
-          throw new Error(`Unknown workflow step resource: ${uri.toString()}`);
+          throw new McpError(MCP_RESOURCE_NOT_FOUND, `Unknown workflow step resource: ${uri.toString()}`);
         }
         return textResourceResult(found);
       })
@@ -314,11 +343,15 @@ function registerDynamicResources(
         if (exact) {
           return textResourceResult(exact);
         }
-        const stepNumber = Number.parseInt(readTemplateVariable(variables, "step"), 10);
+        const rawStep = readTemplateVariable(variables, "step");
+        if (!/^\d+$/u.test(rawStep)) {
+          throw new McpError(ErrorCode.InvalidParams, `Invalid workflow step: ${rawStep}`);
+        }
+        const stepNumber = Number.parseInt(rawStep, 10);
         const directory = readTemplateVariable(variables, "directory");
         const matchedStep = latest.steps.find((item) => item.step === stepNumber && item.directory === directory);
         if (!matchedStep) {
-          throw new Error(`Unknown workflow step resource: ${uri.toString()}`);
+          throw new McpError(MCP_RESOURCE_NOT_FOUND, `Unknown workflow step resource: ${uri.toString()}`);
         }
         return {
           contents: [
@@ -374,7 +407,7 @@ function registerDynamicResources(
         const latest = await loadContext();
         const shot = latest.shots.find((candidate) => candidate.id === shotId);
         if (!shot) {
-          throw new Error(`Unknown shotId: ${shotId}`);
+          throw new McpError(MCP_RESOURCE_NOT_FOUND, `Unknown shotId: ${shotId}`);
         }
         return {
           contents: [
@@ -475,9 +508,62 @@ export async function createAiVideoMcpServer(options: CreateAiVideoMcpServerOpti
     version: await readCliVersion()
   });
 
+  const prompts = buildMcpPrompts();
+  const tools = buildMcpTools(normalizedOptions);
+  const allOptionalPromptNames = new Set(
+    prompts.filter((prompt) => prompt.arguments.every((arg) => !arg.required)).map((prompt) => prompt.name)
+  );
+  const allOptionalToolNames = new Set(
+    tools
+      .filter((tool) => {
+        if (!tool.inputSchema) return true;
+        return Object.values(tool.inputSchema).every((fieldSchema) => fieldSchema.isOptional());
+      })
+      .map((tool) => tool.name)
+  );
+
   registerDynamicResources(server, normalizedOptions, loadContext, sanitizer);
-  registerPrompts(server, buildMcpPrompts());
-  registerTools(server, buildMcpTools(normalizedOptions), sanitizer);
+
+  // 兼容按 MCP 规范省略可选 arguments 的严格客户端：仅对全参数可选的 prompt/tool 将 undefined 归一为 {}，
+  // 保留 tools/list 与 prompts/list 完整参数 schema，且不放宽带必填参数工具/提示词的 -32602 校验。
+  const originalSetRequestHandler = server.server.setRequestHandler.bind(server.server);
+  server.server.setRequestHandler = ((requestSchema, handler) => {
+    const schemaUnknown: unknown = requestSchema;
+    if (schemaUnknown === CallToolRequestSchema || schemaUnknown === GetPromptRequestSchema) {
+      const optionalNames =
+        schemaUnknown === CallToolRequestSchema ? allOptionalToolNames : allOptionalPromptNames;
+      const wrappedHandler: typeof handler = (request, extra) => {
+        const params =
+          request && typeof request === "object" && "params" in request
+            ? (request as { params?: { name?: unknown; arguments?: unknown } }).params
+            : undefined;
+        if (
+          params &&
+          typeof params.name === "string" &&
+          params.arguments === undefined &&
+          optionalNames.has(params.name)
+        ) {
+          const normalizedRequest = {
+            ...(request as Record<string, unknown>),
+            params: {
+              ...params,
+              arguments: {}
+            }
+          } as typeof request;
+          return handler(normalizedRequest, extra);
+        }
+        return handler(request, extra);
+      };
+      return originalSetRequestHandler(requestSchema, wrappedHandler);
+    }
+    return originalSetRequestHandler(requestSchema, handler);
+  }) as typeof server.server.setRequestHandler;
+  try {
+    registerPrompts(server, prompts);
+    registerTools(server, tools, sanitizer);
+  } finally {
+    server.server.setRequestHandler = originalSetRequestHandler;
+  }
 
   return server;
 }
