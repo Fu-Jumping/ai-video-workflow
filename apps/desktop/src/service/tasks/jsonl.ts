@@ -79,6 +79,21 @@ export async function repairTrailingPartialJsonl(filePath: string): Promise<{ tr
   return runSerialized(filePath, () => repairTrailingPartialUnlocked(filePath));
 }
 
+export interface PartialWriteHandle {
+  write(buffer: Uint8Array, offset?: number, length?: number): Promise<{ bytesWritten: number }>;
+}
+
+export async function writeAllBytes(handle: PartialWriteHandle, payload: Buffer): Promise<void> {
+  let offset = 0;
+  while (offset < payload.length) {
+    const { bytesWritten } = await handle.write(payload, offset, payload.length - offset);
+    if (bytesWritten <= 0) {
+      throw new Error("JSONL append made zero write progress (bytesWritten <= 0)");
+    }
+    offset += bytesWritten;
+  }
+}
+
 export async function appendJsonlRecord(
   filePath: string,
   value: unknown,
@@ -109,7 +124,8 @@ export async function appendJsonlRecord(
     }
     const handle = await open(filePath, "a");
     try {
-      await handle.write(`${prefix}${line}`, undefined, "utf8");
+      const payload = Buffer.from(`${prefix}${line}`, "utf8");
+      await writeAllBytes(handle, payload);
       if (shouldSync) {
         await handle.sync();
       }

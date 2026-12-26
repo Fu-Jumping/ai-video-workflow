@@ -555,7 +555,7 @@ export async function importReferenceAsset(
     }
 
     const similarHits = mediaKind === "image" ? findSimilarReferences(dHash, index.items, 4) : [];
-    const origin: ReferenceOrigin = input.origin ?? "external";
+    const origin: ReferenceOrigin = input.origin ?? exactMatch?.origin ?? "external";
     const targetRelDir = origin === "freeform_gen" ? assetLibraryDraftsDirectory : assetLibraryReferencesDirectory;
     const targetFileName = `${sanitizeFileStem(originalName)}_${sha256.slice(0, 8)}${ext}`;
     const relativePath = `${targetRelDir}/${targetFileName}`.replaceAll("\\", "/");
@@ -602,9 +602,55 @@ export async function importReferenceAsset(
     };
 
     const targetId = exactMatch?.id ?? record.id;
-    const nextItems = exactMatch === undefined
-      ? [...index.items, record]
-      : index.items.map((it) => (it.id === exactMatch.id ? { ...record, id: exactMatch.id, usages: exactMatch.usages, crops: exactMatch.crops } : it));
+    let nextItems: ReferenceItemRecord[];
+    if (exactMatch === undefined) {
+      nextItems = [...index.items, record];
+    } else {
+      const mergedIntent = input.intent !== undefined ? input.intent : exactMatch.intent;
+      const mergedCharacterSubtype =
+        mergedIntent === "character"
+          ? (input.characterSubtype !== undefined ? input.characterSubtype : exactMatch.characterSubtype)
+          : undefined;
+      const explicitSourceNote = input.sourceNote?.trim();
+      const mergedRecord: ReferenceItemRecord = {
+        ...exactMatch,
+        id: exactMatch.id,
+        fileName: path.basename(originalName),
+        relativePath,
+        kind: mediaKind,
+        mediaKind,
+        mime,
+        mimeType: mime,
+        sha256,
+        dHash,
+        width,
+        height,
+        bytes: rawBytes.length,
+        sizeBytes: rawBytes.length,
+        origin: input.origin ?? exactMatch.origin,
+        sourceNote: explicitSourceNote && explicitSourceNote.length > 0 ? explicitSourceNote : exactMatch.sourceNote,
+        ...(cleanTitle !== undefined ? { title: cleanTitle } : {}),
+        ...(cleanPlatform !== undefined ? { sourcePlatform: cleanPlatform } : {}),
+        ...(cleanModel !== undefined ? { sourceModel: cleanModel } : {}),
+        ...(cleanPrompt !== undefined ? { sourcePrompt: cleanPrompt } : {}),
+        ...(cleanUrl !== undefined ? { sourceUrl: cleanUrl } : {}),
+        ...(cleanTags && cleanTags.length > 0 ? { tags: cleanTags } : {}),
+        ...(cleanBatchNote !== undefined ? { batchNote: cleanBatchNote } : {}),
+        ...(mergedIntent !== undefined ? { intent: mergedIntent } : {}),
+        ...(input.strength !== undefined ? { strength: input.strength } : {}),
+        ...(input.realisticFaceNotice !== undefined ? { realisticFaceNotice: input.realisticFaceNotice } : {}),
+        crops: exactMatch.crops,
+        usages: exactMatch.usages,
+        createdAt: exactMatch.createdAt,
+        updatedAt: now,
+      };
+      if (mergedCharacterSubtype !== undefined) {
+        mergedRecord.characterSubtype = mergedCharacterSubtype;
+      } else {
+        delete mergedRecord.characterSubtype;
+      }
+      nextItems = index.items.map((it) => (it.id === exactMatch.id ? mergedRecord : it));
+    }
     await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: now });
     const saved = nextItems.find((it) => it.id === targetId)!;
     return {
@@ -744,12 +790,16 @@ export async function registerExistingDraftInLibrary(
     if (existingByPath !== undefined) {
       const updatedRecord: ReferenceItemRecord = {
         ...existingByPath,
+        kind: mediaKind,
+        mediaKind,
+        mime,
+        mimeType: mime,
         bytes: rawBytes.length,
+        sizeBytes: rawBytes.length,
         sha256,
         dHash,
         width,
         height,
-        mime,
         updatedAt: now,
       };
       const nextItems = index.items.map((it) => (it.id === existingByPath.id ? updatedRecord : it));
@@ -766,13 +816,16 @@ export async function registerExistingDraftInLibrary(
       id: `ref_${randomUUID().slice(0, 12)}`,
       fileName: input.fileName?.trim() || path.basename(present.absolutePath!),
       relativePath: normRel,
+      kind: mediaKind,
       mediaKind,
       mime,
+      mimeType: mime,
       sha256,
       dHash,
       width,
       height,
       bytes: rawBytes.length,
+      sizeBytes: rawBytes.length,
       origin: "freeform_gen",
       sourceNote: input.sourceNote?.trim() ?? "自由创作台生成草稿",
       crops: [],

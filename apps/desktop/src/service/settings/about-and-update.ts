@@ -4,6 +4,7 @@
 // - 检查更新仅在显式调用 checkForAppUpdates 时通过 providerFetch 查询，绝不静默下载或启动自动联网。
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import path from "node:path";
 
 import {
@@ -385,9 +386,17 @@ export function compareSemverVersions(candidate: string, current: string): numbe
   return partsA.length > partsB.length ? 1 : -1;
 }
 
+function isOfficialGithubReleaseHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/\.$/u, "");
+  return (
+    normalized === "github.com" ||
+    (normalized.endsWith(".githubusercontent.com") && normalized.length > ".githubusercontent.com".length)
+  );
+}
+
 function sanitizeHttpDownloadUrl(
   raw: unknown,
-  options: { allowLoopbackHttp?: boolean } = {},
+  options: { allowLoopbackHttp?: boolean; allowedHostMatcher?: (hostname: string) => boolean } = {},
 ): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -397,8 +406,12 @@ function sanitizeHttpDownloadUrl(
     if (parsed.username !== "" || parsed.password !== "" || !parsed.hostname) {
       return null;
     }
-    const labels = parsed.hostname.toLowerCase().replace(/\.$/u, "").split(".");
-    if (labels.some((label) => label.startsWith("xn--"))) {
+    const bareHost = parsed.hostname.replace(/^\[|\]$/gu, "").toLowerCase().replace(/\.$/u, "");
+    if (bareHost.length === 0) {
+      return null;
+    }
+    const labels = bareHost.split(".");
+    if (labels.some((label) => label.length === 0 || label.startsWith("xn--"))) {
       return null;
     }
     const hostCategory = classifyProviderHost(parsed.hostname);
@@ -406,9 +419,18 @@ function sanitizeHttpDownloadUrl(
       return null;
     }
     if (hostCategory === "loopback") {
+      if (options.allowedHostMatcher !== undefined && !options.allowedHostMatcher(bareHost)) {
+        return null;
+      }
       if (options.allowLoopbackHttp === true && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
         return parsed.href;
       }
+      return null;
+    }
+    if (isIP(bareHost) !== 0) {
+      return null;
+    }
+    if (options.allowedHostMatcher !== undefined && !options.allowedHostMatcher(bareHost)) {
       return null;
     }
     if (parsed.protocol === "https:") {
@@ -558,6 +580,7 @@ export async function checkForAppUpdates(options: {
 
     const downloadUrl = sanitizeHttpDownloadUrl(parsed.downloadUrl ?? parsed.html_url, {
       allowLoopbackHttp,
+      ...(isDefaultGithubReleases ? { allowedHostMatcher: isOfficialGithubReleaseHost } : {}),
     });
     const rawNotes = typeof parsed.releaseNotes === "string"
       ? parsed.releaseNotes

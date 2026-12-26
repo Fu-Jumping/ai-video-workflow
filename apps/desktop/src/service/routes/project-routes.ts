@@ -242,6 +242,8 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     order.latestAcceptedArrival = Math.max(order.latestAcceptedArrival, requestId);
 
     let projectPath = parsed.data.path;
+    // Q2 (U-210) 既定策略：在只读保护模式下允许在空目录新建全新项目（不改动任何既有项目文件）；
+    // 项目创建并打开后，后续针对该项目的所有写入类操作仍受当前只读保护模式统一拦截。
     if (creating) {
       try {
         const createData = parsed.data as z.infer<typeof createProjectInputSchema>;
@@ -340,6 +342,7 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 405, { ok: false, error: { code: "method-not-allowed", message: "仅支持 POST 方法。" } });
       return true;
     }
+    if (!(await readEmptyJsonObjectBody(req, res, "/api/project/auto-health-check"))) return true;
     writeJson(res, 200, await runAutoHealthCheck(session));
     return true;
   }
@@ -840,7 +843,9 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
         });
         return true;
       }
-      await session.refreshProject().catch(() => undefined);
+      if (session.dataSource === source) {
+        await session.refreshProject().catch(() => undefined);
+      }
       writeJson(res, 200, {
         ok: true,
         data: {
@@ -1227,7 +1232,9 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
     }
     try {
       const result = await togglePlanningResearch(source.snapshot.projectRoot, parsed.data);
-      await session.refreshProject();
+      if (session.dataSource === source) {
+        await session.refreshProject();
+      }
       writeJson(res, 200, { ok: true, data: result });
     } catch (error: unknown) {
       writeJson(res, 200, {

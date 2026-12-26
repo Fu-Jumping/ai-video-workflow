@@ -182,8 +182,8 @@ if (cmd === "auth" && sub === "login") {
       challenge: {
         deviceCode: "dc_route_stub_001",
         userCode: "ROUTE-2026",
-        verificationUri: "https://jimeng.example.invalid/device",
-        verificationUriComplete: "https://jimeng.example.invalid/device?code=ROUTE-2026",
+        verificationUri: "https://jimeng.jianying.com/device",
+        verificationUriComplete: "https://jimeng.jianying.com/device?code=ROUTE-2026",
         expiresInSeconds: 300,
       },
     },

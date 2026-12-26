@@ -60,6 +60,7 @@ import {
   readParsedJsonBody,
   TASK_CANCEL_PATTERN,
   TASK_ITEM_PATTERN,
+  withLargeUploadSlot,
   writeInvalidInput,
   writeJson,
   writeReadonlyBlocked,
@@ -1600,7 +1601,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     const result = await toggleMediaVariant(source.snapshot.projectRoot, parsed.data);
-    if (result.ok) {
+    if (result.ok && session.dataSource === source) {
       await session.refreshProject().catch(() => undefined);
     }
     writeJson(res, 200, result.ok ? result : normalizeFailureEnvelope(result));
@@ -1625,7 +1626,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     const result = await updateCandidateDefects(source.snapshot.projectRoot, parsed.data);
-    if (result.ok) {
+    if (result.ok && session.dataSource === source) {
       await session.refreshProject().catch(() => undefined);
     }
     writeJson(res, 200, result.ok ? result : normalizeFailureEnvelope(result));
@@ -1817,7 +1818,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
           }
           return imported;
         });
-        if (!batchResult.dryRun) {
+        if (!batchResult.dryRun && session.dataSource === source) {
           await session.refreshProject().catch(() => undefined);
         }
         writeJson(res, 200, {
@@ -1906,7 +1907,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
         }
         return ingested;
       });
-      if (!fileResult.dryRun) {
+      if (!fileResult.dryRun && session.dataSource === source) {
         await session.refreshProject().catch(() => undefined);
       }
       const refItems = fileResult.references ?? [];
@@ -2075,11 +2076,43 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     if (action === "redownload") {
-      writeJson(res, 200, await session.tasks.redownloadTask(taskId));
+      const activeTasks = session.tasks;
+      if (!(await readEmptyJsonObjectBody(req, res, "/api/tasks/:id/redownload"))) return true;
+      if (session.tasks !== activeTasks) {
+        if (session.tasks === null) {
+          writeJson(res, 200, notOpenError());
+        } else {
+          writeJson(res, 409, {
+            ok: false,
+            error: {
+              code: "project-switched",
+              message: "当前打开的项目已切换，本次操作已取消，请在新项目确认后重试。",
+            },
+          });
+        }
+        return true;
+      }
+      writeJson(res, 200, await activeTasks.redownloadTask(taskId));
       return true;
     }
     if (action === "recheck-remote") {
-      writeJson(res, 200, await session.tasks.recheckRemoteTask(taskId));
+      const activeTasks = session.tasks;
+      if (!(await readEmptyJsonObjectBody(req, res, "/api/tasks/:id/recheck-remote"))) return true;
+      if (session.tasks !== activeTasks) {
+        if (session.tasks === null) {
+          writeJson(res, 200, notOpenError());
+        } else {
+          writeJson(res, 409, {
+            ok: false,
+            error: {
+              code: "project-switched",
+              message: "当前打开的项目已切换，本次操作已取消，请在新项目确认后重试。",
+            },
+          });
+        }
+        return true;
+      }
+      writeJson(res, 200, await activeTasks.recheckRemoteTask(taskId));
       return true;
     }
     if (action === "retry-failed") {
@@ -2163,7 +2196,23 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeInvalidInput(res, "任务 id 的 URL 编码无法解码。");
       return true;
     }
-    writeJson(res, 200, await session.tasks.cancelTask(taskId));
+    const activeTasks = session.tasks;
+    if (!(await readEmptyJsonObjectBody(req, res, "/api/tasks/:id/cancel"))) return true;
+    if (session.tasks !== activeTasks) {
+      if (session.tasks === null) {
+        writeJson(res, 200, notOpenError());
+      } else {
+        writeJson(res, 409, {
+          ok: false,
+          error: {
+            code: "project-switched",
+            message: "当前打开的项目已切换，本次操作已取消，请在新项目确认后重试。",
+          },
+        });
+      }
+      return true;
+    }
+    writeJson(res, 200, await activeTasks.cancelTask(taskId));
     return true;
   }
 
@@ -2213,35 +2262,37 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeReadonlyBlocked(res);
       return true;
     }
-    const read = await readParsedJsonBody(req, res, false, MAX_IMAGE_UPLOAD_BODY_BYTES);
-    if (!read.ok) return true;
-    const schema = z
-      .object({
-        kind: z.enum(SETTING_KINDS),
-        stableId: z.string().min(1).max(160).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "字段包含非法控制字符"),
-        sourceRelativePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
-        bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
-        fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
-        note: z.string().max(240).optional(),
-      })
-      .strict();
-    const parsed = schema.safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, "设为定妆入参不合法。");
-      return true;
-    }
-    const result = await adoptReferenceAsSetting(source.snapshot.projectRoot, parsed.data);
-    if (result.ok && session.dataSource === source && session.tasks === activeTasks) {
-      await session.refreshProject().catch(() => undefined);
-      if (session.dataSource === source && session.tasks === activeTasks) {
-        await activeTasks?.pauseStaleBatchTasks("设定参考图已更新为自带定妆，待发单任务已自动暂停，请复核后再继续。").catch(() => undefined);
+    await withLargeUploadSlot(req, res, async () => {
+      const read = await readParsedJsonBody(req, res, false, MAX_IMAGE_UPLOAD_BODY_BYTES);
+      if (!read.ok) return;
+      const schema = z
+        .object({
+          kind: z.enum(SETTING_KINDS),
+          stableId: z.string().min(1).max(160).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "字段包含非法控制字符"),
+          sourceRelativePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
+          bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
+          fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
+          note: z.string().max(240).optional(),
+        })
+        .strict();
+      const parsed = schema.safeParse(read.body);
+      if (!parsed.success) {
+        writeInvalidInput(res, "设为定妆入参不合法。");
+        return;
       }
-    }
-    writeJson(
-      res,
-      200,
-      result.ok === false ? { ok: false, error: { code: result.code, message: result.message } } : { ok: true, data: result },
-    );
+      const result = await adoptReferenceAsSetting(source.snapshot.projectRoot, parsed.data);
+      if (result.ok && session.dataSource === source && session.tasks === activeTasks) {
+        await session.refreshProject().catch(() => undefined);
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await activeTasks?.pauseStaleBatchTasks("设定参考图已更新为自带定妆，待发单任务已自动暂停，请复核后再继续。").catch(() => undefined);
+        }
+      }
+      writeJson(
+        res,
+        200,
+        result.ok === false ? { ok: false, error: { code: result.code, message: result.message } } : { ok: true, data: result },
+      );
+    });
     return true;
   }
 
@@ -2284,36 +2335,38 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeReadonlyBlocked(res);
       return true;
     }
-    const read = await readParsedJsonBody(req, res, false, MAX_IMAGE_UPLOAD_BODY_BYTES);
-    if (!read.ok) return true;
-    const schema = z
-      .object({
-        sourceFilePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
-        bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
-        fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
-        origin: z.enum(["external", "freeform_gen", "promoted_candidate"]).optional(),
-        allowVideo: z.boolean().optional(),
-        title: z.string().max(200).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标题包含非法控制字符").optional(),
-        sourceNote: z.string().max(2000).refine((v) => !v.includes("\0"), "来源说明包含非法字符").optional(),
-        sourcePlatform: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源平台包含非法控制字符").optional(),
-        sourceModel: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源模型包含非法控制字符").optional(),
-        sourcePrompt: z.string().max(4000).refine((v) => !v.includes("\0"), "来源提示词包含非法字符").optional(),
-        sourceUrl: z.string().max(2000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
-        tags: z.array(z.string().max(60).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标签包含非法控制字符")).max(30).optional(),
-        batchNote: z.string().max(500).refine((v) => !v.includes("\0"), "批次备注包含非法字符").optional(),
-        intent: z.enum(INTENT_ENUM).optional(),
-        characterSubtype: z.enum(SUBTYPE_ENUM).optional(),
-        strength: z.enum(STRENGTH_ENUM).optional(),
-        realisticFaceNotice: z.boolean().optional(),
-      })
-      .strict();
-    const parsed = schema.safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, "导入参考图入参不合法。");
-      return true;
-    }
-    const resObj = await importReferenceAsset(source.snapshot.projectRoot, parsed.data);
-    writeReferenceOutcome(res, resObj);
+    await withLargeUploadSlot(req, res, async () => {
+      const read = await readParsedJsonBody(req, res, false, MAX_IMAGE_UPLOAD_BODY_BYTES);
+      if (!read.ok) return;
+      const schema = z
+        .object({
+          sourceFilePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
+          bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
+          fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
+          origin: z.enum(["external", "freeform_gen", "promoted_candidate"]).optional(),
+          allowVideo: z.boolean().optional(),
+          title: z.string().max(200).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标题包含非法控制字符").optional(),
+          sourceNote: z.string().max(2000).refine((v) => !v.includes("\0"), "来源说明包含非法字符").optional(),
+          sourcePlatform: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源平台包含非法控制字符").optional(),
+          sourceModel: z.string().max(120).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源模型包含非法控制字符").optional(),
+          sourcePrompt: z.string().max(4000).refine((v) => !v.includes("\0"), "来源提示词包含非法字符").optional(),
+          sourceUrl: z.string().max(2000).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "来源网址包含非法控制字符").optional(),
+          tags: z.array(z.string().max(60).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "标签包含非法控制字符")).max(30).optional(),
+          batchNote: z.string().max(500).refine((v) => !v.includes("\0"), "批次备注包含非法字符").optional(),
+          intent: z.enum(INTENT_ENUM).optional(),
+          characterSubtype: z.enum(SUBTYPE_ENUM).optional(),
+          strength: z.enum(STRENGTH_ENUM).optional(),
+          realisticFaceNotice: z.boolean().optional(),
+        })
+        .strict();
+      const parsed = schema.safeParse(read.body);
+      if (!parsed.success) {
+        writeInvalidInput(res, "导入参考图入参不合法。");
+        return;
+      }
+      const resObj = await importReferenceAsset(source.snapshot.projectRoot, parsed.data);
+      writeReferenceOutcome(res, resObj);
+    });
     return true;
   }
 
@@ -2351,7 +2404,7 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     const resObj = await importReferenceDocuments(source.snapshot.projectRoot, parsed.data);
-    if (resObj.ok) {
+    if (resObj.ok && session.dataSource === source) {
       await session.refreshProject().catch(() => undefined);
     }
     writeReferenceOutcome(
@@ -2456,40 +2509,9 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeInvalidInput(res, "参考图 id 不合法。");
       return true;
     }
-    const read = await readParsedJsonBody(
-      req,
-      res,
-      false,
-      action === "meta" ? undefined : MAX_IMAGE_UPLOAD_BODY_BYTES,
-    );
-    if (!read.ok) return true;
-
-    if (action === "crop") {
-      const parsed = z
-        .object({
-          rect: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict(),
-          croppedPngBase64: z.string().max(MAX_BASE64_IMAGE_CHARS).optional(),
-        })
-        .strict()
-        .safeParse(read.body);
-      if (!parsed.success) {
-        writeInvalidInput(res, "裁切参数不合法。");
-        return true;
-      }
-      try {
-        const resObj = await cropReferenceImage(source.snapshot.projectRoot, { referenceId, ...parsed.data });
-        writeReferenceOutcome(res, resObj);
-      } catch (error: unknown) {
-        if (error instanceof CorruptReferencesIndexError) {
-          writeJson(res, 409, { ok: false, error: { code: error.code, message: error.message } });
-          return true;
-        }
-        throw error;
-      }
-      return true;
-    }
-
     if (action === "meta") {
+      const read = await readParsedJsonBody(req, res, false);
+      if (!read.ok) return true;
       const parsed = z
         .object({
           intent: z.enum(INTENT_ENUM).optional(),
@@ -2516,28 +2538,58 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
 
-    const parsed = z
-      .object({
-        sourceFilePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
-        bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
-        fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
-      })
-      .strict()
-      .safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, "单条重连参数不合法。");
-      return true;
-    }
-    try {
-      const resObj = await relinkSingleReference(source.snapshot.projectRoot, { referenceId, ...parsed.data });
-      writeReferenceOutcome(res, resObj, resObj.ok ? resObj.item : undefined);
-    } catch (error: unknown) {
-      if (error instanceof CorruptReferencesIndexError) {
-        writeJson(res, 409, { ok: false, error: { code: error.code, message: error.message } });
-        return true;
+    await withLargeUploadSlot(req, res, async () => {
+      const read = await readParsedJsonBody(req, res, false, MAX_IMAGE_UPLOAD_BODY_BYTES);
+      if (!read.ok) return;
+
+      if (action === "crop") {
+        const parsed = z
+          .object({
+            rect: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict(),
+            croppedPngBase64: z.string().max(MAX_BASE64_IMAGE_CHARS).optional(),
+          })
+          .strict()
+          .safeParse(read.body);
+        if (!parsed.success) {
+          writeInvalidInput(res, "裁切参数不合法。");
+          return;
+        }
+        try {
+          const resObj = await cropReferenceImage(source.snapshot.projectRoot, { referenceId, ...parsed.data });
+          writeReferenceOutcome(res, resObj);
+        } catch (error: unknown) {
+          if (error instanceof CorruptReferencesIndexError) {
+            writeJson(res, 409, { ok: false, error: { code: error.code, message: error.message } });
+            return;
+          }
+          throw error;
+        }
+        return;
       }
-      throw error;
-    }
+
+      const parsed = z
+        .object({
+          sourceFilePath: z.string().min(1).max(600).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "路径包含非法控制字符").optional(),
+          bytesBase64: z.string().min(1).max(MAX_BASE64_IMAGE_CHARS).optional(),
+          fileName: z.string().min(1).max(260).refine((v) => !CONTROL_CHAR_PATTERN.test(v), "文件名包含非法控制字符").optional(),
+        })
+        .strict()
+        .safeParse(read.body);
+      if (!parsed.success) {
+        writeInvalidInput(res, "单条重连参数不合法。");
+        return;
+      }
+      try {
+        const resObj = await relinkSingleReference(source.snapshot.projectRoot, { referenceId, ...parsed.data });
+        writeReferenceOutcome(res, resObj, resObj.ok ? resObj.item : undefined);
+      } catch (error: unknown) {
+        if (error instanceof CorruptReferencesIndexError) {
+          writeJson(res, 409, { ok: false, error: { code: error.code, message: error.message } });
+          return;
+        }
+        throw error;
+      }
+    });
     return true;
   }
 
@@ -2819,7 +2871,9 @@ export async function handleGenerationRoutes(ctx: RouteContext): Promise<boolean
       writeJson(res, status, { ok: false, error: { code: outcome.code, message: outcome.message } });
       return true;
     }
-    await session.refreshProject().catch(() => undefined);
+    if (session.dataSource === source) {
+      await session.refreshProject().catch(() => undefined);
+    }
     writeJson(res, 200, {
       ok: true,
       data: {

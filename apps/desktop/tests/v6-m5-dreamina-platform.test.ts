@@ -176,8 +176,8 @@ if (cmd === "auth" && sub === "login") {
       challenge: {
         deviceCode: "dc_stub_opaque_001",
         userCode: "AVW-8848",
-        verificationUri: "https://jimeng.example.invalid/device",
-        verificationUriComplete: "https://jimeng.example.invalid/device?code=AVW-8848",
+        verificationUri: "https://jimeng.jianying.com/device",
+        verificationUriComplete: "https://jimeng.jianying.com/device?code=AVW-8848",
         expiresInSeconds: 300,
       },
     },

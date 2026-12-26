@@ -127,6 +127,17 @@ export async function getContinuationBatch(projectRoot: string, batchId: string)
   return found === undefined ? null : structuredClone(found);
 }
 
+async function backupCorruptStoreIfNeeded(
+  projectRoot: string,
+  corrupt: boolean,
+  rawBytes: Buffer | undefined,
+): Promise<void> {
+  if (!corrupt || rawBytes === undefined) return;
+  const filePath = batchContinuationsPath(projectRoot);
+  const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
+  await atomicWriteFile(backupPath, rawBytes, { allowedRoot: projectRoot });
+}
+
 export async function upsertContinuationBatch(
   projectRoot: string,
   record: ContinuationBatchRecord,
@@ -140,11 +151,7 @@ export async function upsertContinuationBatch(
     if (options?.createOnly === true && store.batches.some((entry) => entry.batchId === record.batchId)) {
       throw new Error(`续做批次记录已存在（${record.batchId}），禁止覆盖。`);
     }
-    if (corrupt && rawBytes !== undefined) {
-      const filePath = batchContinuationsPath(projectRoot);
-      const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
-      await atomicWriteFile(backupPath, rawBytes, { allowedRoot: projectRoot });
-    }
+    await backupCorruptStoreIfNeeded(projectRoot, corrupt, rawBytes);
     const next = store.batches.filter((entry) => entry.batchId !== record.batchId);
     next.push(structuredClone(record));
     await writeStoreUnsafe(projectRoot, next);
@@ -158,12 +165,13 @@ export async function mutateContinuationBatch(
   updater: (current: ContinuationBatchRecord) => ContinuationBatchRecord,
 ): Promise<ContinuationBatchRecord | null> {
   return withProjectWriteLock(projectRoot, async () => {
-    const { store, readError } = await readStoreUnsafe(projectRoot);
+    const { store, corrupt, rawBytes, readError } = await readStoreUnsafe(projectRoot);
     if (readError !== undefined) {
       throw readError;
     }
     const index = store.batches.findIndex((entry) => entry.batchId === batchId);
     if (index < 0) return null;
+    await backupCorruptStoreIfNeeded(projectRoot, corrupt, rawBytes);
     const updated = updater(structuredClone(store.batches[index]!));
     updated.updatedAt = new Date().toISOString();
     const next = store.batches.slice();

@@ -15,6 +15,7 @@ import { handleSettingsRoutes } from "./routes/settings-routes.js";
 import {
   PROPOSAL_ACTION_PATTERN,
   PROPOSAL_ITEM_PATTERN,
+  readEmptyJsonObjectBody,
   RequestAbortedError,
   STRUCTURE_PREVIEW_PATTERN,
   STRUCTURE_RECEIPT_PATTERN,
@@ -345,6 +346,7 @@ async function handleAuthorizedRequest(
     }
 
     if (pathname === "/api/system/resume") {
+      if (!(await readEmptyJsonObjectBody(req, res, "/api/system/resume"))) return;
       await session.refreshAfterResume?.();
       writeJson(res, 200, { ok: true });
       return;

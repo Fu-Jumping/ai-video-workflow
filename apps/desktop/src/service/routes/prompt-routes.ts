@@ -363,7 +363,9 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await promoteCandidateAsset(projectRoot, parsed.data);
-      await session.refreshProject();
+      if (session.dataSource === source) {
+        await session.refreshProject();
+      }
       writeJson(res, 200, { ok: true, data });
       return true;
     }
@@ -377,7 +379,9 @@ export async function handlePromptRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const data = await acknowledgeRecheck(projectRoot, parsed.data);
-      await session.refreshProject();
+      if (session.dataSource === source) {
+        await session.refreshProject();
+      }
       writeJson(res, 200, { ok: true, data });
       return true;
     }

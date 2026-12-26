@@ -8,6 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { acquireTemporaryRedactedSecret, redactSecrets } from "../log/secret-redactor.js";
@@ -33,6 +34,7 @@ import {
   type GenerationSubmitInput,
 } from "../tasks/platform-types.js";
 import {
+  ALLOWED_DREAMINA_WEB_HOSTS,
   bindDreaminaCanvas,
   CorruptDreaminaBindingsError,
   dreaminaBindingsPath,
@@ -58,6 +60,40 @@ const DEFAULT_MAX_REFERENCE_BYTES = 50 * 1024 * 1024;
 const DEFAULT_MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024;
 const MAX_TRACKED_QUOTES = 2000;
 const MAX_CONSUMED_DRAFTS = 10_000;
+const DREAMINA_LOGIN_URL_CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+
+export function sanitizeDreaminaLoginUrl(raw: string | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 2048 || DREAMINA_LOGIN_URL_CONTROL_CHAR_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || !parsed.hostname) {
+    return undefined;
+  }
+  const bareHost = parsed.hostname.replace(/^\[|\]$/gu, "").toLowerCase().replace(/\.$/u, "");
+  if (bareHost.length === 0 || isIP(bareHost) !== 0) {
+    return undefined;
+  }
+  const labels = bareHost.split(".");
+  if (labels.some((label) => label.length === 0 || label.startsWith("xn--"))) {
+    return undefined;
+  }
+  const allowedHost =
+    ALLOWED_DREAMINA_WEB_HOSTS.has(bareHost) ||
+    bareHost.endsWith(".jianying.com") ||
+    bareHost.endsWith(".capcut.com");
+  if (!allowedHost) {
+    return undefined;
+  }
+  return parsed.href;
+}
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const DREAMINA_RESOURCE_URI_PREFIX = "dreamina-resource://";
 const DEFINITELY_ABSENT_OPERATION_REASONS = new Set([
@@ -2105,10 +2141,15 @@ export function createDreaminaGenerationPlatform(
       const challenge = asRecord(data?.challenge) ?? data;
       const deviceCode = pickString(challenge, ["deviceCode", "device_code"]);
       const userCode = pickString(challenge, ["userCode", "user_code"]);
-      const verificationUriComplete = pickString(challenge, ["verificationUriComplete", "verification_uri_complete"]);
-      const verificationUri = pickString(challenge, ["verificationUri", "verification_uri"]);
+      const rawVerificationUriComplete = pickString(challenge, ["verificationUriComplete", "verification_uri_complete"]);
+      const rawVerificationUri = pickString(challenge, ["verificationUri", "verification_uri"]);
+      const verificationUriComplete = sanitizeDreaminaLoginUrl(rawVerificationUriComplete);
+      const verificationUri = sanitizeDreaminaLoginUrl(rawVerificationUri);
+      const hasRejectedUri =
+        (rawVerificationUriComplete !== undefined && verificationUriComplete === undefined) ||
+        (rawVerificationUri !== undefined && verificationUri === undefined);
       const expiresInSeconds = pickNumber(challenge, ["expiresIn", "expiresInSeconds", "expires_in"]);
-      if (!deviceCode || (!verificationUriComplete && !verificationUri)) {
+      if (!deviceCode || hasRejectedUri || (!verificationUriComplete && !verificationUri)) {
         return {
           ok: false,
           status: "failed",

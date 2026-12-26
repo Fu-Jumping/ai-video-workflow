@@ -32,7 +32,14 @@ import { buildStaticPreview } from "../project/static-preview.js";
 import { validateFfmpegExecutablePathSyntax } from "../export/ffmpeg-runner.js";
 import { runExportPreflight } from "../export/preflight.js";
 import { exportInputSchema } from "../tasks/export.js";
-import { readParsedJsonBody, writeInvalidInput, writeJson, writeReadonlyBlocked, type RouteContext } from "./types.js";
+import {
+  readParsedJsonBody,
+  withLargeUploadSlot,
+  writeInvalidInput,
+  writeJson,
+  writeReadonlyBlocked,
+  type RouteContext,
+} from "./types.js";
 import {
   PUBLISH_PLATFORM_IDS,
   evaluatePlatformMetrics,
@@ -587,29 +594,31 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
       writeReadonlyBlocked(res);
       return true;
     }
-    const read = await readParsedJsonBody(req, res, false, AUDIO_IMPORT_MAX_BODY_BYTES);
-    if (!read.ok) return true;
-    const parsed = audioImportRequestSchema.safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, `导入音频入参不合规：${parsed.error.issues.map((i) => i.message).join("；")}`);
-      return true;
-    }
-    const configuredFfmpeg = session.settings.externalFfmpegPath();
-    const imported = await importProjectAudioAsset(
-      source.snapshot.projectRoot,
-      {
-        ...(parsed.data.sourcePath === undefined ? {} : { sourcePath: parsed.data.sourcePath }),
-        ...(parsed.data.fileName === undefined ? {} : { fileName: parsed.data.fileName }),
-        ...(parsed.data.contentBase64 === undefined ? {} : { contentBase64: parsed.data.contentBase64 }),
-        ...(configuredFfmpeg === null ? {} : { ffmpegPath: configuredFfmpeg }),
-      },
-      { writeMode: session.writeMode },
-    );
-    if (!imported.ok) {
-      writeJson(res, audioLibraryHttpStatus(imported.error.code), imported);
-      return true;
-    }
-    writeJson(res, 200, imported);
+    await withLargeUploadSlot(req, res, async () => {
+      const read = await readParsedJsonBody(req, res, false, AUDIO_IMPORT_MAX_BODY_BYTES);
+      if (!read.ok) return;
+      const parsed = audioImportRequestSchema.safeParse(read.body);
+      if (!parsed.success) {
+        writeInvalidInput(res, `导入音频入参不合规：${parsed.error.issues.map((i) => i.message).join("；")}`);
+        return;
+      }
+      const configuredFfmpeg = session.settings.externalFfmpegPath();
+      const imported = await importProjectAudioAsset(
+        source.snapshot.projectRoot,
+        {
+          ...(parsed.data.sourcePath === undefined ? {} : { sourcePath: parsed.data.sourcePath }),
+          ...(parsed.data.fileName === undefined ? {} : { fileName: parsed.data.fileName }),
+          ...(parsed.data.contentBase64 === undefined ? {} : { contentBase64: parsed.data.contentBase64 }),
+          ...(configuredFfmpeg === null ? {} : { ffmpegPath: configuredFfmpeg }),
+        },
+        { writeMode: session.writeMode },
+      );
+      if (!imported.ok) {
+        writeJson(res, audioLibraryHttpStatus(imported.error.code), imported);
+        return;
+      }
+      writeJson(res, 200, imported);
+    });
     return true;
   }
 
@@ -1005,41 +1014,43 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
   }
 
   if (pathname === "/api/publish/cover/crop") {
-    const read = await readParsedJsonBody(req, res, false, 18 * 1024 * 1024);
-    if (!read.ok) return true;
-    const parsed = coverCropRequestSchema.safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, `封面裁切参数不合规：${parsed.error.issues.map((i) => i.message).join("；")}`);
-      return true;
-    }
-    const source = session.dataSource;
-    if (source === null) {
-      writeJson(res, 200, notOpenError());
-      return true;
-    }
-    if (session.writeMode === "readonly") {
-      writeReadonlyBlocked(res);
-      return true;
-    }
-    try {
-      const result = await exportCroppedCover({
-        projectRoot: source.snapshot.projectRoot,
-        sourceRelPath: parsed.data.sourceRelPath,
-        ratio: parsed.data.ratio,
-        crop: parsed.data.crop,
-        ...(parsed.data.croppedPngBase64 !== undefined ? { croppedPngBase64: parsed.data.croppedPngBase64 } : {}),
-      });
-      writeJson(res, 200, { ok: true, data: result });
-    } catch (error: unknown) {
-      if (error instanceof CoverCropError) {
-        writeJson(res, 200, { ok: false, error: { code: error.code, message: error.message } });
-      } else {
-        writeJson(res, 200, {
-          ok: false,
-          error: { code: "cover-crop-failed", message: error instanceof Error ? error.message : "封面裁切导出失败。" },
-        });
+    await withLargeUploadSlot(req, res, async () => {
+      const read = await readParsedJsonBody(req, res, false, 18 * 1024 * 1024);
+      if (!read.ok) return;
+      const parsed = coverCropRequestSchema.safeParse(read.body);
+      if (!parsed.success) {
+        writeInvalidInput(res, `封面裁切参数不合规：${parsed.error.issues.map((i) => i.message).join("；")}`);
+        return;
       }
-    }
+      const source = session.dataSource;
+      if (source === null) {
+        writeJson(res, 200, notOpenError());
+        return;
+      }
+      if (session.writeMode === "readonly") {
+        writeReadonlyBlocked(res);
+        return;
+      }
+      try {
+        const result = await exportCroppedCover({
+          projectRoot: source.snapshot.projectRoot,
+          sourceRelPath: parsed.data.sourceRelPath,
+          ratio: parsed.data.ratio,
+          crop: parsed.data.crop,
+          ...(parsed.data.croppedPngBase64 !== undefined ? { croppedPngBase64: parsed.data.croppedPngBase64 } : {}),
+        });
+        writeJson(res, 200, { ok: true, data: result });
+      } catch (error: unknown) {
+        if (error instanceof CoverCropError) {
+          writeJson(res, 200, { ok: false, error: { code: error.code, message: error.message } });
+        } else {
+          writeJson(res, 200, {
+            ok: false,
+            error: { code: "cover-crop-failed", message: error instanceof Error ? error.message : "封面裁切导出失败。" },
+          });
+        }
+      }
+    });
     return true;
   }
 
@@ -1055,140 +1066,142 @@ export async function handleDeliveryRoutes(ctx: RouteContext): Promise<boolean> 
   }
 
   if (pathname === "/api/publish/cover/upload") {
-    const read = await readParsedJsonBody(req, res, false, 22 * 1024 * 1024);
-    if (!read.ok) return true;
-    const parsed = z
-      .object({
-        sourceFilePath: z.string().min(1).max(600).optional(),
-        bytesBase64: z.string().min(1).max(20_000_000).optional(),
-        fileName: z.string().min(1).max(200).optional(),
-      })
-      .strict()
-      .refine((v) => Boolean(v.sourceFilePath) || Boolean(v.bytesBase64), {
-        message: "必须提供本地文件路径或图片内容。",
-      })
-      .safeParse(read.body);
-    if (!parsed.success) {
-      writeInvalidInput(res, "本地封面上传参数不合法。");
-      return true;
-    }
-    const source = session.dataSource;
-    if (source === null) {
-      writeJson(res, 200, notOpenError());
-      return true;
-    }
-    if (session.writeMode === "readonly") {
-      writeReadonlyBlocked(res);
-      return true;
-    }
-    const projectRoot = source.snapshot.projectRoot;
-    const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
-    if (parsed.data.fileName !== undefined && CONTROL_CHAR_PATTERN.test(parsed.data.fileName)) {
-      writeInvalidInput(res, "本地封面上传参数不合法。");
-      return true;
-    }
-    let rawBytes: Buffer;
-    let originalName = parsed.data.fileName ?? "cover.png";
-    if (parsed.data.sourceFilePath) {
-      const rawSourcePath = parsed.data.sourceFilePath.trim();
-      if (
-        !rawSourcePath
-        || CONTROL_CHAR_PATTERN.test(rawSourcePath)
-        || UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(rawSourcePath)
-      ) {
-        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
-        return true;
+    await withLargeUploadSlot(req, res, async () => {
+      const read = await readParsedJsonBody(req, res, false, 22 * 1024 * 1024);
+      if (!read.ok) return;
+      const parsed = z
+        .object({
+          sourceFilePath: z.string().min(1).max(600).optional(),
+          bytesBase64: z.string().min(1).max(20_000_000).optional(),
+          fileName: z.string().min(1).max(200).optional(),
+        })
+        .strict()
+        .refine((v) => Boolean(v.sourceFilePath) || Boolean(v.bytesBase64), {
+          message: "必须提供本地文件路径或图片内容。",
+        })
+        .safeParse(read.body);
+      if (!parsed.success) {
+        writeInvalidInput(res, "本地封面上传参数不合法。");
+        return;
       }
-      const candidatePath = path.resolve(rawSourcePath);
-      if (UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(candidatePath)) {
-        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
-        return true;
+      const source = session.dataSource;
+      if (source === null) {
+        writeJson(res, 200, notOpenError());
+        return;
       }
-      const candidateLstat = await lstat(candidatePath).catch(() => null);
-      if (!candidateLstat || candidateLstat.isSymbolicLink() || !candidateLstat.isFile()) {
-        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
-        return true;
+      if (session.writeMode === "readonly") {
+        writeReadonlyBlocked(res);
+        return;
       }
-      const realProjectRoot = await realpath(path.resolve(projectRoot)).catch(() => path.resolve(projectRoot));
-      const realAvwRoot = await realpath(path.join(realProjectRoot, ".cranefilm")).catch(() => path.join(realProjectRoot, ".cranefilm"));
-      const realGitRoot = await realpath(path.join(realProjectRoot, ".git")).catch(() => path.join(realProjectRoot, ".git"));
-      const resolvedReal = await realpath(candidatePath).catch(() => null);
-      if (resolvedReal && UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(resolvedReal)) {
-        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
-        return true;
+      const projectRoot = source.snapshot.projectRoot;
+      const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+      if (parsed.data.fileName !== undefined && CONTROL_CHAR_PATTERN.test(parsed.data.fileName)) {
+        writeInvalidInput(res, "本地封面上传参数不合法。");
+        return;
       }
-      const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-      const isInsideOrSame = (parent: string, child: string) => {
-        const rel = path.relative(norm(parent), norm(child));
-        return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-      };
-      const hasHiddenSegmentInProject =
-        resolvedReal !== null &&
-        isInsideOrSame(realProjectRoot, resolvedReal) &&
-        path.relative(norm(realProjectRoot), norm(resolvedReal))
-          .split(path.sep)
-          .some((seg) => seg.startsWith("."));
-      if (
-        !resolvedReal ||
-        isInsideOrSame(realAvwRoot, resolvedReal) ||
-        isInsideOrSame(realGitRoot, resolvedReal) ||
-        hasHiddenSegmentInProject ||
-        path.basename(resolvedReal).startsWith(".")
-      ) {
-        writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
-        return true;
+      let rawBytes: Buffer;
+      let originalName = parsed.data.fileName ?? "cover.png";
+      if (parsed.data.sourceFilePath) {
+        const rawSourcePath = parsed.data.sourceFilePath.trim();
+        if (
+          !rawSourcePath
+          || CONTROL_CHAR_PATTERN.test(rawSourcePath)
+          || UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(rawSourcePath)
+        ) {
+          writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+          return;
+        }
+        const candidatePath = path.resolve(rawSourcePath);
+        if (UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(candidatePath)) {
+          writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+          return;
+        }
+        const candidateLstat = await lstat(candidatePath).catch(() => null);
+        if (!candidateLstat || candidateLstat.isSymbolicLink() || !candidateLstat.isFile()) {
+          writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+          return;
+        }
+        const realProjectRoot = await realpath(path.resolve(projectRoot)).catch(() => path.resolve(projectRoot));
+        const realAvwRoot = await realpath(path.join(realProjectRoot, ".cranefilm")).catch(() => path.join(realProjectRoot, ".cranefilm"));
+        const realGitRoot = await realpath(path.join(realProjectRoot, ".git")).catch(() => path.join(realProjectRoot, ".git"));
+        const resolvedReal = await realpath(candidatePath).catch(() => null);
+        if (resolvedReal && UNC_OR_DEVICE_PATH_PREFIX_PATTERN.test(resolvedReal)) {
+          writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+          return;
+        }
+        const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+        const isInsideOrSame = (parent: string, child: string) => {
+          const rel = path.relative(norm(parent), norm(child));
+          return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+        };
+        const hasHiddenSegmentInProject =
+          resolvedReal !== null &&
+          isInsideOrSame(realProjectRoot, resolvedReal) &&
+          path.relative(norm(realProjectRoot), norm(resolvedReal))
+            .split(path.sep)
+            .some((seg) => seg.startsWith("."));
+        if (
+          !resolvedReal ||
+          isInsideOrSame(realAvwRoot, resolvedReal) ||
+          isInsideOrSame(realGitRoot, resolvedReal) ||
+          hasHiddenSegmentInProject ||
+          path.basename(resolvedReal).startsWith(".")
+        ) {
+          writeInvalidInput(res, "所选本地封面路径无效或位于受保护目录内。");
+          return;
+        }
+        const st = await stat(resolvedReal).catch(() => null);
+        if (!st || !st.isFile() || st.size <= 0 || st.size > 16 * 1024 * 1024) {
+          writeInvalidInput(res, "所选封面文件不存在、不是常规文件或超过 16MB 限制。");
+          return;
+        }
+        rawBytes = await readFile(resolvedReal);
+        originalName = path.basename(resolvedReal);
+      } else {
+        rawBytes = Buffer.from(parsed.data.bytesBase64!, "base64");
+        if (rawBytes.length <= 0 || rawBytes.length > 16 * 1024 * 1024) {
+          writeInvalidInput(res, "本地封面文件大小超过 16MB 限制或内容为空。");
+          return;
+        }
       }
-      const st = await stat(resolvedReal).catch(() => null);
-      if (!st || !st.isFile() || st.size <= 0 || st.size > 16 * 1024 * 1024) {
-        writeInvalidInput(res, "所选封面文件不存在、不是常规文件或超过 16MB 限制。");
-        return true;
+      const dims = parseImageDimensions(rawBytes);
+      if (dims.format === "unknown" || dims.width <= 0 || dims.height <= 0) {
+        writeJson(res, 200, {
+          ok: false,
+          error: { code: "cover-crop-invalid-image", message: "仅支持未损坏的 PNG、JPEG 或 WebP 图片作为封面。" },
+        });
+        return;
       }
-      rawBytes = await readFile(resolvedReal);
-      originalName = path.basename(resolvedReal);
-    } else {
-      rawBytes = Buffer.from(parsed.data.bytesBase64!, "base64");
-      if (rawBytes.length <= 0 || rawBytes.length > 16 * 1024 * 1024) {
-        writeInvalidInput(res, "本地封面文件大小超过 16MB 限制或内容为空。");
-        return true;
+      const coverFormat = dims.format;
+      const ext = coverFormat === "jpeg" ? ".jpg" : coverFormat === "webp" ? ".webp" : ".png";
+      const safeStem = path.basename(originalName, path.extname(originalName))
+        .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]+/gu, "_")
+        .replace(/^_+|_+$/gu, "")
+        .slice(0, 40) || "cover";
+      const outFileName = `master-${safeStem}-${Date.now().toString(36)}${ext}`;
+      const coverRelDir = path.posix.join(PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME);
+      const coverAbsDir = path.join(projectRoot, PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME);
+      const coverDirCheck = await verifyNoSymlinkInsideRoot(projectRoot, coverAbsDir, { allowMissing: true, expect: "dir" });
+      if (!coverDirCheck.ok) {
+        writeInvalidInput(res, "发布封面目录包含符号链接或越界，已拒绝写入。");
+        return;
       }
-    }
-    const dims = parseImageDimensions(rawBytes);
-    if (dims.format === "unknown" || dims.width <= 0 || dims.height <= 0) {
+      const masterCoverRelPath = path.posix.join(coverRelDir, outFileName);
+      await withProjectWriteLock(projectRoot, async () => {
+        await atomicWriteFile(path.join(coverAbsDir, outFileName), rawBytes, {
+          allowedRoot: projectRoot,
+          mediaKind: coverFormat,
+        });
+      });
       writeJson(res, 200, {
-        ok: false,
-        error: { code: "cover-crop-invalid-image", message: "仅支持未损坏的 PNG、JPEG 或 WebP 图片作为封面。" },
+        ok: true,
+        data: {
+          masterCoverRelPath,
+          width: dims.width,
+          height: dims.height,
+          format: dims.format,
+        },
       });
-      return true;
-    }
-    const coverFormat = dims.format;
-    const ext = coverFormat === "jpeg" ? ".jpg" : coverFormat === "webp" ? ".webp" : ".png";
-    const safeStem = path.basename(originalName, path.extname(originalName))
-      .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]+/gu, "_")
-      .replace(/^_+|_+$/gu, "")
-      .slice(0, 40) || "cover";
-    const outFileName = `master-${safeStem}-${Date.now().toString(36)}${ext}`;
-    const coverRelDir = path.posix.join(PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME);
-    const coverAbsDir = path.join(projectRoot, PUBLISH_DIR_NAME, COVER_ASSETS_DIR_NAME);
-    const coverDirCheck = await verifyNoSymlinkInsideRoot(projectRoot, coverAbsDir, { allowMissing: true, expect: "dir" });
-    if (!coverDirCheck.ok) {
-      writeInvalidInput(res, "发布封面目录包含符号链接或越界，已拒绝写入。");
-      return true;
-    }
-    const masterCoverRelPath = path.posix.join(coverRelDir, outFileName);
-    await withProjectWriteLock(projectRoot, async () => {
-      await atomicWriteFile(path.join(coverAbsDir, outFileName), rawBytes, {
-        allowedRoot: projectRoot,
-        mediaKind: coverFormat,
-      });
-    });
-    writeJson(res, 200, {
-      ok: true,
-      data: {
-        masterCoverRelPath,
-        width: dims.width,
-        height: dims.height,
-        format: dims.format,
-      },
     });
     return true;
   }

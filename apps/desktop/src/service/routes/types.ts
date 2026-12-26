@@ -60,6 +60,10 @@ function discardOversizedRequestBody(req: IncomingMessage): void {
   // Windows 下在客户端仍在写入大请求体时立即 destroy() 或发 connection: close 会触发 TCP RST，
   // 导致 fetch 收到 ECONNRESET 而读不到 413 JSON。改为丢弃式排空（不缓存内存、限额 64MB / 5s）。
   if (req.complete || req.destroyed) return;
+  if (typeof req.on !== "function") {
+    req.resume?.();
+    return;
+  }
   let discarded = 0;
   let closed = false;
   const finishClose = (): void => {
@@ -361,4 +365,38 @@ export async function readEmptyJsonObjectBody(
     return false;
   }
   return true;
+}
+
+export const MAX_CONCURRENT_LARGE_UPLOADS = 2;
+
+let activeLargeUploads = 0;
+
+export function getActiveLargeUploadCount(): number {
+  return activeLargeUploads;
+}
+
+export async function withLargeUploadSlot<T>(
+  req: IncomingMessage,
+  res: ServerResponse,
+  work: () => Promise<T>,
+  maxConcurrent = MAX_CONCURRENT_LARGE_UPLOADS,
+): Promise<{ acquired: true; value: T } | { acquired: false }> {
+  if (activeLargeUploads >= maxConcurrent) {
+    writeJson(res, 429, {
+      ok: false,
+      error: {
+        code: "upload-busy",
+        message: "当前已有多个大文件正在上传处理，请稍后再试。",
+      },
+    });
+    discardOversizedRequestBody(req);
+    return { acquired: false };
+  }
+  activeLargeUploads += 1;
+  try {
+    const value = await work();
+    return { acquired: true, value };
+  } finally {
+    activeLargeUploads = Math.max(0, activeLargeUploads - 1);
+  }
 }
