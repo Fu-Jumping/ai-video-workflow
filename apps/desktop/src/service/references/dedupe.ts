@@ -1,6 +1,14 @@
-// 纯 Node 图片容器校验、尺寸解析、PNG 像素编解码、SHA-256 精确去重与 dHash 相似比对（零原生依赖）。
+// 纯 Node 图片容器校验、尺寸解析、PNG/JPEG/WebP 像素编解码、SHA-256 精确去重与 dHash 相似比对（零原生依赖）。
 import { createHash } from "node:crypto";
-import { deflateSync, inflateSync } from "node:zlib";
+import { deflateSync } from "node:zlib";
+import { decodePngPixels } from "../publish/cover-crop.js";
+import {
+  decodeJpegPixels,
+  decodeWebpPixels,
+  MAX_DECODE_DIMENSION,
+  MAX_DECODE_PIXELS,
+  parseMultiFormatDimensions,
+} from "../publish/image-codecs.js";
 import type { ReferenceItemRecord } from "./types.js";
 
 export type SupportedImageFormat = "png" | "jpeg" | "webp";
@@ -15,8 +23,12 @@ export interface InspectedImage {
   dHash: string;
 }
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const UNSUPPORTED_VALID_JPEG_VARIANT_RE = /渐进式 JPEG|多扫描基线 JPEG/u;
+const UNSUPPORTED_VALID_WEBP_VARIANT_RE = /动画 WebP/u;
+
 export function detectImageContainer(bytes: Buffer): SupportedImageFormat | null {
-  if (bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+  if (bytes.length >= 24 && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
     return "png";
   }
   if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
@@ -30,185 +42,107 @@ export function detectImageContainer(bytes: Buffer): SupportedImageFormat | null
 
 export function detectVideoContainer(bytes: Buffer): "mp4" | null {
   if (bytes.length >= 12 && bytes.subarray(4, 8).toString("ascii") === "ftyp") {
-    return "mp4";
+    const boxSize = bytes.readUInt32BE(0);
+    if (boxSize === 0 || boxSize === 1 || boxSize >= 12) {
+      return "mp4";
+    }
   }
   return null;
 }
 
-function parsePngDimensions(bytes: Buffer): { width: number; height: number } {
-  if (bytes.length < 24 || bytes.subarray(12, 16).toString("ascii") !== "IHDR") {
-    throw new Error("PNG 文件缺少有效 IHDR 头信息。");
-  }
-  const width = bytes.readUInt32BE(16);
-  const height = bytes.readUInt32BE(20);
-  if (width <= 0 || height <= 0) throw new Error("PNG 图片宽高必须大于 0。");
-  return { width, height };
-}
-
-function parseJpegDimensions(bytes: Buffer): { width: number; height: number } {
-  let offset = 2;
-  while (offset + 4 < bytes.length) {
-    if (bytes[offset] !== 0xff) {
-      offset += 1;
-      continue;
-    }
-    const marker = bytes[offset + 1]!;
-    if (marker === 0xff) {
-      offset += 1;
-      continue;
-    }
-    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
-      offset += 2;
-      continue;
-    }
-    if (marker === 0xd9 || marker === 0xda) break;
-    const segLen = bytes.readUInt16BE(offset + 2);
-    if (segLen < 2 || offset + 2 + segLen > bytes.length) break;
-    // SOF0 / SOF1 / SOF2 / SOF3
-    if (marker >= 0xc0 && marker <= 0xc3 && segLen >= 7) {
-      const height = bytes.readUInt16BE(offset + 5);
-      const width = bytes.readUInt16BE(offset + 7);
-      if (width > 0 && height > 0) return { width, height };
-    }
-    offset += 2 + segLen;
-  }
-  throw new Error("JPEG 文件未能解析出有效尺寸。");
-}
-
-function parseWebpDimensions(bytes: Buffer): { width: number; height: number } {
-  if (bytes.length < 30) throw new Error("WEBP 文件过短。");
-  const chunk = bytes.subarray(12, 16).toString("ascii");
-  if (chunk === "VP8X") {
-    const width = 1 + (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16));
-    const height = 1 + (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16));
-    return { width, height };
-  }
-  if (chunk === "VP8 ") {
-    const width = bytes.readUInt16LE(26) & 0x3fff;
-    const height = bytes.readUInt16LE(28) & 0x3fff;
-    if (width > 0 && height > 0) return { width, height };
-  }
-  if (chunk === "VP8L") {
-    const b0 = bytes[21]!;
-    const b1 = bytes[22]!;
-    const b2 = bytes[23]!;
-    const b3 = bytes[24]!;
-    const width = 1 + (b0 | ((b1 & 0x3f) << 8));
-    const height = 1 + (((b1 & 0xc0) >> 6) | (b2 << 2) | ((b3 & 0x0f) << 10));
-    return { width, height };
-  }
-  throw new Error("WEBP 文件未能解析出有效尺寸。");
-}
-
-function paethPredictor(a: number, b: number, c: number): number {
-  const p = a + b - c;
-  const pa = Math.abs(p - a);
-  const pb = Math.abs(p - b);
-  const pc = Math.abs(p - c);
-  if (pa <= pb && pa <= pc) return a;
-  if (pb <= pc) return b;
-  return c;
-}
-
-/** 解码标准 8-bit 非交错 PNG（Gray/RGB/GA/RGBA）为连续 RGBA 像素缓冲。 */
-export function decodePngToRgba(bytes: Buffer): { width: number; height: number; rgba: Buffer } {
-  if (detectImageContainer(bytes) !== "png") {
-    throw new Error("只能对合法 PNG 进行像素解码。");
+function validatePngChunkStructure(bytes: Buffer): {
+  width: number;
+  height: number;
+  bitDepth: number;
+  colorType: number;
+  compression: number;
+  filter: number;
+  interlace: number;
+} {
+  if (bytes.length < 33 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    throw new Error("PNG 文件结构不完整或签名无效。");
   }
   let offset = 8;
+  let ihdrSeen = false;
+  let iendSeen = false;
+  let idatBytes = 0;
   let width = 0;
   let height = 0;
   let bitDepth = 0;
   let colorType = 0;
+  let compression = 0;
+  let filter = 0;
   let interlace = 0;
-  const idatChunks: Buffer[] = [];
 
-  while (offset + 8 <= bytes.length) {
+  while (offset + 12 <= bytes.length) {
     const length = bytes.readUInt32BE(offset);
-    const type = bytes.subarray(offset + 4, offset + 8).toString("ascii");
+    const type = bytes.toString("ascii", offset + 4, offset + 8);
     const dataStart = offset + 8;
     const dataEnd = dataStart + length;
-    if (dataEnd + 4 > bytes.length) break;
-    const chunkData = bytes.subarray(dataStart, dataEnd);
-    if (type === "IHDR" && chunkData.length >= 13) {
-      width = chunkData.readUInt32BE(0);
-      height = chunkData.readUInt32BE(4);
-      bitDepth = chunkData[8]!;
-      colorType = chunkData[9]!;
-      interlace = chunkData[12]!;
+    if (dataEnd + 4 > bytes.length) {
+      throw new Error("PNG 数据块截断损坏。");
+    }
+    const data = bytes.subarray(dataStart, dataEnd);
+    offset = dataEnd + 4;
+
+    if (type === "IHDR") {
+      if (ihdrSeen) {
+        throw new Error("PNG 包含重复的 IHDR 块。");
+      }
+      if (length !== 13) {
+        throw new Error("PNG IHDR 块长度异常。");
+      }
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8]!;
+      colorType = data[9]!;
+      compression = data[10]!;
+      filter = data[11]!;
+      interlace = data[12]!;
+      ihdrSeen = true;
     } else if (type === "IDAT") {
-      idatChunks.push(chunkData);
+      idatBytes += length;
     } else if (type === "IEND") {
+      iendSeen = true;
       break;
     }
-    offset = dataEnd + 4;
   }
 
-  if (width <= 0 || height <= 0 || bitDepth !== 8 || interlace !== 0 || ![0, 2, 4, 6].includes(colorType)) {
-    throw new Error(`不支持的 PNG 编码格式（bitDepth=${bitDepth}, colorType=${colorType}, interlace=${interlace}）。`);
+  if (!ihdrSeen || !iendSeen || idatBytes <= 0) {
+    throw new Error("PNG 文件缺少完整的 IHDR/IDAT/IEND 数据块。");
   }
-  const MAX_PNG_DIMENSION = 8192;
-  const MAX_PNG_PIXELS = 67_108_864;
-  if (width > MAX_PNG_DIMENSION || height > MAX_PNG_DIMENSION || width * height > MAX_PNG_PIXELS) {
+  if (
+    width <= 0
+    || height <= 0
+    || width > MAX_DECODE_DIMENSION
+    || height > MAX_DECODE_DIMENSION
+    || width * height > MAX_DECODE_PIXELS
+  ) {
     throw new Error(`PNG 尺寸超出安全解码上限（${width}x${height}）。`);
   }
+  return { width, height, bitDepth, colorType, compression, filter, interlace };
+}
 
-  const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 4 ? 2 : 4;
-  const stride = width * channels;
-  const expectedLen = height * (1 + stride);
-  const inflated = inflateSync(Buffer.concat(idatChunks), { maxOutputLength: expectedLen });
-  if (inflated.length < expectedLen) {
-    throw new Error("PNG IDAT 解压数据长度不足。");
+/** 解码标准 8-bit 非交错 PNG（Gray/RGB/Palette+tRNS/GA/RGBA）为连续 RGBA 像素缓冲。 */
+export function decodePngToRgba(bytes: Buffer): { width: number; height: number; rgba: Buffer } {
+  if (detectImageContainer(bytes) !== "png") {
+    throw new Error("只能对合法 PNG 进行像素解码。");
   }
-
-  const recon = Buffer.alloc(height * stride);
-  for (let y = 0; y < height; y += 1) {
-    const filterType = inflated[y * (1 + stride)]!;
-    const srcRowOffset = y * (1 + stride) + 1;
-    const dstRowOffset = y * stride;
-    for (let x = 0; x < stride; x += 1) {
-      const rawByte = inflated[srcRowOffset + x]!;
-      const left = x >= channels ? recon[dstRowOffset + x - channels]! : 0;
-      const up = y > 0 ? recon[(y - 1) * stride + x]! : 0;
-      const upLeft = y > 0 && x >= channels ? recon[(y - 1) * stride + x - channels]! : 0;
-      let val = rawByte;
-      if (filterType === 1) val = (rawByte + left) & 0xff;
-      else if (filterType === 2) val = (rawByte + up) & 0xff;
-      else if (filterType === 3) val = (rawByte + ((left + up) >> 1)) & 0xff;
-      else if (filterType === 4) val = (rawByte + paethPredictor(left, up, upLeft)) & 0xff;
-      recon[dstRowOffset + x] = val;
-    }
+  const decoded = decodePngPixels(bytes);
+  if (decoded.channels === 4) {
+    return { width: decoded.width, height: decoded.height, rgba: decoded.pixels };
   }
-
-  const rgba = Buffer.alloc(width * height * 4);
-  for (let i = 0; i < width * height; i += 1) {
-    const src = i * channels;
+  const pixelCount = decoded.width * decoded.height;
+  const rgba = Buffer.alloc(pixelCount * 4);
+  for (let i = 0; i < pixelCount; i += 1) {
+    const src = i * 3;
     const dst = i * 4;
-    if (channels === 1) {
-      const g = recon[src]!;
-      rgba[dst] = g;
-      rgba[dst + 1] = g;
-      rgba[dst + 2] = g;
-      rgba[dst + 3] = 255;
-    } else if (channels === 2) {
-      const g = recon[src]!;
-      rgba[dst] = g;
-      rgba[dst + 1] = g;
-      rgba[dst + 2] = g;
-      rgba[dst + 3] = recon[src + 1]!;
-    } else if (channels === 3) {
-      rgba[dst] = recon[src]!;
-      rgba[dst + 1] = recon[src + 1]!;
-      rgba[dst + 2] = recon[src + 2]!;
-      rgba[dst + 3] = 255;
-    } else {
-      rgba[dst] = recon[src]!;
-      rgba[dst + 1] = recon[src + 1]!;
-      rgba[dst + 2] = recon[src + 2]!;
-      rgba[dst + 3] = recon[src + 3]!;
-    }
+    rgba[dst] = decoded.pixels[src]!;
+    rgba[dst + 1] = decoded.pixels[src + 1]!;
+    rgba[dst + 2] = decoded.pixels[src + 2]!;
+    rgba[dst + 3] = 255;
   }
-  return { width, height, rgba };
+  return { width: decoded.width, height: decoded.height, rgba };
 }
 
 const CRC_TABLE = (() => {
@@ -242,7 +176,7 @@ function makeChunk(type: string, data: Buffer): Buffer {
 
 /** 编码标准 8-bit RGBA 像素为合法 PNG（用于非破坏局部裁切产物）。 */
 export function encodeRgbaToPng(rgba: Buffer, width: number, height: number): Buffer {
-  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const signature = PNG_SIGNATURE;
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -258,8 +192,8 @@ export function encodeRgbaToPng(rgba: Buffer, width: number, height: number): Bu
   return Buffer.concat([signature, makeChunk("IHDR", ihdr), makeChunk("IDAT", deflateSync(raw)), makeChunk("IEND", Buffer.alloc(0))]);
 }
 
-/** 从 RGBA 像素计算 64-bit dHash（9x8 灰度水平梯度）。 */
-export function computeRgbaDHash(rgba: Buffer, width: number, height: number): string {
+/** 从 RGB/RGBA 像素计算 64-bit dHash（9x8 灰度水平梯度）。 */
+export function computePixelDHash(pixels: Buffer, width: number, height: number, channels: 3 | 4): string {
   const gridW = 9;
   const gridH = 8;
   const luma: number[] = [];
@@ -267,8 +201,8 @@ export function computeRgbaDHash(rgba: Buffer, width: number, height: number): s
     const sy = Math.min(height - 1, Math.floor((gy * height) / gridH));
     for (let gx = 0; gx < gridW; gx += 1) {
       const sx = Math.min(width - 1, Math.floor((gx * width) / gridW));
-      const idx = (sy * width + sx) * 4;
-      const lum = Math.round(0.299 * rgba[idx]! + 0.587 * rgba[idx + 1]! + 0.114 * rgba[idx + 2]!);
+      const idx = (sy * width + sx) * channels;
+      const lum = Math.round(0.299 * pixels[idx]! + 0.587 * pixels[idx + 1]! + 0.114 * pixels[idx + 2]!);
       luma.push(lum);
     }
   }
@@ -287,7 +221,12 @@ export function computeRgbaDHash(rgba: Buffer, width: number, height: number): s
   return hex;
 }
 
-/** 非 PNG（JPEG/WEBP）无原生像素解码时退化为稳定内容采样哈希（依然 16 hex 位，供相似度比对结构一致）。 */
+/** 从 RGBA 像素计算 64-bit dHash（9x8 灰度水平梯度）。 */
+export function computeRgbaDHash(rgba: Buffer, width: number, height: number): string {
+  return computePixelDHash(rgba, width, height, 4);
+}
+
+/** 仅对合法但纯节点暂不解码的特殊变体（16 位/隔行 PNG、渐进式 JPEG、动画 WebP）退化为稳定内容哈希。 */
 function fallbackStructuralDHash(bytes: Buffer): string {
   const digest = createHash("sha256").update(bytes).digest();
   return digest.subarray(0, 8).toString("hex");
@@ -299,23 +238,82 @@ export function inspectImageBuffer(bytes: Buffer): InspectedImage {
     throw new Error("参考图必须是有效的 PNG、JPEG 或 WEBP 图片文件。");
   }
   const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const dims = parseMultiFormatDimensions(bytes);
+  if (
+    dims.format !== format
+    || dims.width <= 0
+    || dims.height <= 0
+    || dims.width > MAX_DECODE_DIMENSION
+    || dims.height > MAX_DECODE_DIMENSION
+    || dims.width * dims.height > MAX_DECODE_PIXELS
+  ) {
+    throw new Error(`图片文件未能解析出有效尺寸或尺寸超出安全上限（${format}）。`);
+  }
+
   if (format === "png") {
-    const { width, height } = parsePngDimensions(bytes);
-    let dHash: string;
-    try {
-      const decoded = decodePngToRgba(bytes);
-      dHash = computeRgbaDHash(decoded.rgba, decoded.width, decoded.height);
-    } catch {
-      dHash = fallbackStructuralDHash(bytes);
+    const info = validatePngChunkStructure(bytes);
+    if (info.compression !== 0 || info.filter !== 0 || ![0, 2, 3, 4, 6].includes(info.colorType)) {
+      throw new Error(`不支持或损坏的 PNG 编码参数（colorType=${info.colorType}）。`);
     }
-    return { format, mime: "image/png", width, height, bytes: bytes.length, sha256, dHash };
+    if (info.bitDepth === 8 && info.interlace === 0) {
+      // 标准 8 位非隔行 PNG 严格解码像素，绝不吞掉损坏/截断异常。
+      const decoded = decodePngPixels(bytes);
+      const dHash = computePixelDHash(decoded.pixels, decoded.width, decoded.height, decoded.channels);
+      return { format, mime: "image/png", width: decoded.width, height: decoded.height, bytes: bytes.length, sha256, dHash };
+    }
+    // 16 位或隔行 PNG 在通过完整块结构校验后退化为结构哈希，仍可在裁切阶段走浏览器画布提供 PNG 像素。
+    return {
+      format,
+      mime: "image/png",
+      width: info.width,
+      height: info.height,
+      bytes: bytes.length,
+      sha256,
+      dHash: fallbackStructuralDHash(bytes),
+    };
   }
+
   if (format === "jpeg") {
-    const { width, height } = parseJpegDimensions(bytes);
-    return { format, mime: "image/jpeg", width, height, bytes: bytes.length, sha256, dHash: fallbackStructuralDHash(bytes) };
+    try {
+      const decoded = decodeJpegPixels(bytes);
+      const dHash = computePixelDHash(decoded.pixels, decoded.width, decoded.height, decoded.channels);
+      return { format, mime: "image/jpeg", width: decoded.width, height: decoded.height, bytes: bytes.length, sha256, dHash };
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (UNSUPPORTED_VALID_JPEG_VARIANT_RE.test(msg)) {
+        return {
+          format,
+          mime: "image/jpeg",
+          width: dims.width,
+          height: dims.height,
+          bytes: bytes.length,
+          sha256,
+          dHash: fallbackStructuralDHash(bytes),
+        };
+      }
+      throw error;
+    }
   }
-  const { width, height } = parseWebpDimensions(bytes);
-  return { format, mime: "image/webp", width, height, bytes: bytes.length, sha256, dHash: fallbackStructuralDHash(bytes) };
+
+  try {
+    const decoded = decodeWebpPixels(bytes);
+    const dHash = computePixelDHash(decoded.pixels, decoded.width, decoded.height, decoded.channels);
+    return { format, mime: "image/webp", width: decoded.width, height: decoded.height, bytes: bytes.length, sha256, dHash };
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (UNSUPPORTED_VALID_WEBP_VARIANT_RE.test(msg)) {
+      return {
+        format,
+        mime: "image/webp",
+        width: dims.width,
+        height: dims.height,
+        bytes: bytes.length,
+        sha256,
+        dHash: fallbackStructuralDHash(bytes),
+      };
+    }
+    throw error;
+  }
 }
 
 export function dHashHammingDistance(a: string, b: string): number {

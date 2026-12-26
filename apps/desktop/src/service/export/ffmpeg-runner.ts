@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -50,6 +50,96 @@ function defaultBundledSearchRoots(): string[] {
   return roots;
 }
 
+const FFMPEG_PATH_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
+const FFMPEG_UNC_OR_DEVICE_PATH_RE = /^(?:\\\\|\/\/)/u;
+const FFMPEG_FORBIDDEN_SCRIPT_EXTS = new Set([
+  ".cmd",
+  ".bat",
+  ".ps1",
+  ".vbs",
+  ".vbe",
+  ".wsf",
+  ".wsh",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".py",
+  ".rb",
+  ".pl",
+  ".com",
+  ".scr",
+  ".hta",
+  ".msi",
+]);
+const ALLOWED_FFMPEG_BASENAMES = new Set(["ffmpeg", "ffmpeg.exe", "ffprobe", "ffprobe.exe"]);
+
+export interface FfmpegPathValidationResult {
+  ok: boolean;
+  message?: string;
+}
+
+/** 校验 FFmpeg/FFprobe 可执行文件路径语法与 basename 白名单（阻断控制字符、UNC/设备路径、脚本包装与任意二进制）。 */
+export function validateFfmpegExecutablePathSyntax(rawPath: string): FfmpegPathValidationResult {
+  const trimmed = rawPath.trim();
+  if (trimmed.length === 0 || trimmed.length > 500 || FFMPEG_PATH_CONTROL_CHAR_RE.test(trimmed)) {
+    return {
+      ok: false,
+      message: "外部 FFmpeg 路径包含非法控制字符或超过长度上限，请重新选择有效的 ffmpeg 可执行文件。",
+    };
+  }
+  if (FFMPEG_UNC_OR_DEVICE_PATH_RE.test(trimmed)) {
+    return {
+      ok: false,
+      message: "出于安全限制，FFmpeg 路径不支持网络共享路径（UNC）或设备路径，请指认本地 ffmpeg 可执行文件。",
+    };
+  }
+  const baseName = path.basename(trimmed).toLowerCase();
+  const ext = path.extname(baseName).toLowerCase();
+  if (FFMPEG_FORBIDDEN_SCRIPT_EXTS.has(ext)) {
+    return {
+      ok: false,
+      message: "出于安全限制，FFmpeg 路径不支持脚本包装文件，请指认真实的 ffmpeg 可执行文件。",
+    };
+  }
+  if (!ALLOWED_FFMPEG_BASENAMES.has(baseName)) {
+    return {
+      ok: false,
+      message: "出于安全限制，仅允许执行名为 ffmpeg 或 ffprobe 的本地可执行文件。",
+    };
+  }
+  return { ok: true };
+}
+
+function validateFfmpegExecutableOnDisk(candidate: string): FfmpegPathValidationResult {
+  const syntax = validateFfmpegExecutablePathSyntax(candidate);
+  if (!syntax.ok) return syntax;
+  const trimmed = candidate.trim();
+  if (!isExistingFile(trimmed)) {
+    return {
+      ok: false,
+      message: "找不到所选的 FFmpeg 可执行文件，请检查路径是否存在。",
+    };
+  }
+  try {
+    const realBaseName = path.basename(realpathSync(trimmed)).toLowerCase();
+    if (!ALLOWED_FFMPEG_BASENAMES.has(realBaseName)) {
+      return {
+        ok: false,
+        message: "出于安全限制，仅允许执行名为 ffmpeg 或 ffprobe 的本地可执行文件。",
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      message: "找不到所选的 FFmpeg 可执行文件，请检查路径是否存在。",
+    };
+  }
+  return { ok: true };
+}
+
 function isExistingFile(candidate: string): boolean {
   try {
     return statSync(candidate).isFile();
@@ -73,7 +163,17 @@ export function resolveFfmpegExecutable(options: {
   const configured = options.configuredPath?.trim();
   if (configured) {
     searched.push(configured);
-    if (isExistingFile(configured)) {
+    const syntax = validateFfmpegExecutablePathSyntax(configured);
+    if (!syntax.ok) {
+      return {
+        found: false,
+        path: null,
+        source: null,
+        searchedPaths: searched,
+        message: syntax.message ?? "外部 FFmpeg 路径不合法。",
+      };
+    }
+    if (validateFfmpegExecutableOnDisk(configured).ok) {
       return { found: true, path: configured, source: "configured", searchedPaths: searched, message: "使用用户指认的 FFmpeg 路径。" };
     }
   }
@@ -81,7 +181,7 @@ export function resolveFfmpegExecutable(options: {
   const envPath = (options.env ?? process.env).AVW_FFMPEG_PATH?.trim();
   if (envPath) {
     searched.push(envPath);
-    if (isExistingFile(envPath)) {
+    if (validateFfmpegExecutableOnDisk(envPath).ok) {
       return { found: true, path: envPath, source: "env", searchedPaths: searched, message: "使用环境变量 AVW_FFMPEG_PATH 指定的 FFmpeg。" };
     }
   }
@@ -137,9 +237,138 @@ export function resolveBundledFontsDir(options: { bundledSearchRoots?: string[] 
 
 const FFMPEG_KILL_GRACE_MS = 2000;
 const FFMPEG_FORCE_SETTLE_MS = 500;
+const FFMPEG_TASKKILL_TIMEOUT_MS = 1500;
 const MAX_FFMPEG_STREAM_BYTES = 64 * 1024;
 const PROBE_DEFAULT_TIMEOUT_MS = 5_000;
 const MAX_FFMPEG_ERROR_CHARS = 300;
+const DEFAULT_PIPELINE_TOTAL_TIMEOUT_MS = 2_700_000;
+const DEFAULT_STEP_MIN_TIMEOUT_MS = 120_000;
+const DEFAULT_CONCAT_MIN_TIMEOUT_MS = 180_000;
+const DEFAULT_STEP_MAX_TIMEOUT_MS = 900_000;
+const MAX_MP4_BOX_ITERATIONS = 10_000;
+const FFMPEG_PROTOCOL_PREFIX_RE = /^[A-Za-z][A-Za-z0-9+.-]{1,}:/u;
+const BUSY_FS_RETRY_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"]);
+const BUSY_FS_RETRY_DELAYS_MS = [50, 100, 200, 400] as const;
+
+/** 校验传入 FFmpeg 参数的本地路径：阻断控制字符、前置 '-' 参数注入与非盘符协议前缀（如 http:/concat:/pipe:）。 */
+export function assertSafeFfmpegPathArg(rawPath: string, label: string): string {
+  if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
+    throw new Error(`${label}不能为空。`);
+  }
+  if (FFMPEG_PATH_CONTROL_CHAR_RE.test(rawPath)) {
+    throw new Error(`${label}包含非法控制字符，已拒绝传给 FFmpeg。`);
+  }
+  const trimmed = rawPath.trim();
+  if (trimmed.startsWith("-")) {
+    throw new Error(`${label}不能以 '-' 开头，已拦截非法参数注入。`);
+  }
+  if (FFMPEG_PROTOCOL_PREFIX_RE.test(trimmed)) {
+    throw new Error(`${label}不允许携带 FFmpeg 协议前缀，请传入本地文件路径。`);
+  }
+  return rawPath;
+}
+
+/** 跨平台可靠终止 FFmpeg 子进程树（Windows 显式调用 System32\\taskkill.exe 并在失败时回退 SIGKILL），并销毁流句柄避免文件锁残留。 */
+export function terminateChildProcessTree(
+  child: ChildProcess,
+  options: { taskkillTimeoutMs?: number } = {},
+): Promise<void> {
+  const destroyStreams = (): void => {
+    try {
+      child.stdout?.destroy();
+    } catch {
+      // ignore stream destroy failure
+    }
+    try {
+      child.stderr?.destroy();
+    } catch {
+      // ignore stream destroy failure
+    }
+  };
+
+  if (child.exitCode !== null || child.signalCode !== null) {
+    destroyStreams();
+    return Promise.resolve();
+  }
+
+  const fallbackSigkill = (): void => {
+    try {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
+    } catch {
+      // ignore kill failure
+    }
+  };
+
+  if (process.platform === "win32" && child.pid !== undefined) {
+    const pid = child.pid;
+    const taskkillExe = path.join(
+      process.env.SystemRoot || process.env.windir || "C:\\Windows",
+      "System32",
+      "taskkill.exe",
+    );
+    const timeoutMs = options.taskkillTimeoutMs ?? FFMPEG_TASKKILL_TIMEOUT_MS;
+    return new Promise<void>((resolve) => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (needFallback: boolean): void => {
+        if (done) return;
+        done = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (needFallback) fallbackSigkill();
+        destroyStreams();
+        resolve();
+      };
+      try {
+        const tk = spawn(taskkillExe, ["/PID", String(pid), "/T", "/F"], {
+          shell: false,
+          windowsHide: true,
+          stdio: "ignore",
+        });
+        timer = setTimeout(() => {
+          try {
+            tk.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+          finish(true);
+        }, timeoutMs);
+        timer.unref?.();
+        tk.once("error", () => finish(true));
+        tk.once("close", (code) => finish(code !== 0));
+      } catch {
+        finish(true);
+      }
+    });
+  }
+
+  fallbackSigkill();
+  destroyStreams();
+  return Promise.resolve();
+}
+
+async function rmWithBusyRetry(
+  target: string,
+  options: { recursive?: boolean; force?: boolean },
+): Promise<void> {
+  for (let attempt = 0; attempt <= BUSY_FS_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await rm(target, options);
+      return;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") return;
+      if (attempt >= BUSY_FS_RETRY_DELAYS_MS.length || !code || !BUSY_FS_RETRY_CODES.has(code)) {
+        return;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, BUSY_FS_RETRY_DELAYS_MS[attempt]!));
+    }
+  }
+}
 
 function formatFfmpegErrorDetail(rawStderr: string, fallback: string): string {
   const redacted = redactSecrets(rawStderr)
@@ -269,40 +498,14 @@ export const defaultFfmpegExecutor: FfmpegExecutor = (executablePath, args, opti
       }
       killGraceTimer = setTimeout(() => {
         if (settled) return;
-        if (process.platform === "win32" && child.pid !== undefined) {
-          try {
-            const tk = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-              shell: false,
-              windowsHide: true,
-              stdio: "ignore",
-            });
-            tk.on("error", () => undefined);
-            tk.unref?.();
-          } catch {
-            // ignore taskkill spawn failure
-          }
-        } else {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // ignore kill failure
-          }
-        }
-        forceSettleTimer = setTimeout(() => {
+        void terminateChildProcessTree(child).finally(() => {
           if (settled) return;
-          try {
-            child.stdout?.destroy();
-          } catch {
-            // ignore
-          }
-          try {
-            child.stderr?.destroy();
-          } catch {
-            // ignore
-          }
-          finish({ ok: false, stdout: readStdout(), stderr: readStderr() || "FFmpeg 执行已中止。", exitCode: null });
-        }, FFMPEG_FORCE_SETTLE_MS);
-        forceSettleTimer.unref?.();
+          forceSettleTimer = setTimeout(() => {
+            if (settled) return;
+            finish({ ok: false, stdout: readStdout(), stderr: readStderr() || "FFmpeg 执行已中止。", exitCode: null });
+          }, FFMPEG_FORCE_SETTLE_MS);
+          forceSettleTimer.unref?.();
+        });
       }, FFMPEG_KILL_GRACE_MS);
       killGraceTimer.unref?.();
     };
@@ -339,6 +542,40 @@ export async function probeFfmpegExecutable(
   }
   const executor = options.executor ?? defaultFfmpegExecutor;
   if (options.executor === undefined) {
+    if (trimmed.length > 500 || FFMPEG_PATH_CONTROL_CHAR_RE.test(trimmed)) {
+      return {
+        ok: false,
+        executablePath: trimmed,
+        version: null,
+        isGpl: false,
+        isLgpl: false,
+        summary: "",
+        message: "外部 FFmpeg 路径包含非法控制字符或超过长度上限，请重新选择有效的 ffmpeg 可执行文件。",
+      };
+    }
+    if (FFMPEG_UNC_OR_DEVICE_PATH_RE.test(trimmed)) {
+      return {
+        ok: false,
+        executablePath: trimmed,
+        version: null,
+        isGpl: false,
+        isLgpl: false,
+        summary: "",
+        message: "出于安全限制，FFmpeg 路径不支持网络共享路径（UNC）或设备路径，请指认本地 ffmpeg 可执行文件。",
+      };
+    }
+    const ext = path.extname(path.basename(trimmed)).toLowerCase();
+    if (FFMPEG_FORBIDDEN_SCRIPT_EXTS.has(ext)) {
+      return {
+        ok: false,
+        executablePath: trimmed,
+        version: null,
+        isGpl: false,
+        isLgpl: false,
+        summary: "",
+        message: "出于安全限制，FFmpeg 路径不支持脚本包装文件，请指认真实的 ffmpeg 可执行文件。",
+      };
+    }
     if (!existsSync(trimmed)) {
       return {
         ok: false,
@@ -359,6 +596,18 @@ export async function probeFfmpegExecutable(
         isLgpl: false,
         summary: "",
         message: "所选路径是文件夹而非可执行文件，请指认具体的 ffmpeg.exe 文件。",
+      };
+    }
+    const diskCheck = validateFfmpegExecutableOnDisk(trimmed);
+    if (!diskCheck.ok) {
+      return {
+        ok: false,
+        executablePath: trimmed,
+        version: null,
+        isGpl: false,
+        isLgpl: false,
+        summary: "",
+        message: diskCheck.message ?? "出于安全限制，仅允许执行名为 ffmpeg 或 ffprobe 的本地可执行文件。",
       };
     }
   }
@@ -525,6 +774,76 @@ export function probeMediaHasAudioStream(filePath: string): boolean {
     }
     return false;
   };
+  const parseEbmlSeekHeadForTracks = (start: number, end: number, segmentDataStart: number): number | null => {
+    let off = start;
+    let iters = 0;
+    while (off < end && iters < 2000) {
+      iters += 1;
+      const id = readEbmlVint(off, end, false);
+      if (!id) return null;
+      const size = readEbmlVint(off + id.width, end, true);
+      if (!size || size.unknown) return null;
+      const dataStart = off + id.width + size.width;
+      if (size.value > BigInt(end - dataStart) || size.value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+      const nextOff = dataStart + Number(size.value);
+      if (nextOff <= off) return null;
+      if (id.value === 0x4dbbn) {
+        let seekOff = dataStart;
+        let seekIters = 0;
+        let seekId: bigint | null = null;
+        let seekPos: bigint | null = null;
+        while (seekOff < nextOff && seekIters < 64) {
+          seekIters += 1;
+          const fieldId = readEbmlVint(seekOff, nextOff, false);
+          if (!fieldId) break;
+          const fieldSize = readEbmlVint(seekOff + fieldId.width, nextOff, true);
+          if (!fieldSize || fieldSize.unknown) break;
+          const fieldStart = seekOff + fieldId.width + fieldSize.width;
+          if (fieldSize.value > BigInt(nextOff - fieldStart) || fieldSize.value > BigInt(Number.MAX_SAFE_INTEGER)) break;
+          const fieldLen = Number(fieldSize.value);
+          const fieldEnd = fieldStart + fieldLen;
+          if (fieldEnd <= seekOff) break;
+          if (fieldId.value === 0x53abn && fieldLen >= 1 && fieldLen <= 4) {
+            const buf = readBytes(fieldStart, fieldLen, nextOff);
+            if (buf) {
+              let val = 0n;
+              for (let i = 0; i < fieldLen; i += 1) val = (val << 8n) | BigInt(buf[i]!);
+              seekId = val;
+            }
+          } else if (fieldId.value === 0x53acn && fieldLen >= 1 && fieldLen <= 8) {
+            const buf = readBytes(fieldStart, fieldLen, nextOff);
+            if (buf) {
+              let val = 0n;
+              for (let i = 0; i < fieldLen; i += 1) val = (val << 8n) | BigInt(buf[i]!);
+              seekPos = val;
+            }
+          }
+          seekOff = fieldEnd;
+        }
+        if (seekId === 0x1654ae6bn && seekPos !== null && seekPos <= BigInt(Number.MAX_SAFE_INTEGER)) {
+          const absTarget = segmentDataStart + Number(seekPos);
+          if (Number.isSafeInteger(absTarget) && absTarget >= segmentDataStart) {
+            return absTarget;
+          }
+        }
+      }
+      off = nextOff;
+    }
+    return null;
+  };
+  const scanEbmlTracksAt = (targetOff: number, segEnd: number): boolean => {
+    if (targetOff < 0 || targetOff >= segEnd) return false;
+    const id = readEbmlVint(targetOff, segEnd, false);
+    if (!id || id.value !== 0x1654ae6bn) return false;
+    const size = readEbmlVint(targetOff + id.width, segEnd, true);
+    if (!size) return false;
+    const start = targetOff + id.width + size.width;
+    if (size.unknown) return scanEbmlTracks(start, segEnd);
+    if (size.value > BigInt(segEnd - start) || size.value > BigInt(Number.MAX_SAFE_INTEGER)) return false;
+    const end = start + Number(size.value);
+    if (end <= targetOff) return false;
+    return scanEbmlTracks(start, end);
+  };
   const scanEbmlFile = (fileEnd: number): boolean => {
     let off = 0;
     let iters = 0;
@@ -543,12 +862,13 @@ export function probeMediaHasAudioStream(filePath: string): boolean {
             : dataStart + Number(size.value);
         let segOff = dataStart;
         let segIters = 0;
+        let seekHeadTracksOffset: number | null = null;
         while (segOff < segEnd && segIters < 10_000) {
           segIters += 1;
           const childId = readEbmlVint(segOff, segEnd, false);
-          if (!childId) return false;
+          if (!childId) break;
           const childSize = readEbmlVint(segOff + childId.width, segEnd, true);
-          if (!childSize) return false;
+          if (!childSize) break;
           const childStart = segOff + childId.width + childSize.width;
           if (childId.value === 0x1654ae6bn) {
             if (childSize.unknown) {
@@ -562,15 +882,21 @@ export function probeMediaHasAudioStream(filePath: string): boolean {
             return scanEbmlTracks(childStart, tracksEnd);
           }
           if (childSize.unknown) {
-            // 非 Tracks 元素使用未知长度时无法安全跳过，终止避免死循环。
-            return false;
+            // 遇到未知长度元素（如流式 Cluster）时，若有 SeekHead 记录的尾部 Tracks 偏移则直接跳转探测。
+            break;
           }
           if (childSize.value > BigInt(segEnd - childStart) || childSize.value > BigInt(Number.MAX_SAFE_INTEGER)) {
-            return false;
+            break;
           }
           const nextSegOff = childStart + Number(childSize.value);
-          if (nextSegOff <= segOff) return false;
+          if (nextSegOff <= segOff) break;
+          if (childId.value === 0x114d9b74n && seekHeadTracksOffset === null) {
+            seekHeadTracksOffset = parseEbmlSeekHeadForTracks(childStart, nextSegOff, dataStart);
+          }
           segOff = nextSegOff;
+        }
+        if (seekHeadTracksOffset !== null && seekHeadTracksOffset < segEnd) {
+          return scanEbmlTracksAt(seekHeadTracksOffset, segEnd);
         }
         return false;
       }
@@ -611,10 +937,13 @@ export function probeMediaHasAudioStream(filePath: string): boolean {
     if (!Number.isSafeInteger(totalSize) || totalSize < bodyStart - offset || totalSize <= 0) return null;
     return { type, totalSize, bodyStart, bodySize: offset + totalSize - bodyStart };
   };
+  const mp4Budget = { boxes: 0 };
   const scanRange = (start: number, end: number, depth: number): boolean => {
     if (depth > 5) return false;
     let off = start;
     while (off < end) {
+      mp4Budget.boxes += 1;
+      if (mp4Budget.boxes > MAX_MP4_BOX_ITERATIONS) return false;
       const box = readBox(off, end);
       if (!box) return false;
       const boxEnd = Math.min(end, off + box.totalSize);
@@ -682,40 +1011,55 @@ export function buildSegmentFfmpegArgs(params: {
   videoCodec: "h264_mf" | "libopenh264";
 }): string[] {
   const { clip, outputPath, width, height, fps, videoCodec } = params;
+  assertSafeFfmpegPathArg(outputPath, "输出路径");
+  if (!Number.isFinite(clip.effectiveSeconds) || clip.effectiveSeconds <= 0) {
+    throw new Error("片段有效时长必须为正数。");
+  }
+  const effectiveSeconds = Math.min(MAX_AUDIO_FILTER_SECONDS, clip.effectiveSeconds);
+  const effStr = formatFilterNumber(effectiveSeconds);
+  const trimStart =
+    Number.isFinite(clip.trimStartSeconds) && clip.trimStartSeconds > 0
+      ? Math.min(MAX_AUDIO_FILTER_SECONDS, clip.trimStartSeconds)
+      : 0;
+  const audioVolume = Number.isFinite(clip.audioVolume) ? Math.min(2, Math.max(0, clip.audioVolume)) : 1;
+
   const vf = buildVideoNormalizeFilter({ width, height, fps, fitMode: clip.fitMode });
   const args: string[] = ["-y", "-hide_banner", "-loglevel", "error"];
   const hasRealVideo = clip.clipType === "video" && clip.stagedMediaAbsolutePath !== null;
   const hasRealStill = (clip.clipType === "intentional_still" || clip.clipType === "placeholder_still") && clip.stagedMediaAbsolutePath !== null;
 
   if (hasRealVideo) {
-    if (clip.trimStartSeconds > 0) args.push("-ss", String(clip.trimStartSeconds));
-    args.push("-t", String(clip.effectiveSeconds), "-i", clip.stagedMediaAbsolutePath!);
-    const useAudio = clip.audioEnabled && clip.hasAudioStream !== false;
+    const mediaPath = assertSafeFfmpegPathArg(clip.stagedMediaAbsolutePath!, "素材路径");
+    if (trimStart > 0) args.push("-ss", formatFilterNumber(trimStart));
+    args.push("-t", effStr, "-i", mediaPath);
+    const useAudio = clip.audioEnabled && clip.hasAudioStream === true;
     if (!useAudio) {
-      args.push("-f", "lavfi", "-t", String(clip.effectiveSeconds), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+      args.push("-f", "lavfi", "-t", effStr, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
       args.push("-map", "0:v:0", "-map", "1:a:0");
     } else {
       args.push("-map", "0:v:0", "-map", "0:a:0?");
     }
+    const volPart = Math.abs(audioVolume - 1) > 1e-3 ? `,volume=${formatFilterNumber(audioVolume)}` : "";
     const af = useAudio
-      ? `aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${Math.abs(clip.audioVolume - 1) > 1e-3 ? `,volume=${clip.audioVolume}` : ""},apad`
+      ? `aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo${volPart},apad=whole_dur=${effStr},atrim=0:${effStr}`
       : "anull";
-    args.push("-vf", vf, "-af", af);
+    args.push("-vf", `${vf},tpad=stop_mode=clone:stop_duration=${effStr}`, "-af", af);
   } else if (hasRealStill) {
-    const stillPath = clip.stagedMediaAbsolutePath!;
+    const stillPath = assertSafeFfmpegPathArg(clip.stagedMediaAbsolutePath!, "素材路径");
     const ext = path.extname(stillPath).toLowerCase();
     if (ext === ".gif") {
-      // 实测随包 FFmpeg 7.1.1 的 gif demuxer 不支持 -stream_loop -1 回绕 seek（报 Operation not permitted）；使用 -f gif -ignore_loop 0 避免失败。
-      args.push("-f", "gif", "-ignore_loop", "0", "-t", String(clip.effectiveSeconds), "-i", stillPath);
+      // 实测随包 FFmpeg 7.1.1 的 gif demuxer 不支持 -stream_loop -1 回绕 seek（报 Operation not permitted）；使用 -f gif -ignore_loop 0 避免失败，并以 tpad 定格补足时长。
+      args.push("-f", "gif", "-ignore_loop", "0", "-t", effStr, "-i", stillPath);
     } else {
-      args.push("-f", "image2", "-pattern_type", "none", "-loop", "1", "-t", String(clip.effectiveSeconds), "-i", stillPath);
+      args.push("-f", "image2", "-pattern_type", "none", "-loop", "1", "-t", effStr, "-i", stillPath);
     }
-    args.push("-f", "lavfi", "-t", String(clip.effectiveSeconds), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
-    args.push("-map", "0:v:0", "-map", "1:a:0", "-vf", vf);
+    args.push("-f", "lavfi", "-t", effStr, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+    const stillVf = ext === ".gif" ? `${vf},tpad=stop_mode=clone:stop_duration=${effStr}` : vf;
+    args.push("-map", "0:v:0", "-map", "1:a:0", "-vf", stillVf);
   } else {
     // 缺素材顶位黑卡 + 静音轨，保证 concat 与音轨连续不断。
-    args.push("-f", "lavfi", "-t", String(clip.effectiveSeconds), "-i", `color=c=black:s=${width}x${height}:r=${fps}`);
-    args.push("-f", "lavfi", "-t", String(clip.effectiveSeconds), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+    args.push("-f", "lavfi", "-t", effStr, "-i", `color=c=black:s=${width}x${height}:r=${fps}`);
+    args.push("-f", "lavfi", "-t", effStr, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
     args.push("-map", "0:v:0", "-map", "1:a:0", "-vf", `fps=${fps},setsar=1,format=yuv420p`);
   }
 
@@ -727,7 +1071,8 @@ export function buildSegmentFfmpegArgs(params: {
     "-b:a", "192k",
     "-ar", "48000",
     "-ac", "2",
-    "-t", String(clip.effectiveSeconds),
+    "-avoid_negative_ts", "make_zero",
+    "-t", effStr,
     outputPath,
   );
   return args;
@@ -786,15 +1131,21 @@ export interface StagedAudioMixInput {
 }
 
 const MIN_AUDIO_FILTER_DURATION_SECONDS = 1e-6;
-const MAX_AUDIO_FILTER_SECONDS = 1e9;
+const MIN_AUDIO_FADE_SECONDS = 0.001;
+const MAX_AUDIO_FILTER_SECONDS = 86_400;
 
 function formatFilterNumber(value: number): string {
-  if (!Number.isFinite(value) || Math.abs(value) >= MAX_AUDIO_FILTER_SECONDS) return "0";
+  if (!Number.isFinite(value) || Math.abs(value) > MAX_AUDIO_FILTER_SECONDS) return "0";
   const fixed = value.toFixed(6).replace(/\.?0+$/u, "");
   return fixed === "-0" || fixed === "" ? "0" : fixed;
 }
 
-function resolveActiveAudioClipDuration(clip: ExportPlanAudioClip): number {
+function resolveAudioClipExtension(clip: ExportPlanAudioClip, stagedFileName?: string): string {
+  const raw = clip.extension || (stagedFileName ? path.extname(stagedFileName) : path.extname(clip.fileName || clip.relativePath || clip.absolutePath || ""));
+  return raw.trim().toLowerCase();
+}
+
+function resolveActiveAudioClipDuration(clip: ExportPlanAudioClip, videoTotalDurationSeconds?: number): number {
   let duration = 0;
   if (typeof clip.effectiveSeconds === "number" && Number.isFinite(clip.effectiveSeconds) && clip.effectiveSeconds > 0) {
     duration = clip.effectiveSeconds;
@@ -818,29 +1169,54 @@ function resolveActiveAudioClipDuration(clip: ExportPlanAudioClip): number {
     const playable = Math.max(0, clip.sourceDurationSeconds - trimStart);
     duration = Math.min(duration, playable);
   }
+  if (
+    typeof videoTotalDurationSeconds === "number"
+    && Number.isFinite(videoTotalDurationSeconds)
+    && videoTotalDurationSeconds > 0
+  ) {
+    const startSec = Number.isFinite(clip.startSeconds) && clip.startSeconds > 0 ? clip.startSeconds : 0;
+    const remainingVideo = videoTotalDurationSeconds - startSec;
+    if (remainingVideo <= 0) return 0;
+    duration = Math.min(duration, remainingVideo);
+  }
+  duration = Math.min(duration, MAX_AUDIO_FILTER_SECONDS);
   return Number.isFinite(duration) && duration > 0 ? duration : 0;
 }
 
-function isActiveAudioMixClip(clip: ExportPlanAudioClip): boolean {
-  return (
-    !clip.muted
-    && Number.isFinite(clip.startSeconds)
-    && clip.startSeconds >= 0
-    && clip.startSeconds <= MAX_AUDIO_FILTER_SECONDS
-    && resolveActiveAudioClipDuration(clip) >= MIN_AUDIO_FILTER_DURATION_SECONDS
-  );
+function isActiveAudioMixClip(clip: ExportPlanAudioClip, videoTotalDurationSeconds?: number): boolean {
+  if (
+    clip.muted
+    || !Number.isFinite(clip.startSeconds)
+    || clip.startSeconds < 0
+    || clip.startSeconds > MAX_AUDIO_FILTER_SECONDS
+  ) {
+    return false;
+  }
+  if (
+    typeof videoTotalDurationSeconds === "number"
+    && Number.isFinite(videoTotalDurationSeconds)
+    && videoTotalDurationSeconds > 0
+    && clip.startSeconds >= videoTotalDurationSeconds
+  ) {
+    return false;
+  }
+  return resolveActiveAudioClipDuration(clip, videoTotalDurationSeconds) >= MIN_AUDIO_FILTER_DURATION_SECONDS;
 }
 
 /**
  * 构造 Stage 2 多轨混音 filter_complex：
  * - [0:a] 为视频主音轨（已由 Stage 1 统一为 48kHz stereo，或补齐 anullsrc）；
  * - [1:a]..[M:a] 为依次挂接的活跃音频片段，均经过 atrim / asetpts / aresample=48000 /
- *   aformat=sample_fmts=fltp:channel_layouts=stereo / 限幅 afade(<= dur/2) / volume / adelay；
+ *   aformat=sample_fmts=fltp:channel_layouts=stereo / 限幅 afade(<= dur/2) / volume / adelay（原始 ADTS .aac 循环经 aloop 兜底）；
  * - 最终经 amix=inputs=N:duration=first:dropout_transition=0:normalize=0 与 alimiter=limit=0.98:attack=5:release=50 输出 [aout]；
  * - 严禁将任何用户原始文件名或标签写入滤镜图字符串。
  */
-export function buildAudioMixFilterComplex(audioClips: readonly ExportPlanAudioClip[]): string {
-  const activeClips = audioClips.filter(isActiveAudioMixClip);
+export function buildAudioMixFilterComplex(
+  audioClips: readonly ExportPlanAudioClip[],
+  options: { videoTotalDurationSeconds?: number } = {},
+): string {
+  const videoTotal = options.videoTotalDurationSeconds;
+  const activeClips = audioClips.filter((clip) => isActiveAudioMixClip(clip, videoTotal));
   if (activeClips.length === 0) return "";
 
   const chains: string[] = [
@@ -850,8 +1226,10 @@ export function buildAudioMixFilterComplex(audioClips: readonly ExportPlanAudioC
 
   for (const [index, clip] of activeClips.entries()) {
     const inputIndex = index + 1;
-    const duration = resolveActiveAudioClipDuration(clip);
-    let trimStart = Number.isFinite(clip.trimStartSeconds) && clip.trimStartSeconds >= 0 ? clip.trimStartSeconds : 0;
+    const duration = resolveActiveAudioClipDuration(clip, videoTotal);
+    let trimStart = Number.isFinite(clip.trimStartSeconds) && clip.trimStartSeconds >= 0
+      ? Math.min(MAX_AUDIO_FILTER_SECONDS, clip.trimStartSeconds)
+      : 0;
     if (
       clip.loop
       && typeof clip.sourceDurationSeconds === "number"
@@ -868,22 +1246,35 @@ export function buildAudioMixFilterComplex(audioClips: readonly ExportPlanAudioC
     const fadeIn = Math.min(halfDur, rawFadeIn);
     const fadeOut = Math.min(halfDur, rawFadeOut);
     const fadeOutStart = Math.max(0, duration - fadeOut);
+    const fadeInFormatted = fadeIn >= MIN_AUDIO_FADE_SECONDS ? formatFilterNumber(fadeIn) : "0";
+    const fadeOutFormatted = fadeOut >= MIN_AUDIO_FADE_SECONDS ? formatFilterNumber(fadeOut) : "0";
 
     const volume = Number.isFinite(clip.volume) ? Math.min(2, Math.max(0, clip.volume)) : 1;
-    const startSeconds = Number.isFinite(clip.startSeconds) && clip.startSeconds > 0 ? clip.startSeconds : 0;
+    const startSeconds = Number.isFinite(clip.startSeconds) && clip.startSeconds > 0
+      ? Math.min(MAX_AUDIO_FILTER_SECONDS, clip.startSeconds)
+      : 0;
     const delayMs = Math.max(0, Math.round(startSeconds * 1000));
+    const useAloop = clip.loop && resolveAudioClipExtension(clip) === ".aac";
 
-    const filters: string[] = [
-      `atrim=start=${formatFilterNumber(trimStart)}:duration=${formatFilterNumber(duration)}`,
-      "asetpts=PTS-STARTPTS",
-      "aresample=48000",
-      "aformat=sample_fmts=fltp:channel_layouts=stereo",
-    ];
-    if (fadeIn > 0) {
-      filters.push(`afade=t=in:st=0:d=${formatFilterNumber(fadeIn)}`);
+    const filters: string[] = useAloop
+      ? [
+          "aresample=48000",
+          "aformat=sample_fmts=fltp:channel_layouts=stereo",
+          "aloop=loop=-1:size=2147483647",
+          `atrim=start=${formatFilterNumber(trimStart)}:duration=${formatFilterNumber(duration)}`,
+          "asetpts=PTS-STARTPTS",
+        ]
+      : [
+          `atrim=start=${formatFilterNumber(trimStart)}:duration=${formatFilterNumber(duration)}`,
+          "asetpts=PTS-STARTPTS",
+          "aresample=48000",
+          "aformat=sample_fmts=fltp:channel_layouts=stereo",
+        ];
+    if (fadeInFormatted !== "0") {
+      filters.push(`afade=t=in:st=0:d=${fadeInFormatted}`);
     }
-    if (fadeOut > 0) {
-      filters.push(`afade=t=out:st=${formatFilterNumber(fadeOutStart)}:d=${formatFilterNumber(fadeOut)}`);
+    if (fadeOutFormatted !== "0") {
+      filters.push(`afade=t=out:st=${formatFilterNumber(fadeOutStart)}:d=${fadeOutFormatted}`);
     }
     filters.push(`volume=${formatFilterNumber(volume)}`);
     filters.push(`adelay=${delayMs}|${delayMs}`);
@@ -910,6 +1301,7 @@ export function buildConcatFfmpegArgs(params: {
   height?: number;
   forceReencode?: boolean;
   stagedAudioInputs?: readonly StagedAudioMixInput[];
+  videoTotalDurationSeconds?: number;
 }): string[] {
   const {
     concatListPath,
@@ -921,6 +1313,7 @@ export function buildConcatFfmpegArgs(params: {
     height = 1080,
     forceReencode = false,
     stagedAudioInputs = [],
+    videoTotalDurationSeconds,
   } = params;
   if (FORBIDDEN_PATH_CTRL_RE.test(concatListPath) || FORBIDDEN_PATH_CTRL_RE.test(outputMp4Path)) {
     throw new Error("FFmpeg 输入或输出路径包含非法控制字符。");
@@ -932,7 +1325,7 @@ export function buildConcatFfmpegArgs(params: {
     throw new Error("字体目录路径包含非法控制字符。");
   }
 
-  const activeStagedAudio = stagedAudioInputs.filter((item) => isActiveAudioMixClip(item.clip));
+  const activeStagedAudio = stagedAudioInputs.filter((item) => isActiveAudioMixClip(item.clip, videoTotalDurationSeconds));
   const args = ["-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "1", "-i", concatListPath];
 
   if (activeStagedAudio.length === 0) {
@@ -959,13 +1352,18 @@ export function buildConcatFfmpegArgs(params: {
     ) {
       throw new Error("暂存音频文件名不符合纯 ASCII 安全白名单，已拒绝传给 FFmpeg。");
     }
-    if (item.clip.loop) {
+    const ext = resolveAudioClipExtension(item.clip, item.stagedFileName);
+    // 原始 ADTS .aac 不走 demuxer -stream_loop -1，改由滤镜图内 aloop 循环避免时间戳回绕错乱。
+    if (item.clip.loop && ext !== ".aac") {
       args.push("-stream_loop", "-1");
     }
     args.push("-i", item.stagedFileName);
   }
 
-  const filterComplex = buildAudioMixFilterComplex(activeStagedAudio.map((item) => item.clip));
+  const filterComplex = buildAudioMixFilterComplex(
+    activeStagedAudio.map((item) => item.clip),
+    { videoTotalDurationSeconds },
+  );
   args.push("-filter_complex", filterComplex, "-map", "0:v:0");
   if (assPath !== null) {
     const escapedAss = escapeFfmpegFilterPath(assPath);
@@ -1000,26 +1398,77 @@ async function runWithCodecFallback(
   ffmpegPath: string,
   preferredCodec: "h264_mf" | "libopenh264",
   makeArgs: (codec: "h264_mf" | "libopenh264") => string[],
-  options: { cwd: string; signal?: AbortSignal; partialOutputPath?: string; allowFallback?: boolean },
-): Promise<{ ok: boolean; codecUsed: "h264_mf" | "libopenh264"; stderr: string }> {
-  if (options.signal?.aborted) {
+  options: {
+    cwd: string;
+    callerSignal?: AbortSignal;
+    totalSignal?: AbortSignal;
+    stepTimeoutMs?: number;
+    partialOutputPath?: string;
+    allowFallback?: boolean;
+  },
+): Promise<{ ok: boolean; codecUsed: "h264_mf" | "libopenh264"; stderr: string; timedOut?: boolean }> {
+  const { callerSignal, totalSignal, stepTimeoutMs } = options;
+  if (callerSignal?.aborted) {
     return { ok: false, codecUsed: preferredCodec, stderr: "导出已取消。" };
   }
-  const first = await executor(ffmpegPath, makeArgs(preferredCodec), { cwd: options.cwd, signal: options.signal });
+  if (totalSignal?.aborted) {
+    return { ok: false, codecUsed: preferredCodec, stderr: "FFmpeg 导出总耗时超出上限。", timedOut: true };
+  }
+
+  const runSingleAttempt = async (codec: "h264_mf" | "libopenh264") => {
+    let stepTimedOut = false;
+    const stepController = stepTimeoutMs !== undefined && stepTimeoutMs > 0 ? new AbortController() : null;
+    let stepTimer: ReturnType<typeof setTimeout> | null = null;
+    if (stepController !== null && stepTimeoutMs !== undefined) {
+      stepTimer = setTimeout(() => {
+        stepTimedOut = true;
+        stepController.abort();
+      }, stepTimeoutMs);
+      stepTimer.unref?.();
+    }
+    const signals = [callerSignal, totalSignal, stepController?.signal].filter(
+      (sig): sig is AbortSignal => sig !== undefined,
+    );
+    const combinedSignal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+    try {
+      const outcome = await executor(ffmpegPath, makeArgs(codec), { cwd: options.cwd, signal: combinedSignal });
+      return {
+        ...outcome,
+        stepTimedOut,
+      };
+    } finally {
+      if (stepTimer !== null) {
+        clearTimeout(stepTimer);
+        stepTimer = null;
+      }
+    }
+  };
+
+  const first = await runSingleAttempt(preferredCodec);
   if (first.ok) return { ok: true, codecUsed: preferredCodec, stderr: first.stderr };
-  // D3-06: 已被用户取消时直接早退，绝不白跑二次回退编码 libopenh264。
-  if (options.signal?.aborted) {
+  // D3-06: 已被用户取消或触及总超时时直接早退，绝不白跑二次回退编码 libopenh264。
+  if (callerSignal?.aborted) {
     return { ok: false, codecUsed: preferredCodec, stderr: first.stderr || "导出已取消。" };
   }
+  if (totalSignal?.aborted) {
+    return { ok: false, codecUsed: preferredCodec, stderr: first.stderr || "FFmpeg 导出总耗时超出上限。", timedOut: true };
+  }
+  const firstStderr = first.stepTimedOut ? first.stderr || "单步 FFmpeg 编码超时" : first.stderr;
   if (preferredCodec === "h264_mf" && options.allowFallback !== false) {
     if (options.partialOutputPath) {
-      await rm(options.partialOutputPath, { force: true }).catch(() => undefined);
+      await rmWithBusyRetry(options.partialOutputPath, { force: true });
     }
-    const second = await executor(ffmpegPath, makeArgs("libopenh264"), { cwd: options.cwd, signal: options.signal });
+    const second = await runSingleAttempt("libopenh264");
     if (second.ok) return { ok: true, codecUsed: "libopenh264", stderr: second.stderr };
-    return { ok: false, codecUsed: "libopenh264", stderr: `${first.stderr}\n[fallback libopenh264]: ${second.stderr}`.trim() };
+    const secondStderr = second.stepTimedOut ? second.stderr || "单步 FFmpeg 编码超时" : second.stderr;
+    return {
+      ok: false,
+      codecUsed: "libopenh264",
+      stderr: `${firstStderr}\n[fallback libopenh264]: ${secondStderr}`.trim(),
+      timedOut: first.stepTimedOut || second.stepTimedOut || totalSignal?.aborted === true,
+    };
   }
-  return { ok: false, codecUsed: preferredCodec, stderr: first.stderr };
+  return { ok: false, codecUsed: preferredCodec, stderr: firstStderr, timedOut: first.stepTimedOut };
 }
 
 /**
@@ -1038,9 +1487,22 @@ export async function runFfmpegMp4Pipeline(params: {
   fontsDir?: string | null;
   signal?: AbortSignal;
   executor?: FfmpegExecutor;
+  stepTimeoutMs?: number;
+  totalTimeoutMs?: number;
 }): Promise<FfmpegPipelineResult> {
   const { ffmpegPath, stagingDir, clips, audioClips = [], aspectRatio, fps, assPath, fontsDir = null, signal } = params;
   const executor = params.executor ?? defaultFfmpegExecutor;
+  if (params.executor === undefined) {
+    const exeCheck = validateFfmpegExecutableOnDisk(ffmpegPath);
+    if (!exeCheck.ok) {
+      return {
+        ok: false,
+        outputMp4Path: null,
+        codecUsed: null,
+        errorMessage: exeCheck.message ?? "出于安全限制，仅允许执行名为 ffmpeg 或 ffprobe 的本地可执行文件。",
+      };
+    }
+  }
   const { width, height } = resolveAspectRatioDimensions(aspectRatio);
 
   if (clips.length === 0) {
@@ -1058,7 +1520,11 @@ export async function runFfmpegMp4Pipeline(params: {
       };
     }
   }
-  const activeAudioClips = audioClips.filter(isActiveAudioMixClip);
+  const videoTotalDurationSeconds = clips.reduce(
+    (sum, clip) => sum + (Number.isFinite(clip.effectiveSeconds) && clip.effectiveSeconds > 0 ? clip.effectiveSeconds : 0),
+    0,
+  );
+  const activeAudioClips = audioClips.filter((clip) => isActiveAudioMixClip(clip, videoTotalDurationSeconds));
   for (const [index, audioClip] of activeAudioClips.entries()) {
     if (!isSafeUsageId(audioClip.id)) {
       return {
@@ -1099,6 +1565,14 @@ export async function runFfmpegMp4Pipeline(params: {
   const outputMp4Path = path.join(stagingDir, "成片粗剪.mp4");
   await mkdir(partsDir, { recursive: true });
 
+  const totalTimeoutMs =
+    typeof params.totalTimeoutMs === "number" && Number.isFinite(params.totalTimeoutMs) && params.totalTimeoutMs > 0
+      ? Math.max(10, Math.floor(params.totalTimeoutMs))
+      : DEFAULT_PIPELINE_TOTAL_TIMEOUT_MS;
+  const totalController = new AbortController();
+  const totalTimer = setTimeout(() => totalController.abort(), totalTimeoutMs);
+  totalTimer.unref?.();
+
   let succeeded = false;
   const normalizedPartPaths: string[] = [];
   let activeCodec: "h264_mf" | "libopenh264" = "h264_mf";
@@ -1110,6 +1584,9 @@ export async function runFfmpegMp4Pipeline(params: {
       if (signal?.aborted) {
         return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
       }
+      if (totalController.signal.aborted) {
+        return { ok: false, outputMp4Path: null, codecUsed: activeCodec, errorMessage: "FFmpeg 导出总耗时超出上限，已中止并清理临时文件。" };
+      }
       const resolvedClip: ExportPlanClip =
         clip.clipType === "video" && clip.stagedMediaAbsolutePath !== null && clip.hasAudioStream === undefined
           ? { ...clip, hasAudioStream: probeMediaHasAudioStream(clip.stagedMediaAbsolutePath) }
@@ -1117,16 +1594,30 @@ export async function runFfmpegMp4Pipeline(params: {
       // 彻底隔绝用户输入进入临时分段文件名：始终使用纯数字序号命名（001.mp4、002.mp4…）。
       const partPath = path.join(partsDir, `${String(index + 1).padStart(3, "0")}.mp4`);
       assertPartPathInsidePartsDir(partsDir, partPath);
+      const effSec = Number.isFinite(resolvedClip.effectiveSeconds) && resolvedClip.effectiveSeconds > 0 ? resolvedClip.effectiveSeconds : 5;
+      const segmentTimeoutMs =
+        typeof params.stepTimeoutMs === "number" && Number.isFinite(params.stepTimeoutMs) && params.stepTimeoutMs > 0
+          ? Math.max(10, Math.floor(params.stepTimeoutMs))
+          : Math.min(DEFAULT_STEP_MAX_TIMEOUT_MS, Math.max(DEFAULT_STEP_MIN_TIMEOUT_MS, Math.round(effSec * 15_000)));
       const step = await runWithCodecFallback(
         executor,
         ffmpegPath,
         activeCodec,
         (codec) => buildSegmentFfmpegArgs({ clip: resolvedClip, outputPath: partPath, width, height, fps, videoCodec: codec }),
-        { cwd: stagingDir, signal, partialOutputPath: partPath },
+        {
+          cwd: stagingDir,
+          callerSignal: signal,
+          totalSignal: totalController.signal,
+          stepTimeoutMs: segmentTimeoutMs,
+          partialOutputPath: partPath,
+        },
       );
       if (!step.ok) {
         if (signal?.aborted) {
           return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
+        }
+        if (totalController.signal.aborted) {
+          return { ok: false, outputMp4Path: null, codecUsed: step.codecUsed, errorMessage: "FFmpeg 导出总耗时超出上限，已中止并清理临时文件。" };
         }
         return {
           ok: false,
@@ -1143,6 +1634,9 @@ export async function runFfmpegMp4Pipeline(params: {
 
     if (signal?.aborted) {
       return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
+    }
+    if (totalController.signal.aborted) {
+      return { ok: false, outputMp4Path: null, codecUsed: activeCodec, errorMessage: "FFmpeg 导出总耗时超出上限，已中止并清理临时文件。" };
     }
 
     const concatListPath = path.join(partsDir, "concat.txt");
@@ -1189,6 +1683,10 @@ export async function runFfmpegMp4Pipeline(params: {
 
     const needReencode = burnAssArg !== null || mixedCodecs;
     const concatPreferredCodec = mixedCodecs ? "libopenh264" : activeCodec;
+    const concatTimeoutMs =
+      typeof params.stepTimeoutMs === "number" && Number.isFinite(params.stepTimeoutMs) && params.stepTimeoutMs > 0
+        ? Math.max(10, Math.floor(params.stepTimeoutMs))
+        : Math.min(DEFAULT_STEP_MAX_TIMEOUT_MS, Math.max(DEFAULT_CONCAT_MIN_TIMEOUT_MS, Math.round(videoTotalDurationSeconds * 15_000)));
     const concatRes = await runWithCodecFallback(
       executor,
       ffmpegPath,
@@ -1203,10 +1701,13 @@ export async function runFfmpegMp4Pipeline(params: {
         height,
         forceReencode: mixedCodecs && burnAssArg === null,
         stagedAudioInputs,
+        videoTotalDurationSeconds,
       }),
       {
         cwd: partsDir,
-        signal,
+        callerSignal: signal,
+        totalSignal: totalController.signal,
+        stepTimeoutMs: concatTimeoutMs,
         partialOutputPath: outputMp4Path,
         allowFallback: needReencode,
       },
@@ -1214,6 +1715,9 @@ export async function runFfmpegMp4Pipeline(params: {
     if (!concatRes.ok) {
       if (signal?.aborted) {
         return { ok: false, outputMp4Path: null, codecUsed: null, errorMessage: "导出已取消。" };
+      }
+      if (totalController.signal.aborted) {
+        return { ok: false, outputMp4Path: null, codecUsed: concatRes.codecUsed, errorMessage: "FFmpeg 导出总耗时超出上限，已中止并清理临时文件。" };
       }
       return {
         ok: false,
@@ -1229,10 +1733,11 @@ export async function runFfmpegMp4Pipeline(params: {
     succeeded = true;
     return { ok: true, outputMp4Path, codecUsed: concatRes.codecUsed };
   } finally {
-    // I-3：无论成功、失败或取消，一律清理临时分段目录 .ffmpeg-parts/；失败时同步清除半成品输出文件。
-    await rm(partsDir, { recursive: true, force: true }).catch(() => undefined);
+    clearTimeout(totalTimer);
+    // I-3：无论成功、失败、超时或取消，一律带 Windows EBUSY 重试清理临时分段目录 .ffmpeg-parts/；失败时同步清除半成品输出文件。
+    await rmWithBusyRetry(partsDir, { recursive: true, force: true });
     if (!succeeded) {
-      await rm(outputMp4Path, { force: true }).catch(() => undefined);
+      await rmWithBusyRetry(outputMp4Path, { force: true });
     }
   }
 }

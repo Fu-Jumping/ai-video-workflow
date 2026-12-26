@@ -177,7 +177,7 @@ async function buildAudioAssetItem(
     options.probe ??
     (await probeAudioFile(fileAbsPath, {
       ffmpegPath: options.ffmpegPath,
-      allowFfmpegFallback: options.ffmpegPath !== null,
+      allowFfmpegFallback: true,
     }));
   if (!probe.valid || probe.format === null) return null;
 
@@ -463,7 +463,7 @@ export async function importProjectAudioAsset(
         ? bufferProbe
         : await probeAudioFile(targetAbs, {
             ffmpegPath: input.ffmpegPath,
-            allowFfmpegFallback: input.ffmpegPath !== null,
+            allowFfmpegFallback: true,
           });
     const writtenStat = await stat(targetAbs);
     const asset: ProjectAudioAssetItem = {

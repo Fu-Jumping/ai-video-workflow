@@ -148,10 +148,10 @@ async function seedValidUnpackedBundle(rootDir: string, options: { withBinaries?
   }
 }
 
-describe("B4 · C-27 8 项法定许可与纯 LGPL 构建配置", () => {
-  it("8 份 LICENSES 文件真实非空、包含官方致谢与替代操作指引、无禁止逆向条款", async () => {
+describe("B4 · C-27 9 项法定许可与纯 LGPL 构建配置", () => {
+  it("9 份 LICENSES 文件真实非空、包含官方致谢与替代操作指引、无禁止逆向条款", async () => {
     const licensesDir = path.join(desktopRoot, "resources", "LICENSES");
-    expect(REQUIRED_LICENSE_FILES).toHaveLength(8);
+    expect(REQUIRED_LICENSE_FILES).toHaveLength(9);
     for (const name of REQUIRED_LICENSE_FILES) {
       const fullPath = path.join(licensesDir, name);
       expect(existsSync(fullPath)).toBe(true);
@@ -190,8 +190,21 @@ describe("B4 · C-27 8 项法定许可与纯 LGPL 构建配置", () => {
     expect(notices).toContain("all-references-fan.png");
     expect(notices).toContain("empty-reference-frame.png");
     expect(notices).toContain("libxml2");
+    expect(notices).toContain("LICENSES/libxml2-MIT.txt");
+    expect(notices).not.toMatch(/libxml2[^\n]*HarfBuzz-MIT\.txt/u);
     expect(notices).toContain("MinGW-w64");
     expect(notices).toContain("https://ciscobinary.openh264.org/");
+
+    const libxml2 = await readFile(path.join(licensesDir, "libxml2-MIT.txt"), "utf8");
+    expect(libxml2).toContain("Daniel Veillard");
+    expect(libxml2).toContain("Permission is hereby granted, free of charge");
+
+    const rootNotices = await readFile(path.join(repoRoot, "THIRD-PARTY-NOTICES.md"), "utf8");
+    expect(rootNotices).toContain("apps/desktop/resources/LICENSES/libxml2-MIT.txt");
+    expect(rootNotices).not.toMatch(/libxml2[^\n]*HarfBuzz-MIT\.txt/u);
+    for (const dep of ["class-variance-authority", "Apache-2.0", "fs-extra", "react-markdown", "remark-gfm", "clsx", "tailwind-merge"]) {
+      expect(rootNotices).toContain(dep);
+    }
   });
 
   it("BUILD_CONFIG.txt、.gitignore、electron-builder.yml 与 CI workflow 均符合 C-27/C-28 契约", async () => {
@@ -369,14 +382,26 @@ describe("B4 · C-27 8 项法定许可与纯 LGPL 构建配置", () => {
       fadeOutSeconds: 0.5,
       loop: true,
     };
-    addExpr(buildAudioMixFilterComplex([sampleAudioClip]));
+    const sampleAacLoopClip = {
+      ...sampleAudioClip,
+      id: "bgm_aac_1",
+      relativePath: "assets/library/audio/bgm_aac_1.aac",
+      absolutePath: "audio-002.aac",
+      extension: ".aac",
+      fileName: "bgm_aac_1.aac",
+      loop: true,
+    };
+    addExpr(buildAudioMixFilterComplex([sampleAudioClip, sampleAacLoopClip]));
     const concatArgs = buildConcatFfmpegArgs({
       concatListPath: "concat.txt",
       outputMp4Path: "out.mp4",
       assPath: "subtitles.ass",
       fontsDir: "fonts",
       videoCodec: "libopenh264",
-      stagedAudioInputs: [{ stagedFileName: "audio-001.wav", clip: sampleAudioClip }],
+      stagedAudioInputs: [
+        { stagedFileName: "audio-001.wav", clip: sampleAudioClip },
+        { stagedFileName: "audio-002.aac", clip: sampleAacLoopClip },
+      ],
     });
     for (let i = 0; i < concatArgs.length - 1; i += 1) {
       if (concatArgs[i] === "-vf" || concatArgs[i] === "-filter_complex") {
@@ -384,7 +409,7 @@ describe("B4 · C-27 8 项法定许可与纯 LGPL 构建配置", () => {
       }
     }
 
-    for (const required of ["atrim", "asetpts", "afade", "adelay", "alimiter"]) {
+    for (const required of ["atrim", "asetpts", "afade", "adelay", "alimiter", "tpad", "aloop"]) {
       expect(invoked.has(required), `expected builder to invoke ${required}`).toBe(true);
     }
     for (const filterName of invoked) {
@@ -393,6 +418,7 @@ describe("B4 · C-27 8 项法定许可与纯 LGPL 构建配置", () => {
 
     // Workflow must verify compiled filters at runtime and smoke-test multi-track audio mix
     expect(wf).toContain("ffmpeg.exe\" -hide_banner -filters");
+    expect(wf).toContain("alimiter tpad aloop");
     expect(wf).toContain("alimiter=limit=0.98:attack=5:release=50");
     expect(wf).toContain("atrim=start=0:duration=1");
     expect(wf).toContain("afade=t=in:");
@@ -805,7 +831,8 @@ describe("B4 · FFmpeg 打包/字体解析、probe、外部配置持久化与更
     expect(aboutJson.ok).toBe(true);
     expect(aboutJson.data.ffmpegNotice).toBe(OFFICIAL_FFMPEG_NOTICE);
     expect(aboutJson.data.isolationLayers.map((l) => l.id)).toEqual(["app", "settings", "project"]);
-    expect(aboutJson.data.licenses).toHaveLength(8);
+    expect(aboutJson.data.licenses).toHaveLength(9);
+    expect(aboutJson.data.licenses.some((l) => l.fileName === "libxml2-MIT.txt" && l.available)).toBe(true);
     expect(aboutJson.data.licenses.every((l) => l.available)).toBe(true);
     // GET /api/settings/about makes zero external outbound calls (only local loopback test fetch above)
     expect(fetchCallCount).toBe(1);

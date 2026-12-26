@@ -1,7 +1,10 @@
-import type { AudioTrackKind } from "../project/sequence-store.js";
+import {
+  buildPlacedAudioSubTracks,
+  computeContiguousVideoFrameRanges,
+  encodeNleMediaUrl,
+  normalizeNleFrameRate,
+} from "./nle-format.js";
 import type { ExportPlanAudioClip, ExportPlanClip, ExportSubtitleCue } from "./types.js";
-
-const AUDIO_LANE_ORDER: readonly AudioTrackKind[] = ["dubbing", "bgm", "sfx"];
 
 function rationalTimeFrames(frames: number, fps: number) {
   return {
@@ -19,54 +22,11 @@ function timeRangeFrames(startFrames: number, durationFrames: number, fps: numbe
   };
 }
 
-function safeNonNegativeSeconds(value: number | undefined | null, fallback = 0): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
-}
-
-interface PlacedAudioClip {
-  clip: ExportPlanAudioClip;
-  startFrame: number;
-  durFrame: number;
-  endFrame: number;
-}
-
-function buildAudioSubTracks(
-  audioClips: readonly ExportPlanAudioClip[],
-  fps: number,
-): Array<{ kind: AudioTrackKind; subIndex: number; clips: PlacedAudioClip[] }> {
-  const result: Array<{ kind: AudioTrackKind; subIndex: number; clips: PlacedAudioClip[] }> = [];
-  for (const kind of AUDIO_LANE_ORDER) {
-    const laneClips: PlacedAudioClip[] = audioClips
-      .filter((clip) => !clip.muted && clip.kind === kind && safeNonNegativeSeconds(clip.effectiveSeconds) > 0)
-      .map((clip) => {
-        const startFrame = Math.max(0, Math.round(safeNonNegativeSeconds(clip.startSeconds) * fps));
-        const durFrame = Math.max(1, Math.round(safeNonNegativeSeconds(clip.effectiveSeconds) * fps));
-        return { clip, startFrame, durFrame, endFrame: startFrame + durFrame };
-      })
-      .sort((a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame || a.clip.id.localeCompare(b.clip.id));
-
-    const subTracks: Array<{ endFrame: number; clips: PlacedAudioClip[] }> = [];
-    for (const item of laneClips) {
-      let target = subTracks.find((lane) => lane.endFrame <= item.startFrame);
-      if (target === undefined) {
-        target = { endFrame: 0, clips: [] };
-        subTracks.push(target);
-      }
-      target.clips.push(item);
-      target.endFrame = item.endFrame;
-    }
-
-    for (const [subIndex, subTrack] of subTracks.entries()) {
-      result.push({ kind, subIndex, clips: subTrack.clips });
-    }
-  }
-  return result;
-}
-
 /**
  * 生成零转场 OpenTimelineIO (.otio) 工程文件（V1 视频轨 + 可选多轨音频 Track.1）：
  * - 严禁插入 Transition；
- * - 每个片段名称保证唯一（#01_<shot>_<usageId>），防止达芬奇将同源闪回复用片段自动合并；
+ * - 统一使用精确 NTSC / 整数帧率与累计绝对时间帧边界，彻底消除长序列音画累计漂移；
+ * - 所有 `target_url` 按 RFC 3986 百分号编码，循环音频按物理源长度拆分为连续平铺片段；
  * - 活跃音频按 dubbing / bgm / sfx 输出音频轨，同轨重叠自动拆分子轨确保 Gap.1 恒为非负。
  */
 export function renderOtioTimeline(params: {
@@ -78,23 +38,16 @@ export function renderOtioTimeline(params: {
   audioClips?: ExportPlanAudioClip[];
 }): string {
   const { name, aspectRatio, clips, subtitles, audioClips = [] } = params;
-  const fps = Number.isFinite(params.fps) && params.fps > 0 ? params.fps : 25;
+  const { exactFps: fps } = normalizeNleFrameRate(params.fps);
 
-  const videoChildren = clips.map((clip) => {
-    const trimStart = safeNonNegativeSeconds(clip.trimStartSeconds, 0);
-    const effSec = safeNonNegativeSeconds(clip.effectiveSeconds, 0);
-    const inFrame = Math.round(trimStart * fps);
-    const durFrame = Math.max(1, Math.round(effSec * fps));
-    const sourceTotal =
-      typeof clip.sourceDurationSeconds === "number" && Number.isFinite(clip.sourceDurationSeconds) && clip.sourceDurationSeconds >= 0
-        ? clip.sourceDurationSeconds
-        : trimStart + effSec;
-    const availableFrames = Math.max(Math.round(sourceTotal * fps), inFrame + durFrame);
+  const placedVideos = computeContiguousVideoFrameRanges(clips, fps);
+  const videoChildren = placedVideos.map((placed) => {
+    const { clip, durFrames, inFrame, outFrame, sourceFrames } = placed;
     const mediaReference = clip.packageMediaRelativePath !== null
       ? {
           OTIO_SCHEMA: "ExternalReference.1",
-          target_url: clip.packageMediaRelativePath,
-          available_range: timeRangeFrames(0, availableFrames, fps),
+          target_url: encodeNleMediaUrl(clip.packageMediaRelativePath),
+          available_range: timeRangeFrames(0, sourceFrames, fps),
           metadata: {
             avw_clip_type: clip.clipType,
             avw_fit_mode: clip.fitMode,
@@ -102,7 +55,7 @@ export function renderOtioTimeline(params: {
         }
       : {
           OTIO_SCHEMA: "MissingReference.1",
-          available_range: timeRangeFrames(0, inFrame + durFrame, fps),
+          available_range: timeRangeFrames(0, outFrame, fps),
           metadata: {
             avw_clip_type: clip.clipType,
             avw_missing_reason: clip.missingReason ?? "缺素材占位",
@@ -112,7 +65,7 @@ export function renderOtioTimeline(params: {
     return {
       OTIO_SCHEMA: "Clip.2",
       name: clip.timelineClipName,
-      source_range: timeRangeFrames(inFrame, durFrame, fps),
+      source_range: timeRangeFrames(inFrame, durFrames, fps),
       media_reference: mediaReference,
       metadata: {
         avw_usage_id: clip.usageId,
@@ -123,12 +76,13 @@ export function renderOtioTimeline(params: {
     };
   });
 
-  const audioSubTracks = buildAudioSubTracks(audioClips, fps);
+  const audioSubTracks = buildPlacedAudioSubTracks(audioClips, fps);
   const audioTracks = audioSubTracks.map((subTrack, trackIdx) => {
     const children: Array<Record<string, unknown>> = [];
     let cursorFrame = 0;
-    for (const item of subTrack.clips) {
-      const { clip, startFrame, durFrame } = item;
+    for (const item of subTrack.items) {
+      const { segment, startFrame, durFrames, inFrame, sourceFrames } = item;
+      const { clip } = segment;
       const gapFrames = startFrame - cursorFrame;
       if (gapFrames > 0) {
         children.push({
@@ -137,34 +91,22 @@ export function renderOtioTimeline(params: {
           source_range: timeRangeFrames(0, gapFrames, fps),
         });
       }
-      let trimStart = safeNonNegativeSeconds(clip.trimStartSeconds, 0);
-      if (
-        clip.loop
-        && typeof clip.sourceDurationSeconds === "number"
-        && Number.isFinite(clip.sourceDurationSeconds)
-        && clip.sourceDurationSeconds > 0
-        && trimStart >= clip.sourceDurationSeconds
-      ) {
-        trimStart = trimStart % clip.sourceDurationSeconds;
-      }
-      const effSec = safeNonNegativeSeconds(clip.effectiveSeconds, 0);
-      const inFrame = Math.round(trimStart * fps);
-      const sourceTotal =
-        typeof clip.sourceDurationSeconds === "number" && Number.isFinite(clip.sourceDurationSeconds) && clip.sourceDurationSeconds > 0
-          ? clip.sourceDurationSeconds
-          : trimStart + effSec;
-      const availableFrames = Math.max(Math.round(sourceTotal * fps), inFrame + durFrame);
-      const targetUrl = clip.packageMediaRelativePath ?? `./音频素材/${clip.fileName}`;
+      const rawTargetUrl = clip.packageMediaRelativePath ?? `./音频素材/${clip.fileName}`;
+      const targetUrl = encodeNleMediaUrl(rawTargetUrl);
       const clipLabel = clip.label.trim().length > 0 ? clip.label.trim() : clip.fileName;
+      const clipName =
+        segment.tileCount > 1
+          ? `${clipLabel}_${clip.id}_tile${segment.tileIndex + 1}`
+          : `${clipLabel}_${clip.id}`;
 
       children.push({
         OTIO_SCHEMA: "Clip.2",
-        name: `${clipLabel}_${clip.id}`,
-        source_range: timeRangeFrames(inFrame, durFrame, fps),
+        name: clipName,
+        source_range: timeRangeFrames(inFrame, durFrames, fps),
         media_reference: {
           OTIO_SCHEMA: "ExternalReference.1",
           target_url: targetUrl,
-          available_range: timeRangeFrames(0, availableFrames, fps),
+          available_range: timeRangeFrames(0, sourceFrames, fps),
           metadata: {
             avw_audio_kind: clip.kind,
             avw_relative_path: clip.relativePath,
@@ -175,12 +117,18 @@ export function renderOtioTimeline(params: {
           kind: clip.kind,
           label: clipLabel,
           volume: Number.isFinite(clip.volume) ? clip.volume : 1,
-          fadeInSeconds: safeNonNegativeSeconds(clip.fadeInSeconds, 0),
-          fadeOutSeconds: safeNonNegativeSeconds(clip.fadeOutSeconds, 0),
+          fadeInSeconds: segment.fadeInSeconds,
+          fadeOutSeconds: segment.fadeOutSeconds,
           loop: Boolean(clip.loop),
+          ...(segment.tileCount > 1
+            ? {
+                avw_loop_tile_index: segment.tileIndex,
+                avw_loop_tile_count: segment.tileCount,
+              }
+            : {}),
         },
       });
-      cursorFrame = startFrame + durFrame;
+      cursorFrame = startFrame + durFrames;
     }
 
     const laneName = subTrack.subIndex === 0
@@ -198,7 +146,7 @@ export function renderOtioTimeline(params: {
     };
   });
 
-  const activeAudioCount = audioSubTracks.reduce((sum, t) => sum + t.clips.length, 0);
+  const activeAudioCount = audioSubTracks.reduce((sum, t) => sum + t.items.length, 0);
   const timeline = {
     OTIO_SCHEMA: "Timeline.1",
     name,

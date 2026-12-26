@@ -16,6 +16,13 @@ import type { ReferenceViewItem } from "./types.js";
 const MAX_RELINK_BYTES = 32 * 1024 * 1024;
 const MAX_SCAN_FILES = 5000;
 
+function buildRelinkedTargetFileName(currRelPath: string, sha256: string, ext: string): string {
+  const rawStem = path
+    .basename(currRelPath, path.extname(currRelPath))
+    .replace(/_(?:[0-9a-f]{8}|[0-9a-f]{6})$/iu, "");
+  return `${rawStem || "reference"}_${sha256.slice(0, 8)}${ext}`;
+}
+
 function isInsidePathLex(root: string, candidate: string): boolean {
   const normRoot = process.platform === "win32" ? path.resolve(root).toLowerCase() : path.resolve(root);
   const normCand = process.platform === "win32" ? path.resolve(candidate).toLowerCase() : path.resolve(candidate);
@@ -128,8 +135,7 @@ export async function relinkSingleReference(
 
     const targetDirRel = curr.origin === "freeform_gen" ? assetLibraryDraftsDirectory : assetLibraryReferencesDirectory;
     const ext = mediaKind === "jpeg" ? ".jpg" : `.${mediaKind}`;
-    const rawStem = path.basename(curr.relativePath, path.extname(curr.relativePath)).replace(/_[0-9a-f]{6}$/iu, "");
-    const targetName = `${rawStem || "reference"}_${sha256.slice(0, 6)}${ext}`;
+    const targetName = buildRelinkedTargetFileName(curr.relativePath, sha256, ext);
     const relativePath = `${targetDirRel}/${targetName}`.replaceAll("\\", "/");
     const targetAbs = path.join(projectRoot, targetDirRel, targetName);
     const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, path.dirname(targetAbs), { allowMissing: true, expect: "dir" });
@@ -139,22 +145,26 @@ export async function relinkSingleReference(
     await mkdir(path.dirname(targetAbs), { recursive: true });
     await atomicWriteFile(targetAbs, rawBytes, { mediaKind, allowedRoot: projectRoot });
 
+    const contentChanged = sha256 !== curr.sha256;
     const updated = {
       ...curr,
       fileName: suppliedName || curr.fileName,
       relativePath,
       mime,
+      mimeType: mime,
       width,
       height,
       bytes: rawBytes.length,
+      sizeBytes: rawBytes.length,
       sha256,
       dHash,
+      crops: contentChanged ? [] : curr.crops,
       // usages 里的 mountedSha256 快照锁原封保留，不破坏历史锁定记录。
       updatedAt: new Date().toISOString(),
     };
     const nextItems = index.items.slice();
     nextItems[idx] = updated;
-    await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: updated.updatedAt });
+    await writeReferencesIndexUnsafe(projectRoot, { version: 1, schemaVersion: 1, items: nextItems, updatedAt: updated.updatedAt });
     return { ok: true as const, item: await toReferenceViewItem(projectRoot, updated) };
   });
 }
@@ -199,6 +209,7 @@ export async function relinkMissingReferencesFromFolder(
       relinkedCount: number;
       relinkedIds: string[];
       stillMissingIds: string[];
+      ambiguousIds?: string[];
     }
   | { ok: false; code: string; message: string }
 > {
@@ -244,17 +255,27 @@ export async function relinkMissingReferencesFromFolder(
     });
 
   const bySha256 = new Map<string, { absPath: string; size: number }>();
-  const byFileName = new Map<string, { absPath: string; size: number }>();
+  const byFileName = new Map<string, { absPath: string; size: number; sha256: string }>();
+  const ambiguousFileNames = new Set<string>();
   for (const absPath of candidates) {
     try {
       const info = await lstat(absPath);
       if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > MAX_RELINK_BYTES) continue;
       const sha = await hashFileSha256(absPath);
       const entry = { absPath, size: info.size };
-      bySha256.set(sha, entry);
+      if (!bySha256.has(sha)) {
+        bySha256.set(sha, entry);
+      }
       const lowerName = path.basename(absPath).toLowerCase();
-      if (!byFileName.has(lowerName)) {
-        byFileName.set(lowerName, entry);
+      if (ambiguousFileNames.has(lowerName)) {
+        continue;
+      }
+      const existing = byFileName.get(lowerName);
+      if (existing === undefined) {
+        byFileName.set(lowerName, { ...entry, sha256: sha });
+      } else if (existing.sha256 !== sha) {
+        byFileName.delete(lowerName);
+        ambiguousFileNames.add(lowerName);
       }
     } catch {
       continue;
@@ -265,6 +286,7 @@ export async function relinkMissingReferencesFromFolder(
     const index = await readReferencesIndex(projectRoot);
     const relinkedIds: string[] = [];
     const stillMissingIds: string[] = [];
+    const ambiguousIds: string[] = [];
     const nextItems = index.items.slice();
 
     for (let i = 0; i < nextItems.length; i += 1) {
@@ -273,9 +295,14 @@ export async function relinkMissingReferencesFromFolder(
       const present = await isSafeProjectFilePresent(projectRoot, item.relativePath);
       if (present.present) continue;
 
-      const match = bySha256.get(item.sha256) ?? byFileName.get(item.fileName.toLowerCase());
+      const lowerFileName = item.fileName.toLowerCase();
+      const shaMatch = bySha256.get(item.sha256);
+      const match = shaMatch ?? (ambiguousFileNames.has(lowerFileName) ? undefined : byFileName.get(lowerFileName));
       if (match === undefined) {
         stillMissingIds.push(item.id);
+        if (shaMatch === undefined && ambiguousFileNames.has(lowerFileName)) {
+          ambiguousIds.push(item.id);
+        }
         continue;
       }
 
@@ -326,8 +353,7 @@ export async function relinkMissingReferencesFromFolder(
 
       const targetDirRel = item.origin === "freeform_gen" ? assetLibraryDraftsDirectory : assetLibraryReferencesDirectory;
       const ext = writeKind === "jpeg" ? ".jpg" : `.${writeKind}`;
-      const stem = path.basename(item.relativePath, path.extname(item.relativePath));
-      const targetName = `${stem}${ext}`;
+      const targetName = buildRelinkedTargetFileName(item.relativePath, sha256, ext);
       const relativePath = `${targetDirRel}/${targetName}`.replaceAll("\\", "/");
       const targetAbs = path.join(projectRoot, targetDirRel, targetName);
       const dirCheck = await verifyNoSymlinkInsideRoot(projectRoot, path.dirname(targetAbs), { allowMissing: true, expect: "dir" });
@@ -338,28 +364,33 @@ export async function relinkMissingReferencesFromFolder(
       await mkdir(path.dirname(targetAbs), { recursive: true });
       await atomicWriteFile(targetAbs, rawBytes, { mediaKind: writeKind, allowedRoot: projectRoot });
 
+      const contentChanged = sha256 !== item.sha256;
       nextItems[i] = {
         ...item,
         relativePath,
         mime,
+        mimeType: mime,
         width,
         height,
         bytes: rawBytes.length,
+        sizeBytes: rawBytes.length,
         sha256,
         dHash,
+        crops: contentChanged ? [] : item.crops,
         updatedAt: new Date().toISOString(),
       };
       relinkedIds.push(item.id);
     }
 
     if (relinkedIds.length > 0) {
-      await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: new Date().toISOString() });
+      await writeReferencesIndexUnsafe(projectRoot, { version: 1, schemaVersion: 1, items: nextItems, updatedAt: new Date().toISOString() });
     }
     return {
       ok: true as const,
       relinkedCount: relinkedIds.length,
       relinkedIds,
       stillMissingIds,
+      ...(ambiguousIds.length > 0 ? { ambiguousIds } : {}),
     };
   });
 }

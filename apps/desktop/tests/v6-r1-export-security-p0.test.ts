@@ -480,29 +480,27 @@ describe("F-P0-08 · 3. ASS 发言人防逗号/换行错列与随包开源字体
     );
 
     const dialogueLines = ass.split("\n").filter((line) => line.startsWith("Dialogue:"));
-    // cue-1 产出 PrimaryLang + SecondaryLang 两条，cue-2 产出 PrimaryLang 一条，绝不被 speaker 里的 \n 劈裂
-    expect(dialogueLines).toHaveLength(3);
+    // cue-1 产出单条同层原子双语 Dialogue（Layer 0），cue-2 产出单条 PrimaryLang Dialogue，绝不被 speaker 里的 \n 劈裂
+    expect(dialogueLines).toHaveLength(2);
 
-    // 校验 cue-1 两条（正文无逗号，整行精确只有 9 个 ASCII 逗号；PrimaryLang MarginV 动态抬高避让副语）
-    for (const [idx, expectedMarginV, expectedText] of [
-      [0, "101", "这是完整台词正文不被截断"],
-      [1, "0", "Full secondary line intact"],
-    ] as const) {
-      const line = dialogueLines[idx]!;
-      expect(line.split(",").length - 1).toBe(9);
-      const parts = line.split(",");
-      expect(parts[4]).toBe("角色A，角色B 第二行");
-      expect(parts[5]).toBe("0");
-      expect(parts[6]).toBe("0");
-      expect(parts[7]).toBe(expectedMarginV);
-      expect(parts[8]).toBe("");
-      expect(parts[9]).toBe(expectedText);
-    }
+    // 校验 cue-1（正文无逗号，整行精确只有 9 个 ASCII 逗号；主副语合并为原子块防止跨 Layer 叠字）
+    const line0 = dialogueLines[0]!;
+    expect(line0.split(",").length - 1).toBe(9);
+    const parts0 = line0.split(",");
+    expect(parts0[0]).toBe("Dialogue: 0");
+    expect(parts0[3]).toBe("PrimaryLang");
+    expect(parts0[4]).toBe("角色A，角色B 第二行");
+    expect(parts0[5]).toBe("0");
+    expect(parts0[6]).toBe("0");
+    expect(parts0[7]).toBe("36");
+    expect(parts0[8]).toBe("");
+    expect(parts0[9]).toBe("这是完整台词正文不被截断\\N{\\rSecondaryLang}Full secondary line intact");
 
-    // 校验 cue-2（无副语时 PrimaryLang 使用 secondaryMarginV=36；正文自身含逗号完整保留）
-    const line2 = dialogueLines[2]!;
-    const firstNineFields = line2.split(",").slice(0, 9);
-    const textField = line2.split(",").slice(9).join(",");
+    // 校验 cue-2（无副语时 PrimaryLang 使用 secondaryMarginV=36；正文自身含逗号完整保留且无额外样式花括号）
+    const line1 = dialogueLines[1]!;
+    const firstNineFields = line1.split(",").slice(0, 9);
+    const textField = line1.split(",").slice(9).join(",");
+    expect(firstNineFields[0]).toBe("Dialogue: 0");
     expect(firstNineFields[4]).toBe("旁白，合声 第三行");
     expect(firstNineFields.slice(5, 9)).toEqual(["0", "0", "36", ""]);
     expect(textField).toBe("带逗号的正文,依然保持完整");

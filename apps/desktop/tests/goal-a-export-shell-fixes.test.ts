@@ -76,8 +76,8 @@ afterAll(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe("Goal A · 1. 双语 ASS 动态 MarginV、空白字幕过滤与反斜杠零宽连接符", () => {
-  it("PrimaryLang 按副语行数动态抬高 MarginV（0/1/2/3 行永不重叠），并正确转义 \\N/\\n/\\h", () => {
+describe("Goal A · 1. 双语 ASS 同层原子块（Layer 0）、空白字幕过滤与反斜杠零宽连接符", () => {
+  it("WrapStyle 设为 0 且所有双语/单语字幕统一落在 Layer 0（Primary\\N{\\rSecondaryLang}Secondary），并正确转义 \\N/\\n/\\h", () => {
     const cues = [
       {
         id: "c0",
@@ -117,13 +117,16 @@ describe("Goal A · 1. 双语 ASS 动态 MarginV、空白字幕过滤与反斜�
       },
     ];
     const ass = renderAss(cues, "16:9");
-    const primaryDialogues = ass.split("\n").filter((l) => l.startsWith("Dialogue: 1,"));
-    expect(primaryDialogues).toHaveLength(4);
-    expect(primaryDialogues[0]!.split(",")[7]).toBe("36");
-    expect(primaryDialogues[0]!.split(",").slice(9).join(",")).toBe("无副语路径 C:\\\u2060new\\\u2060Notes\\\u2060home");
-    expect(primaryDialogues[1]!.split(",")[7]).toBe(String(36 + 1 * Math.round(40 * 1.28) + 14));
-    expect(primaryDialogues[2]!.split(",")[7]).toBe(String(36 + 2 * Math.round(40 * 1.28) + 14));
-    expect(primaryDialogues[3]!.split(",")[7]).toBe(String(36 + 3 * Math.round(40 * 1.28) + 14));
+    expect(ass).toContain("WrapStyle: 0");
+    expect(ass).not.toContain("Dialogue: 1,");
+    const dialogues = ass.split("\n").filter((l) => l.startsWith("Dialogue: 0,"));
+    expect(dialogues).toHaveLength(4);
+    expect(dialogues[0]!.split(",")[7]).toBe("36");
+    expect(dialogues[0]!.split(",").slice(9).join(",")).toBe("无副语路径 C:\\\u2060new\\\u2060Notes\\\u2060home");
+    expect(dialogues[1]!.split(",")[7]).toBe("36");
+    expect(dialogues[1]!.split(",").slice(9).join(",")).toBe("单行副语\\N{\\rSecondaryLang}Short secondary line");
+    expect(dialogues[2]!.split(",").slice(9).join(",")).toBe("双行副语\\N{\\rSecondaryLang}Line one\\NLine two");
+    expect(dialogues[3]!.split(",").slice(9).join(",")).toBe("三行副语\\N{\\rSecondaryLang}First\\NSecond\\NThird");
   });
 
   it("buildExportSubtitleCues 过滤纯空白字幕，避免产出 0 字节冲突", () => {
@@ -614,10 +617,29 @@ describe("Goal A · 4. 导出缺口清单/未勾选剪映、顺序表校验、br
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = (server.address() as AddressInfo).port;
     try {
+      const quoteRes = await fetch(`http://127.0.0.1:${port}/api/publish/cover/generate`, {
+        method: "POST",
+        headers: { authorization: "Bearer cover-tok", "content-type": "application/json" },
+        body: JSON.stringify({ orientation: "16:9" }),
+      });
+      const quoteJson = (await quoteRes.json()) as {
+        ok: boolean;
+        data?: { requiresAuthorization?: boolean; quoteId?: string; estimatedCredits?: number };
+      };
+      expect(quoteJson.ok).toBe(true);
+      expect(quoteJson.data?.requiresAuthorization).toBe(true);
+      expect(quoteJson.data?.quoteId).toBeTruthy();
+
       const res = await fetch(`http://127.0.0.1:${port}/api/publish/cover/generate`, {
         method: "POST",
         headers: { authorization: "Bearer cover-tok", "content-type": "application/json" },
-        body: JSON.stringify({ orientation: "16:9", authorized: true, authorizedBy: "tester" }),
+        body: JSON.stringify({
+          orientation: "16:9",
+          authorized: true,
+          authorizedBy: "tester",
+          quoteId: quoteJson.data?.quoteId,
+          approvedCreditCeiling: quoteJson.data?.estimatedCredits,
+        }),
       });
       const json = (await res.json()) as { ok: boolean; data?: { masterCoverRelPath: string; width: number } };
       expect(json.ok).toBe(true);

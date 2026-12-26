@@ -47,7 +47,8 @@ const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 export const DEVICE_PATH_PREFIX_PATTERN = /^[\\/]{2}[?.][\\/]/u;
 export const MANAGED_CROP_FILENAME_PATTERN = /^[0-9a-f]{64}\.png$/u;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat", "wide", "free", "skip"]);
+const MOV_ATOM_TYPES = new Set(["ftyp", "moov", "mdat"]);
+const WINDOWS_RESERVED_NAME_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu;
 
 /** 仅对系统受管的非破坏局部裁切精确形态 `.cranefilm/cache/crops/<64位小写hex>.png` 放行隐藏首段。 */
 export function isAllowedManagedCropSegments(segments: readonly string[]): boolean {
@@ -93,16 +94,22 @@ export async function verifyNoSymlinkInsideRoot(
   }
   const resolvedRoot = path.resolve(projectRoot);
   const resolvedTarget = path.resolve(targetPath);
-  const rootStat = await stat(resolvedRoot).catch(() => null);
-  if (!rootStat) {
-    return { ok: false, reason: "missing" };
+  let rootStat: Awaited<ReturnType<typeof stat>>;
+  try {
+    rootStat = await stat(resolvedRoot);
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return { ok: false, reason: code === "ENOENT" ? "missing" : "invalid" };
   }
   if (!rootStat.isDirectory()) {
     return { ok: false, reason: "type-mismatch" };
   }
-  const realRoot = await realpath(resolvedRoot).catch(() => null);
-  if (!realRoot) {
-    return { ok: false, reason: "missing" };
+  let realRoot: string;
+  try {
+    realRoot = await realpath(resolvedRoot);
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return { ok: false, reason: code === "ENOENT" ? "missing" : "invalid" };
   }
 
   const relativeInside = (baseDir: string, candidate: string): string | null => {
@@ -129,7 +136,19 @@ export async function verifyNoSymlinkInsideRoot(
   let targetStat: Awaited<ReturnType<typeof lstat>> | null = null;
   for (let i = 0; i < segments.length; i += 1) {
     cursor = path.join(cursor, segments[i]!);
-    const info = await lstat(cursor).catch(() => null);
+    let info: Awaited<ReturnType<typeof lstat>> | null = null;
+    try {
+      info = await lstat(cursor);
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT") {
+        info = null;
+      } else if (code === "ENOTDIR") {
+        return { ok: false, reason: "type-mismatch" };
+      } else {
+        return { ok: false, reason: "invalid" };
+      }
+    }
     if (!info) {
       if (!allowMissing) {
         return { ok: false, reason: "missing" };
@@ -148,9 +167,12 @@ export async function verifyNoSymlinkInsideRoot(
       targetStat = info;
     }
   }
-  const realDeepest = await realpath(deepestExisting).catch(() => null);
-  if (!realDeepest) {
-    return { ok: false, reason: "missing" };
+  let realDeepest: string;
+  try {
+    realDeepest = await realpath(deepestExisting);
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return { ok: false, reason: code === "ENOENT" ? "missing" : "invalid" };
   }
   if (
     normalizePathCompare(realDeepest) !== normalizePathCompare(realRoot)
@@ -167,8 +189,14 @@ export async function verifyNoSymlinkInsideRoot(
   if (expect === "dir" && !targetStat.isDirectory()) {
     return { ok: false, reason: "type-mismatch" };
   }
-  const realTarget = await realpath(cursor).catch(() => null);
-  if (!realTarget || !isStrictlyInsideRoot(realRoot, realTarget)) {
+  let realTarget: string;
+  try {
+    realTarget = await realpath(cursor);
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return { ok: false, reason: code === "ENOENT" ? "missing" : "invalid" };
+  }
+  if (!isStrictlyInsideRoot(realRoot, realTarget)) {
     return { ok: false, reason: "escape" };
   }
   return { ok: true, realRoot, realPath: realTarget, resolvedTarget: cursor };
@@ -212,10 +240,20 @@ export function hasValidMediaMagicForExtension(headerBytes: Buffer, extWithDot: 
       const head = headerBytes.subarray(0, 6).toString("ascii");
       return head === "GIF87a" || head === "GIF89a";
     }
-    case ".mp4":
-      return headerBytes.length >= 12 && headerBytes.subarray(4, 8).toString("ascii") === "ftyp";
-    case ".mov":
-      return headerBytes.length >= 12 && MOV_ATOM_TYPES.has(headerBytes.subarray(4, 8).toString("ascii"));
+    case ".mp4": {
+      if (headerBytes.length < 12) return false;
+      if (headerBytes.subarray(4, 8).toString("ascii") !== "ftyp") return false;
+      const boxSize = headerBytes.readUInt32BE(0);
+      return boxSize === 0 || boxSize === 1 || boxSize >= 12;
+    }
+    case ".mov": {
+      if (headerBytes.length < 12) return false;
+      const atom = headerBytes.subarray(4, 8).toString("ascii");
+      if (!MOV_ATOM_TYPES.has(atom)) return false;
+      const boxSize = headerBytes.readUInt32BE(0);
+      const minSize = atom === "ftyp" ? 12 : 8;
+      return boxSize === 0 || boxSize === 1 || boxSize >= minSize;
+    }
     case ".webm":
       return (
         headerBytes.length >= 4
@@ -236,11 +274,13 @@ export function validateRawRelativeMediaPath(
   if (typeof rawPath !== "string") {
     throw new SafeMediaRefError("media-ref-path-invalid", "参考媒体路径必须为字符串。", 400);
   }
+  if (CONTROL_CHAR_PATTERN.test(rawPath)) {
+    throw new SafeMediaRefError("media-ref-path-invalid", `参考媒体必须为项目内安全相对路径：${rawPath}`, 400);
+  }
   const trimmed = rawPath.trim();
   if (
     trimmed.length === 0
     || trimmed.length > 600
-    || CONTROL_CHAR_PATTERN.test(trimmed)
     || path.isAbsolute(rawPath)
     || trimmed.startsWith("/")
     || trimmed.startsWith("\\")
@@ -266,6 +306,9 @@ export function validateRawRelativeMediaPath(
     }
     if (segment.includes(":") || /[ .]$/u.test(segment)) {
       throw new SafeMediaRefError("media-ref-path-invalid", `参考媒体路径包含非法字符或尾缀：${rawPath}`, 400);
+    }
+    if (WINDOWS_RESERVED_NAME_PATTERN.test(segment)) {
+      throw new SafeMediaRefError("media-ref-path-invalid", `参考媒体路径包含保留设备名，已拒绝访问：${rawPath}`, 400);
     }
   }
 

@@ -17,8 +17,10 @@ export interface ParsedImageDimensions {
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const MAX_DECODE_DIMENSION = 8192;
-const MAX_DECODE_PIXELS = 8192 * 8192;
+export const MAX_DECODE_DIMENSION = 6144;
+export const MAX_DECODE_PIXELS = 25_000_000;
+const MAX_VP8L_HUFF_GROUPS = 1024;
+const MAX_VP8_BOOL_OVERREAD_BYTES = 4;
 
 function clampByte(v: number): number {
   return v <= 0 ? 0 : v >= 255 ? 255 : Math.round(v);
@@ -165,14 +167,20 @@ class JpegBitReader {
         while (this.pos < this.data.length && this.data[this.pos] === 0xff) {
           this.pos += 1;
         }
-        const marker = this.pos < this.data.length ? this.data[this.pos]! : 0;
+        if (this.pos >= this.data.length) {
+          throw new Error("JPEG 图像数据截断（0xFF 标记后提前结束）。");
+        }
+        const marker = this.data[this.pos]!;
         if (marker === 0x00) {
           this.pos += 1;
         } else if (marker >= 0xd0 && marker <= 0xd7) {
           this.pos += 1;
-          b = this.pos < this.data.length ? this.data[this.pos++]! : 0;
+          if (this.pos >= this.data.length) {
+            throw new Error("JPEG 图像数据截断（复位标记后缺少数据）。");
+          }
+          b = this.data[this.pos++]!;
         } else if (marker === 0xd9) {
-          b = 0;
+          throw new Error("JPEG 图像数据截断（提前遇到 EOI 结束标记）。");
         } else {
           this.pos += 1;
         }
@@ -414,9 +422,14 @@ export function decodeJpegPixels(bytes: Buffer): DecodedRgbaImage {
 
   let maxH = 1;
   let maxV = 1;
+  let blocksPerMcu = 0;
   for (const comp of components) {
     maxH = Math.max(maxH, comp.h);
     maxV = Math.max(maxV, comp.v);
+    blocksPerMcu += comp.h * comp.v;
+  }
+  if (blocksPerMcu > 10) {
+    throw new Error(`JPEG 单个 MCU 块数量超出规范上限（${blocksPerMcu} > 10），已拒绝解码。`);
   }
   const mcuW = maxH * 8;
   const mcuH = maxV * 8;
@@ -925,6 +938,9 @@ function decodeVp8lImageData(reader: Vp8lBitReader, width: number, height: numbe
     for (let i = 0; i < huffMetaData.length; i += 1) {
       const metaGroup = (huffMetaData[i]! >>> 8) & 0xffff;
       if (metaGroup + 1 > numHuffGroups) numHuffGroups = metaGroup + 1;
+      if (numHuffGroups > MAX_VP8L_HUFF_GROUPS) {
+        throw new Error(`WebP VP8L 霍夫曼分组数量超出安全上限（> ${MAX_VP8L_HUFF_GROUPS}），已拒绝解码。`);
+      }
     }
   }
 
@@ -947,6 +963,9 @@ function decodeVp8lImageData(reader: Vp8lBitReader, width: number, height: numbe
     const groupId = huffMetaData !== null
       ? ((huffMetaData[Math.floor(y >> huffMetaBits) * huffMetaX + Math.floor(x >> huffMetaBits)]! >>> 8) & 0xffff)
       : 0;
+    if (groupId < 0 || groupId >= groups.length) {
+      throw new Error(`WebP VP8L 霍夫曼分组索引越界（${groupId} >= ${groups.length}）。`);
+    }
     const [tGreen, tRed, tBlue, tAlpha, tDist] = groups[groupId]!;
     const sym = readVp8lSymbol(reader, tGreen);
 
@@ -1104,6 +1123,7 @@ class Vp8BoolDecoder {
   private bottom = 0;
   private bitCount = 0;
   private offset = 0;
+  private overreadBytes = 0;
   constructor(private readonly buf: Buffer, startOffset = 0) {
     this.offset = startOffset;
     if (this.offset + 1 < this.buf.length) {
@@ -1112,6 +1132,9 @@ class Vp8BoolDecoder {
     } else if (this.offset < this.buf.length) {
       this.bottom = (this.buf[this.offset]! << 8) >>> 0;
       this.offset += 1;
+      this.overreadBytes = 1;
+    } else {
+      this.overreadBytes = 2;
     }
   }
 
@@ -1134,6 +1157,11 @@ class Vp8BoolDecoder {
         this.bitCount = 0;
         if (this.offset < this.buf.length) {
           this.bottom |= this.buf[this.offset++]!;
+        } else {
+          this.overreadBytes += 1;
+          if (this.overreadBytes > MAX_VP8_BOOL_OVERREAD_BYTES) {
+            throw new Error("WebP VP8 比特流截断损坏。");
+          }
         }
       }
     }
@@ -2387,10 +2415,15 @@ export function decodeWebpPixels(bytes: Buffer): DecodedRgbaImage {
     const chunkId = bytes.subarray(offset, offset + 4).toString("ascii");
     const chunkSize = bytes.readUInt32LE(offset + 4);
     const dataStart = offset + 8;
-    const dataEnd = Math.min(bytes.length, dataStart + chunkSize);
+    if (chunkSize > bytes.length - dataStart) {
+      throw new Error("WebP 数据块截断损坏（长度超出文件末尾）。");
+    }
+    const dataEnd = dataStart + chunkSize;
     const payload = bytes.subarray(dataStart, dataEnd);
 
-    if (chunkId === "ALPH") {
+    if (chunkId === "ANIM") {
+      throw new Error("当前离线纯节点解码暂不支持动画 WebP（ANIM）。");
+    } else if (chunkId === "ALPH") {
       alphData = payload;
     } else if (chunkId === "VP8L") {
       return decodeVp8lPayload(payload);

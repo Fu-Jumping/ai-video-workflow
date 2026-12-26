@@ -6,12 +6,45 @@ import path from "node:path";
 import { cacheCropsDirPath } from "../persist/avw-paths.js";
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
-import { decodePngToRgba, detectImageContainer, encodeRgbaToPng, inspectImageBuffer } from "./dedupe.js";
+import { cropDecodedPng, decodePngPixels } from "../publish/cover-crop.js";
+import { detectImageContainer, inspectImageBuffer } from "./dedupe.js";
 import { isSafeProjectFilePresent, readReferencesIndex, toReferenceViewItem, writeReferencesIndexUnsafe } from "./library.js";
 import { isBase64WithinMaxBytes } from "./safe-media-ref.js";
 import type { ReferenceCropRect, ReferenceCropRecord, ReferenceViewItem } from "./types.js";
 
 const MAX_CROP_BYTES = 32 * 1024 * 1024;
+const UNSUPPORTED_PNG_ENCODING_RE = /当前仅支持标准非隔行 8 位 PNG/u;
+
+function validateSuppliedCroppedPng(
+  rawBase64: string,
+  expectedWidth: number,
+  expectedHeight: number,
+): { ok: true; buffer: Buffer } | { ok: false; code: string; message: string } {
+  if (!isBase64WithinMaxBytes(rawBase64, MAX_CROP_BYTES)) {
+    return { ok: false, code: "reference-too-large", message: "裁切输出数据超过 32MB 上限。" };
+  }
+  const supplied = Buffer.from(rawBase64, "base64");
+  if (supplied.length <= 0 || supplied.length > MAX_CROP_BYTES) {
+    return { ok: false, code: "reference-too-large", message: "裁切输出数据为空或超过 32MB 上限。" };
+  }
+  if (detectImageContainer(supplied) !== "png") {
+    return { ok: false, code: "invalid-media-format", message: "裁切输出数据必须是合法 PNG。" };
+  }
+  let decodedSupplied: ReturnType<typeof decodePngPixels>;
+  try {
+    decodedSupplied = decodePngPixels(supplied);
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      code: "invalid-media-format",
+      message: `传入裁切 PNG 数据异常或已损坏：${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  if (decodedSupplied.width !== expectedWidth || decodedSupplied.height !== expectedHeight) {
+    return { ok: false, code: "crop-out-of-bounds", message: "传入裁切图宽高与请求裁切矩形不一致。" };
+  }
+  return { ok: true, buffer: supplied };
+}
 
 export type CropReferenceResult =
   | { ok: true; crop: ReferenceCropRecord; item: ReferenceViewItem }
@@ -82,48 +115,37 @@ export async function cropReferenceImage(
 
     let croppedPngBuffer: Buffer;
     if (origInspected.format === "png") {
-      let decoded: ReturnType<typeof decodePngToRgba>;
       try {
-        decoded = decodePngToRgba(originalBytes);
+        const decoded = decodePngPixels(originalBytes);
+        croppedPngBuffer = cropDecodedPng({
+          source: decoded,
+          x,
+          y,
+          width,
+          height,
+        });
       } catch (error: unknown) {
-        return {
-          ok: false as const,
-          code: "invalid-media-format",
-          message: `PNG 原图无法解码：${error instanceof Error ? error.message : String(error)}`,
-        };
+        const msg = error instanceof Error ? error.message : String(error);
+        if (
+          UNSUPPORTED_PNG_ENCODING_RE.test(msg)
+          && typeof input.croppedPngBase64 === "string"
+          && input.croppedPngBase64.length > 0
+        ) {
+          const validated = validateSuppliedCroppedPng(input.croppedPngBase64, width, height);
+          if (!validated.ok) return validated;
+          croppedPngBuffer = validated.buffer;
+        } else {
+          return {
+            ok: false as const,
+            code: "invalid-media-format",
+            message: `PNG 原图无法解码：${msg}`,
+          };
+        }
       }
-      const croppedRgba = Buffer.alloc(width * height * 4);
-      for (let row = 0; row < height; row += 1) {
-        const srcStart = ((y + row) * decoded.width + x) * 4;
-        const srcEnd = srcStart + width * 4;
-        decoded.rgba.copy(croppedRgba, row * width * 4, srcStart, srcEnd);
-      }
-      croppedPngBuffer = encodeRgbaToPng(croppedRgba, width, height);
     } else if (typeof input.croppedPngBase64 === "string" && input.croppedPngBase64.length > 0) {
-      if (!isBase64WithinMaxBytes(input.croppedPngBase64, MAX_CROP_BYTES)) {
-        return { ok: false as const, code: "reference-too-large", message: "裁切输出数据超过 32MB 上限。" };
-      }
-      const supplied = Buffer.from(input.croppedPngBase64, "base64");
-      if (supplied.length <= 0 || supplied.length > MAX_CROP_BYTES) {
-        return { ok: false as const, code: "reference-too-large", message: "裁切输出数据为空或超过 32MB 上限。" };
-      }
-      if (detectImageContainer(supplied) !== "png") {
-        return { ok: false as const, code: "invalid-media-format", message: "裁切输出数据必须是合法 PNG。" };
-      }
-      let checkedSupplied: ReturnType<typeof inspectImageBuffer>;
-      try {
-        checkedSupplied = inspectImageBuffer(supplied);
-      } catch (error: unknown) {
-        return {
-          ok: false as const,
-          code: "invalid-media-format",
-          message: `传入裁切 PNG 数据异常或已损坏：${error instanceof Error ? error.message : String(error)}`,
-        };
-      }
-      if (checkedSupplied.width !== width || checkedSupplied.height !== height) {
-        return { ok: false as const, code: "crop-out-of-bounds", message: "传入裁切图宽高与请求裁切矩形不一致。" };
-      }
-      croppedPngBuffer = supplied;
+      const validated = validateSuppliedCroppedPng(input.croppedPngBase64, width, height);
+      if (!validated.ok) return validated;
+      croppedPngBuffer = validated.buffer;
     } else {
       return {
         ok: false as const,

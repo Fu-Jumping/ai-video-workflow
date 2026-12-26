@@ -6,7 +6,11 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 
 import { buildSafeChildEnv } from "../extensions/dreamina-cli-runner.js";
-import { resolveFfmpegExecutable } from "./ffmpeg-runner.js";
+import {
+  resolveFfmpegExecutable,
+  terminateChildProcessTree,
+  validateFfmpegExecutablePathSyntax,
+} from "./ffmpeg-runner.js";
 
 export type AudioFormat = "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac";
 
@@ -985,13 +989,11 @@ const defaultAudioFfmpegProbeExecutor: AudioFfmpegProbeExecutor = (executablePat
       });
     };
 
+    let killing = false;
     const killChild = (): void => {
-      try {
-        child.kill();
-      } catch {
-        // ignore kill failures
-      }
-      finish(null);
+      if (killing || settled) return;
+      killing = true;
+      void terminateChildProcessTree(child).finally(() => finish(null));
     };
 
     const onAbort = (): void => {
@@ -1080,15 +1082,19 @@ export async function probeAudioFile(
     let exePath: string | null = null;
     if (options.ffmpegExecutor !== undefined) {
       exePath = options.ffmpegPath?.trim() || "ffmpeg";
-    } else if (options.ffmpegPath !== null) {
-      const resolved = resolveFfmpegExecutable({ configuredPath: options.ffmpegPath });
-      if (resolved.found && resolved.path !== null) {
-        exePath = resolved.path;
+    } else {
+      const explicitFfmpeg = options.ffmpegPath?.trim();
+      if (!explicitFfmpeg || validateFfmpegExecutablePathSyntax(explicitFfmpeg).ok) {
+        const resolved = resolveFfmpegExecutable({ configuredPath: options.ffmpegPath });
+        if (resolved.found && resolved.path !== null) {
+          exePath = resolved.path;
+        }
       }
     }
-    if (exePath !== null) {
+    if (exePath !== null && !/[\u0000-\u001f\u007f]/u.test(filePath)) {
+      const resolvedAudioPath = path.resolve(filePath);
       const executor = options.ffmpegExecutor ?? defaultAudioFfmpegProbeExecutor;
-      const run = await executor(exePath, ["-hide_banner", "-nostdin", "-i", filePath], {
+      const run = await executor(exePath, ["-hide_banner", "-nostdin", "-i", resolvedAudioPath], {
         signal: options.signal,
         timeoutMs: options.timeoutMs ?? DEFAULT_FFMPEG_PROBE_TIMEOUT_MS,
       });

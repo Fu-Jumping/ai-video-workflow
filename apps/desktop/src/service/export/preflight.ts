@@ -5,18 +5,21 @@ import {
   type SequenceAudioTrackView,
 } from "../project/sequence-store.js";
 import { probeAudioFile } from "./audio-probe.js";
-import { resolveFfmpegExecutable } from "./ffmpeg-runner.js";
+import { resolveBundledFontsDir, resolveFfmpegExecutable } from "./ffmpeg-runner.js";
 import type {
   ExportPreflightAudioSummary,
   ExportPreflightIssue,
   ExportPreflightReport,
   ExportRouteId,
+  MissingClipStrategy,
 } from "./types.js";
 
 export interface ExportPreflightOptions {
   routes?: ExportRouteId[];
   ffmpegPath?: string | null;
   skipFfmpegBinaryCheck?: boolean;
+  missingStrategy?: MissingClipStrategy;
+  burnSubtitles?: boolean;
 }
 
 const AUDIO_KIND_LABELS: Readonly<Record<AudioTrackKind, string>> = {
@@ -47,6 +50,8 @@ export async function runExportPreflight(
   options: ExportPreflightOptions = {},
 ): Promise<ExportPreflightReport> {
   const routes = options.routes ?? ["cross-platform", "jianying-draft"];
+  const missingStrategy: MissingClipStrategy = options.missingStrategy ?? "still-placeholder";
+  const burnSubtitles = options.burnSubtitles === true;
   const seq = await buildSequenceTableView(projectRoot);
   if (!seq.ok) {
     return {
@@ -96,6 +101,7 @@ export async function runExportPreflight(
   let readyVideoCount = 0;
   let totalDuration = 0;
   let allDurationsKnown = true;
+  const missingUsageIds = new Set<string>();
 
   for (const usage of view.usages) {
     if (!usage.shotExists) {
@@ -164,6 +170,7 @@ export async function runExportPreflight(
 
     if (usage.clipType === "missing_placeholder" || usage.selection.status === "missing") {
       missingCount += 1;
+      missingUsageIds.add(usage.usageId);
       warnings.push({
         id: `missing-video-${usage.usageId}`,
         level: "warning",
@@ -230,6 +237,46 @@ export async function runExportPreflight(
         usageId: usage.usageId,
         shotId: usage.shotId,
         message: usage.recalculation.message,
+      });
+    }
+  }
+
+  if (
+    view.usages.length > 0 &&
+    missingStrategy === "skip-missing" &&
+    routes.includes("ffmpeg-mp4") &&
+    readyVideoCount + placeholderStillCount + intentionalStillCount === 0
+  ) {
+    blockers.push({
+      id: "no-playable-clips",
+      level: "blocker",
+      code: "export-no-playable-clips",
+      message: "所有片段均缺失视频且策略为跳过缺片，没有可导出的片段。",
+      actionHint: "请切换为「静图/黑卡占位」策略，或先为至少一个镜头补齐视频。",
+    });
+  }
+
+  if (burnSubtitles && routes.includes("ffmpeg-mp4")) {
+    const activeSubtitleCount = (view.subtitles ?? []).filter(
+      (sub) =>
+        sub.resolvedAbsStart !== null &&
+        sub.resolvedAbsEnd !== null &&
+        sub.resolvedAbsEnd > sub.resolvedAbsStart &&
+        !(missingStrategy === "skip-missing" && sub.anchorUsageId !== null && missingUsageIds.has(sub.anchorUsageId)),
+    ).length;
+    if (activeSubtitleCount === 0) {
+      warnings.push({
+        id: "burn-subtitles-empty",
+        level: "warning",
+        code: "preflight-burn-subtitles-empty",
+        message: "已勾选烧录双语字幕，但当前时间线暂无有效字幕，直出 MP4 将不包含硬字幕。",
+      });
+    } else if (!options.skipFfmpegBinaryCheck && resolveBundledFontsDir() === null) {
+      warnings.push({
+        id: "burn-subtitles-fonts-missing",
+        level: "warning",
+        code: "preflight-burn-subtitles-fonts-missing",
+        message: "已勾选烧录双语字幕，但未检测到随包中文字体，将回退系统字体渲染。",
       });
     }
   }

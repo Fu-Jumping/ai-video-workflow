@@ -966,6 +966,25 @@ export async function updateReferenceMetadata(
   });
 }
 
+const MANAGED_REFERENCE_MEDIA_PREFIXES = [
+  `${assetLibraryReferencesDirectory.replaceAll("\\", "/").replace(/\/+$/u, "")}/`,
+  `${assetLibraryDraftsDirectory.replaceAll("\\", "/").replace(/\/+$/u, "")}/`,
+] as const;
+
+function isInsideManagedReferenceMediaDir(relPath: string): boolean {
+  const norm = relPath.replaceAll("\\", "/").trim();
+  if (!norm || norm.startsWith("/") || /^[a-zA-Z]:/u.test(norm)) return false;
+  const segments = norm.split("/");
+  if (segments.some((seg) => seg.length === 0 || seg === "." || seg === "..")) {
+    return false;
+  }
+  const compareNorm = process.platform === "win32" ? norm.toLowerCase() : norm;
+  return MANAGED_REFERENCE_MEDIA_PREFIXES.some((prefix) => {
+    const comparePrefix = process.platform === "win32" ? prefix.toLowerCase() : prefix;
+    return compareNorm.startsWith(comparePrefix) && compareNorm.length > comparePrefix.length;
+  });
+}
+
 export async function bindReferenceUsage(
   projectRoot: string,
   referenceId: string,
@@ -977,7 +996,13 @@ export async function bindReferenceUsage(
     if (idx < 0) return null;
     const curr = index.items[idx]!;
     const filtered = curr.usages.filter(
-      (u) => !(u.targetType === binding.targetType && u.targetId === binding.targetId && u.slotIndex === binding.slotIndex),
+      (u) =>
+        !(
+          u.targetType === binding.targetType
+          && u.targetId === binding.targetId
+          && u.slotIndex === binding.slotIndex
+          && (u.purpose ?? "") === (binding.purpose ?? "")
+        ),
     );
     const updated: ReferenceItemRecord = {
       ...curr,
@@ -986,7 +1011,7 @@ export async function bindReferenceUsage(
     };
     const nextItems = index.items.slice();
     nextItems[idx] = updated;
-    await writeReferencesIndexUnsafe(projectRoot, { version: 1, items: nextItems, updatedAt: updated.updatedAt });
+    await writeReferencesIndexUnsafe(projectRoot, { version: 1, schemaVersion: 1, items: nextItems, updatedAt: updated.updatedAt });
     return updated;
   });
 }
@@ -1000,7 +1025,11 @@ export async function cleanOrphanReferences(
     trashItem?: TrashItemFn;
   },
 ): Promise<
-  | { ok: true; trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> }
+  | {
+      ok: true;
+      trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }>;
+      unlinkedOutsideLibrary?: string[];
+    }
   | { ok: false; code: string; message: string }
 > {
   if (options.confirmed !== true) {
@@ -1055,9 +1084,17 @@ export async function cleanOrphanReferences(
       : [...targetsByKey.values()];
 
     const trashed: Array<{ relativePath: string; method: "os-trash" | "avw-trash"; trashPath?: string }> = [];
+    const unlinkedOutsideLibrary: string[] = [];
     try {
       for (const rel of selectedTargets) {
-        if (protectedPathKeys.has(normalizePathKey(rel))) continue;
+        const key = normalizePathKey(rel);
+        if (protectedPathKeys.has(key)) continue;
+        if (!isInsideManagedReferenceMediaDir(rel)) {
+          if (options.includeUnreferencedItems && eligibleItemsByKey.has(key)) {
+            unlinkedOutsideLibrary.push(rel);
+          }
+          continue;
+        }
         const safeAbs = resolveSafeProjectRelativePath(projectRoot, rel);
         if (safeAbs === null) continue;
         const check = await isSafeProjectFilePresent(projectRoot, rel);
@@ -1066,10 +1103,17 @@ export async function cleanOrphanReferences(
         trashed.push({ relativePath: rel, method: moved.method, ...(moved.trashPath === undefined ? {} : { trashPath: moved.trashPath }) });
       }
     } finally {
-      if (options.includeUnreferencedItems && trashed.length > 0) {
+      if (options.includeUnreferencedItems && (trashed.length > 0 || unlinkedOutsideLibrary.length > 0)) {
         const removedIds = new Set<string>();
         for (const t of trashed) {
           const key = normalizePathKey(t.relativePath);
+          if (protectedPathKeys.has(key)) continue;
+          for (const id of eligibleItemsByKey.get(key) ?? []) {
+            removedIds.add(id);
+          }
+        }
+        for (const rel of unlinkedOutsideLibrary) {
+          const key = normalizePathKey(rel);
           if (protectedPathKeys.has(key)) continue;
           for (const id of eligibleItemsByKey.get(key) ?? []) {
             removedIds.add(id);
@@ -1087,7 +1131,11 @@ export async function cleanOrphanReferences(
       }
     }
 
-    return { ok: true as const, trashed };
+    return {
+      ok: true as const,
+      trashed,
+      ...(unlinkedOutsideLibrary.length > 0 ? { unlinkedOutsideLibrary } : {}),
+    };
   });
 }
 

@@ -479,7 +479,7 @@ describe("otio & fcp7xml: 多轨音频轨道、同轨重叠拆子轨防负 Gap�
     expect(firstDub.source_range.start_time.value).toBe(12); // 0.5s * 24fps
     expect(firstDub.source_range.duration.value).toBe(96); // 4s * 24fps
     expect(firstDub.media_reference?.OTIO_SCHEMA).toBe("ExternalReference.1");
-    expect(firstDub.media_reference?.target_url).toBe("./音频素材/dub1.wav");
+    expect(firstDub.media_reference?.target_url).toBe("./%E9%9F%B3%E9%A2%91%E7%B4%A0%E6%9D%90/dub1.wav");
     expect(firstDub.metadata).toMatchObject({
       kind: "dubbing",
       label: "对白一",
@@ -493,13 +493,24 @@ describe("otio & fcp7xml: 多轨音频轨道、同轨重叠拆子轨防负 Gap�
     expect(audioTracks[1]!.children.map((c) => c.OTIO_SCHEMA)).toEqual(["Gap.1", "Clip.2"]);
     expect(audioTracks[1]!.children[0]!.source_range.duration.value).toBe(48);
 
-    // A3_bgm: Leading Gap (0..1s = 24 frames) -> bgm_main
-    expect(audioTracks[2]!.children.map((c) => c.OTIO_SCHEMA)).toEqual(["Gap.1", "Clip.2"]);
+    // A3_bgm: Leading Gap (0..1s = 24 frames) -> bgm_main 按物理时长 6s 平铺为 2 段（6s + 2s），淡入挂首段、淡出挂尾段
+    expect(audioTracks[2]!.children.map((c) => c.OTIO_SCHEMA)).toEqual(["Gap.1", "Clip.2", "Clip.2"]);
+    expect(audioTracks[2]!.children[1]!.source_range.duration.value).toBe(144);
+    expect(audioTracks[2]!.children[1]!.media_reference?.available_range.duration.value).toBe(144);
     expect(audioTracks[2]!.children[1]!.metadata).toMatchObject({
       kind: "bgm",
       loop: true,
       volume: 0.3,
       fadeInSeconds: 1,
+      fadeOutSeconds: 0,
+    });
+    expect(audioTracks[2]!.children[2]!.source_range.duration.value).toBe(48);
+    expect(audioTracks[2]!.children[2]!.media_reference?.available_range.duration.value).toBe(144);
+    expect(audioTracks[2]!.children[2]!.metadata).toMatchObject({
+      kind: "bgm",
+      loop: true,
+      volume: 0.3,
+      fadeInSeconds: 0,
       fadeOutSeconds: 1.5,
     });
   });
@@ -554,9 +565,9 @@ describe("otio & fcp7xml: 多轨音频轨道、同轨重叠拆子轨防负 Gap�
     expect(xml).toContain("<audio>");
     expect(xml).toContain("</audio>");
     expect(xml).not.toContain("<transitionitem>");
-    expect(xml).toContain("<pathurl>./音频素材/bgm.wav</pathurl>");
-    expect(xml).toContain("<pathurl>./音频素材/hit1.wav</pathurl>");
-    expect(xml).toContain("<pathurl>./音频素材/hit2.wav</pathurl>");
+    expect(xml).toContain("<pathurl>./%E9%9F%B3%E9%A2%91%E7%B4%A0%E6%9D%90/bgm.wav</pathurl>");
+    expect(xml).toContain("<pathurl>./%E9%9F%B3%E9%A2%91%E7%B4%A0%E6%9D%90/hit1.wav</pathurl>");
+    expect(xml).toContain("<pathurl>./%E9%9F%B3%E9%A2%91%E7%B4%A0%E6%9D%90/hit2.wav</pathurl>");
     expect(xml).toContain("背景 &amp; 乐_bgm_1");
 
     const audioBlock = xml.slice(xml.indexOf("      <audio>"), xml.lastIndexOf("      </audio>"));
@@ -816,13 +827,13 @@ describe("runExport: 路线 1 音频素材/ 暂存与清单文档、路线 2 混
     expect(stagedFiles).toHaveLength(3);
     expect(stagedFiles.some((f) => f.includes("_2.wav"))).toBe(true);
 
-    // OTIO 与 FCP7 XML 均包含音频轨与 ./音频素材/ 引用
+    // OTIO 与 FCP7 XML 均包含音频轨与 RFC 3986 编码后的 ./音频素材/ 引用
     const otioTxt = readFileSync(res.data.otioPath!, "utf8");
     const fcpTxt = readFileSync(res.data.fcp7XmlPath!, "utf8");
     expect(otioTxt).toContain('"kind": "Audio"');
-    expect(otioTxt).toContain("./音频素材/");
+    expect(otioTxt).toContain("./%E9%9F%B3%E9%A2%91%E7%B4%A0%E6%9D%90/");
     expect(fcpTxt).toContain("<audio>");
-    expect(fcpTxt).toContain("./音频素材/");
+    expect(fcpTxt).toContain("./%E9%9F%B3%E9%A2%91%E7%B4%A0%E6%9D%90/");
 
     // 00_素材包清单.md 与 01_粗剪顺序说明.md 记录音频轨与缺失告警
     const manifestTxt = readFileSync(res.data.manifestPath, "utf8");

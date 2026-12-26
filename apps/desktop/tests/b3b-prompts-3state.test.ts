@@ -11,6 +11,7 @@ import { parseYaml, stringifyYaml } from "cranefilm/lib/yaml";
 
 import { createRequestHandler, type AccessConfig } from "../src/service/main.js";
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
+import { encodeRgbaToPng } from "../src/service/references/dedupe.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";
 
 const STEP4_SHEET_REL = "04_关键帧生成/00_图片发片提示词总单.md";
@@ -57,9 +58,10 @@ function findPerShotMarkdownFiles(dir: string): string[] {
   return out;
 }
 
-const TINY_PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64",
+const TINY_PNG = encodeRgbaToPng(
+  Buffer.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255]),
+  2,
+  2,
 );
 
 let fixture: HealthCheckFixture | null = null;

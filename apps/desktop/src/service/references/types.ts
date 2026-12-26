@@ -38,6 +38,7 @@ export interface ReferenceUsageBinding {
   targetType: "setting" | "shot" | "keyframe" | "video" | "freeform";
   targetId: string;
   kind?: string;
+  purpose?: string;
   slotIndex?: number;
   /** 版本快照隔离：已定稿/已生成锁定的挂载 sha256，原图或裁切后续修改不影响已锁定镜头/设定。 */
   mountedSha256: string;

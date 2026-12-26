@@ -1,5 +1,5 @@
 // Step 7 封面真实像素安全裁切与专生主封面服务（纯 Node PNG/JPEG/WebP 解码与像素裁切；零外网；绝不把安全框辅助线烧入导出图）。
-import { mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
 
@@ -8,7 +8,13 @@ import { STEP_DIR_BY_NUMBER } from "cranefilm/lib/constants";
 import { atomicWriteFile } from "../project/atomic-write.js";
 import { withProjectWriteLock } from "../project/project-write-lock.js";
 import { isBase64WithinMaxBytes, verifyNoSymlinkInsideRoot } from "../references/safe-media-ref.js";
-import { decodeJpegPixels, decodeWebpPixels, parseMultiFormatDimensions } from "./image-codecs.js";
+import {
+  decodeJpegPixels,
+  decodeWebpPixels,
+  MAX_DECODE_DIMENSION,
+  MAX_DECODE_PIXELS,
+  parseMultiFormatDimensions,
+} from "./image-codecs.js";
 import { COVER_ASSETS_DIR_NAME, PUBLISH_DIR_NAME } from "./store.js";
 import { getSafeZoneGuides, type CoverRatio, type SafeZoneGuide } from "./types.js";
 
@@ -53,6 +59,9 @@ export function ratioNumericValue(ratio: CoverRatio): number {
   }
 }
 
+export const MAX_COVER_SOURCE_BYTES = 32 * 1024 * 1024;
+const HEADER_PROBE_INITIAL_BYTES = 65_536;
+const HEADER_PROBE_JPEG_RETRY_BYTES = 262_144;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** 从本地 PNG / JPEG / WebP 头精确解析像素宽高。 */
@@ -119,6 +128,9 @@ export function decodePngPixels(bytes: Buffer): DecodedPng {
     offset = dataEnd + 4;
 
     if (type === "IHDR") {
+      if (ihdrSeen) {
+        throw new CoverCropError("cover-crop-invalid-image", "PNG 包含重复的 IHDR 块，图片可能已损坏。");
+      }
       if (length !== 13) {
         throw new CoverCropError("cover-crop-invalid-image", "PNG IHDR 块长度异常。");
       }
@@ -129,7 +141,13 @@ export function decodePngPixels(bytes: Buffer): DecodedPng {
       const compression = data[10]!;
       const filter = data[11]!;
       const interlace = data[12]!;
-      if (width <= 0 || height <= 0 || width > 8192 || height > 8192) {
+      if (
+        width <= 0
+        || height <= 0
+        || width > MAX_DECODE_DIMENSION
+        || height > MAX_DECODE_DIMENSION
+        || width * height > MAX_DECODE_PIXELS
+      ) {
         throw new CoverCropError("cover-crop-invalid-image", "PNG 尺寸超出可处理范围。");
       }
       if (bitDepth !== 8 || compression !== 0 || filter !== 0 || interlace !== 0) {
@@ -154,6 +172,9 @@ export function decodePngPixels(bytes: Buffer): DecodedPng {
   if (!ihdrSeen || !iendSeen || idatChunks.length === 0) {
     throw new CoverCropError("cover-crop-invalid-image", "PNG 结构不完整（缺少 IHDR/IDAT/IEND）。");
   }
+  if (colorType === 3 && plte === null) {
+    throw new CoverCropError("cover-crop-invalid-image", "索引色 PNG 缺少 PLTE 调色板。");
+  }
 
   const srcBpp = colorType === 0 || colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 2 ? 3 : 4;
   const stride = width * srcBpp;
@@ -168,16 +189,20 @@ export function decodePngPixels(bytes: Buffer): DecodedPng {
     throw new CoverCropError("cover-crop-invalid-image", "PNG 解压后像素长度不足，图片可能已截断。");
   }
 
-  const unfiltered = Buffer.alloc(height * stride);
+  // 使用双行滚动缓冲逐行反滤波并直接写入输出像素，避免同时持有整帧 unfiltered 与 pixels 两份大缓冲。
+  const outChannels: 3 | 4 = colorType === 4 || colorType === 6 || (colorType === 3 && trns !== null) ? 4 : 3;
+  const pixels = Buffer.alloc(width * height * outChannels);
+  let prevRow = Buffer.alloc(stride);
+  let currRow = Buffer.alloc(stride);
+
   for (let y = 0; y < height; y += 1) {
     const rowIn = y * (1 + stride);
     const filterType = inflated[rowIn]!;
-    const rowOut = y * stride;
     for (let x = 0; x < stride; x += 1) {
       const rawByte = inflated[rowIn + 1 + x]!;
-      const left = x >= srcBpp ? unfiltered[rowOut + x - srcBpp]! : 0;
-      const up = y > 0 ? unfiltered[rowOut - stride + x]! : 0;
-      const upLeft = y > 0 && x >= srcBpp ? unfiltered[rowOut - stride + x - srcBpp]! : 0;
+      const left = x >= srcBpp ? currRow[x - srcBpp]! : 0;
+      const up = y > 0 ? prevRow[x]! : 0;
+      const upLeft = y > 0 && x >= srcBpp ? prevRow[x - srcBpp]! : 0;
       let val: number;
       switch (filterType) {
         case 0:
@@ -198,52 +223,50 @@ export function decodePngPixels(bytes: Buffer): DecodedPng {
         default:
           throw new CoverCropError("cover-crop-invalid-image", `无效 PNG 扫描行滤波器（${filterType}）。`);
       }
-      unfiltered[rowOut + x] = val;
+      currRow[x] = val;
     }
-  }
 
-  const outChannels: 3 | 4 = colorType === 4 || colorType === 6 || (colorType === 3 && trns !== null) ? 4 : 3;
-  const pixels = Buffer.alloc(width * height * outChannels);
-
-  for (let i = 0; i < width * height; i += 1) {
-    const s = i * srcBpp;
-    const d = i * outChannels;
-    if (colorType === 2) {
-      pixels[d] = unfiltered[s]!;
-      pixels[d + 1] = unfiltered[s + 1]!;
-      pixels[d + 2] = unfiltered[s + 2]!;
-    } else if (colorType === 6) {
-      pixels[d] = unfiltered[s]!;
-      pixels[d + 1] = unfiltered[s + 1]!;
-      pixels[d + 2] = unfiltered[s + 2]!;
-      pixels[d + 3] = unfiltered[s + 3]!;
-    } else if (colorType === 0) {
-      const v = unfiltered[s]!;
-      pixels[d] = v;
-      pixels[d + 1] = v;
-      pixels[d + 2] = v;
-    } else if (colorType === 4) {
-      const v = unfiltered[s]!;
-      pixels[d] = v;
-      pixels[d + 1] = v;
-      pixels[d + 2] = v;
-      pixels[d + 3] = unfiltered[s + 1]!;
-    } else {
-      // colorType === 3: 调色板索引
-      if (plte === null) {
-        throw new CoverCropError("cover-crop-invalid-image", "索引色 PNG 缺少 PLTE 调色板。");
-      }
-      const idx = unfiltered[s]!;
-      if (idx * 3 + 2 >= plte.length) {
-        throw new CoverCropError("cover-crop-invalid-image", "PNG 调色板索引越界。");
-      }
-      pixels[d] = plte[idx * 3]!;
-      pixels[d + 1] = plte[idx * 3 + 1]!;
-      pixels[d + 2] = plte[idx * 3 + 2]!;
-      if (outChannels === 4) {
-        pixels[d + 3] = trns !== null && idx < trns.length ? trns[idx]! : 255;
+    const rowPixelBase = y * width * outChannels;
+    for (let px = 0; px < width; px += 1) {
+      const s = px * srcBpp;
+      const d = rowPixelBase + px * outChannels;
+      if (colorType === 2) {
+        pixels[d] = currRow[s]!;
+        pixels[d + 1] = currRow[s + 1]!;
+        pixels[d + 2] = currRow[s + 2]!;
+      } else if (colorType === 6) {
+        pixels[d] = currRow[s]!;
+        pixels[d + 1] = currRow[s + 1]!;
+        pixels[d + 2] = currRow[s + 2]!;
+        pixels[d + 3] = currRow[s + 3]!;
+      } else if (colorType === 0) {
+        const v = currRow[s]!;
+        pixels[d] = v;
+        pixels[d + 1] = v;
+        pixels[d + 2] = v;
+      } else if (colorType === 4) {
+        const v = currRow[s]!;
+        pixels[d] = v;
+        pixels[d + 1] = v;
+        pixels[d + 2] = v;
+        pixels[d + 3] = currRow[s + 1]!;
+      } else {
+        const idx = currRow[s]!;
+        if (idx * 3 + 2 >= plte!.length) {
+          throw new CoverCropError("cover-crop-invalid-image", "PNG 调色板索引越界。");
+        }
+        pixels[d] = plte![idx * 3]!;
+        pixels[d + 1] = plte![idx * 3 + 1]!;
+        pixels[d + 2] = plte![idx * 3 + 2]!;
+        if (outChannels === 4) {
+          pixels[d + 3] = trns !== null && idx < trns.length ? trns[idx]! : 255;
+        }
       }
     }
+
+    const swap = prevRow;
+    prevRow = currRow;
+    currRow = swap;
   }
 
   return { width, height, channels: outChannels, pixels };
@@ -264,8 +287,11 @@ export function cropDecodedPng(params: {
   const sy0 = Math.max(0, Math.min(source.height - 1, Math.floor(y)));
   const sw = Math.max(1, Math.min(source.width - sx0, Math.round(width)));
   const sh = Math.max(1, Math.min(source.height - sy0, Math.round(height)));
-  const outW = Math.max(1, Math.min(8192, Math.round(params.outputWidth ?? sw)));
-  const outH = Math.max(1, Math.min(8192, Math.round(params.outputHeight ?? sh)));
+  const outW = Math.max(1, Math.min(MAX_DECODE_DIMENSION, Math.round(params.outputWidth ?? sw)));
+  const outH = Math.max(1, Math.min(MAX_DECODE_DIMENSION, Math.round(params.outputHeight ?? sh)));
+  if (outW * outH > MAX_DECODE_PIXELS) {
+    throw new CoverCropError("cover-crop-invalid-image", "裁切输出尺寸超出安全像素上限。");
+  }
   const ch = source.channels;
   const rowSize = 1 + outW * ch;
   const raw = Buffer.alloc(rowSize * outH);
@@ -455,11 +481,22 @@ export async function exportCroppedCover(params: {
     throw new CoverCropError("cover-source-missing", "找不到所选主封面文件，请重新生成或选择主封面。");
   }
 
+  const sourceStat = await stat(realSource).catch(() => null);
+  if (!sourceStat || !sourceStat.isFile()) {
+    throw new CoverCropError("cover-source-missing", "无法读取主封面文件，请确认文件存在且可读。");
+  }
+  if (sourceStat.size <= 0 || sourceStat.size > MAX_COVER_SOURCE_BYTES) {
+    throw new CoverCropError("cover-crop-invalid-image", "主封面文件为空或超过 32MB 大小上限。");
+  }
+
   let bytes: Buffer;
   try {
     bytes = await readFile(realSource);
   } catch {
     throw new CoverCropError("cover-source-missing", "无法读取主封面文件，请确认文件存在且可读。");
+  }
+  if (bytes.length <= 0 || bytes.length > MAX_COVER_SOURCE_BYTES) {
+    throw new CoverCropError("cover-crop-invalid-image", "主封面文件为空或超过 32MB 大小上限。");
   }
 
   const dims = parseImageDimensions(bytes);
@@ -609,6 +646,32 @@ export async function generateDedicatedMasterCover(params: {
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 
+async function readHeaderSliceDimensions(filePath: string): Promise<ImageDimensions | null> {
+  const readPrefix = async (maxBytes: number): Promise<Buffer | null> => {
+    const fh = await open(filePath, "r").catch(() => null);
+    if (!fh) return null;
+    try {
+      const buf = Buffer.allocUnsafe(maxBytes);
+      const { bytesRead } = await fh.read(buf, 0, maxBytes, 0);
+      return buf.subarray(0, bytesRead);
+    } catch {
+      return null;
+    } finally {
+      await fh.close().catch(() => undefined);
+    }
+  };
+  const initial = await readPrefix(HEADER_PROBE_INITIAL_BYTES);
+  if (!initial || initial.length === 0) return null;
+  let dims = parseImageDimensions(initial);
+  if (dims.format === "jpeg" && (dims.width <= 0 || dims.height <= 0) && initial.length === HEADER_PROBE_INITIAL_BYTES) {
+    const extended = await readPrefix(HEADER_PROBE_JPEG_RETRY_BYTES);
+    if (extended && extended.length > 0) {
+      dims = parseImageDimensions(extended);
+    }
+  }
+  return dims;
+}
+
 async function collectCandidateImagesInDir(
   projectRoot: string,
   dirAbs: string,
@@ -623,6 +686,7 @@ async function collectCandidateImagesInDir(
   for (const entry of entries) {
     if (out.length >= limit) return;
     if (entry.name.startsWith(".") || entry.name === "backups" || entry.name === "已迁移") continue;
+    if (entry.isSymbolicLink()) continue;
     const full = path.join(dirAbs, entry.name);
     if (entry.isDirectory()) {
       await collectCandidateImagesInDir(projectRoot, full, group, seen, out, limit);
@@ -635,10 +699,8 @@ async function collectCandidateImagesInDir(
     if (group === "封面素材" && /^cover-(?:16x9|3x4|4x3|6x7)\.png$/iu.test(entry.name)) continue;
     const relPath = path.relative(projectRoot, full).replace(/\\/gu, "/");
     if (seen.has(relPath)) continue;
-    const bytes = await readFile(full).catch(() => null);
-    if (!bytes) continue;
-    const dims = parseImageDimensions(bytes);
-    if (dims.format === "unknown" || dims.width <= 0 || dims.height <= 0) continue;
+    const dims = await readHeaderSliceDimensions(full);
+    if (!dims || dims.format === "unknown" || dims.width <= 0 || dims.height <= 0) continue;
     seen.add(relPath);
     out.push({
       relPath,

@@ -13,9 +13,30 @@ function stringWidthUnits(text: string): number {
   return total;
 }
 
+function splitOversizedToken(token: string, maxUnits: number): string[] {
+  if (stringWidthUnits(token) <= maxUnits) return [token];
+  const chunks: string[] = [];
+  let chunk = "";
+  let chunkWidth = 0;
+  for (const ch of token) {
+    const chWidth = charWidthUnits(ch);
+    if (chunk.length > 0 && chunkWidth + chWidth > maxUnits) {
+      chunks.push(chunk);
+      chunk = ch;
+      chunkWidth = chWidth;
+    } else {
+      chunk += ch;
+      chunkWidth += chWidth;
+    }
+  }
+  if (chunk.length > 0) chunks.push(chunk);
+  return chunks;
+}
+
 /**
  * 防英文断词安全折行：
- * 绝不在连续 ASCII 单词内部劈断（如 cinematic、doesn't），按词边界换行。
+ * 正常单词绝不在连续 ASCII 单词内部劈断（如 cinematic、doesn't），按词边界换行；
+ * 仅当单个连续超长词元（如长 URL/标识符）本身超过行宽上限时，才按显示单元切分，防止屏幕裁切。
  */
 export function wrapSubtitleLine(line: string, maxUnits = 34): string[] {
   const trimmed = line.trim();
@@ -38,6 +59,21 @@ export function wrapSubtitleLine(line: string, maxUnits = 34): string[] {
       }
       continue;
     }
+    if (tokenWidth > maxUnits) {
+      if (current.length > 0) {
+        lines.push(current.trimEnd());
+        current = "";
+        currentWidth = 0;
+      }
+      const parts = splitOversizedToken(token, maxUnits);
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        lines.push(parts[i]!);
+      }
+      const tail = parts[parts.length - 1] ?? "";
+      current = tail;
+      currentWidth = stringWidthUnits(tail);
+      continue;
+    }
     if (current.length > 0 && currentWidth + tokenWidth > maxUnits) {
       lines.push(current.trimEnd());
       current = token;
@@ -53,7 +89,11 @@ export function wrapSubtitleLine(line: string, maxUnits = 34): string[] {
 
 export function wrapMultilineSubtitle(text: string, maxUnits: number): string[] {
   const result: string[] = [];
-  for (const rawLine of text.replace(/\r\n?/gu, "\n").replace(/\0/gu, "").split("\n")) {
+  const sanitized = text
+    .replace(/\r\n?/gu, "\n")
+    .replace(/\t/gu, " ")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "");
+  for (const rawLine of sanitized.split("\n")) {
     result.push(...wrapSubtitleLine(rawLine, maxUnits));
   }
   return result;
@@ -95,11 +135,25 @@ export function buildExportSubtitleCues(
       endSeconds,
     });
   }
-  return cues.sort((a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds);
+  const sorted = cues.sort((a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds);
+  const SEAM_SNAP_TOLERANCE_SECONDS = 0.02;
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1]!;
+    const curr = sorted[i]!;
+    const overlap = prev.endSeconds - curr.startSeconds;
+    if (overlap > 1e-9 && overlap <= SEAM_SNAP_TOLERANCE_SECONDS + 1e-9) {
+      if (curr.startSeconds - prev.startSeconds + 1e-6 >= MIN_CLIP_DURATION_SECONDS) {
+        prev.endSeconds = curr.startSeconds;
+      } else if (curr.endSeconds - prev.endSeconds + 1e-6 >= MIN_CLIP_DURATION_SECONDS) {
+        curr.startSeconds = prev.endSeconds;
+      }
+    }
+  }
+  return sorted;
 }
 
 function formatSrtTimestamp(seconds: number): string {
-  const safe = Math.max(0, seconds);
+  const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   const totalMillis = Math.round(safe * 1000);
   const ms = totalMillis % 1000;
   const totalSecs = Math.floor(totalMillis / 1000);
@@ -111,7 +165,7 @@ function formatSrtTimestamp(seconds: number): string {
 }
 
 function formatAssTimestamp(seconds: number): string {
-  const safe = Math.max(0, seconds);
+  const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   const totalCentis = Math.round(safe * 100);
   const cs = totalCentis % 100;
   const totalSecs = Math.floor(totalCentis / 100);
@@ -246,7 +300,7 @@ export function renderAss(cues: ExportSubtitleCue[], aspectRatio = "16:9"): stri
   const lines: string[] = [
     "[Script Info]",
     "ScriptType: v4.00+",
-    "WrapStyle: 2",
+    "WrapStyle: 0",
     "ScaledBorderAndShadow: yes",
     `PlayResX: ${playResX}`,
     `PlayResY: ${playResY}`,
@@ -270,14 +324,17 @@ export function renderAss(cues: ExportSubtitleCue[], aspectRatio = "16:9"): stri
     const secondaryWrappedLines = cue.secondaryText.trim().length > 0
       ? wrapMultilineSubtitle(cue.secondaryText, secondaryMaxWidth).map(escapeAssText)
       : [];
-    const dynamicPrimaryMarginV = secondaryWrappedLines.length > 0
-      ? secondaryMarginV + secondaryWrappedLines.length * Math.round(secondaryFontSize * 1.28) + 14
-      : secondaryMarginV;
-    if (primaryWrapped.length > 0) {
-      lines.push(`Dialogue: 1,${start},${end},PrimaryLang,${speaker},0,0,${dynamicPrimaryMarginV},,${primaryWrapped}`);
-    }
-    if (secondaryWrappedLines.length > 0) {
-      const secondaryWrapped = secondaryWrappedLines.join("\\N");
+    const secondaryWrapped = secondaryWrappedLines.join("\\N");
+
+    // 统一在 Layer 0 输出原子双语块（Primary\N{\rSecondaryLang}Secondary），
+    // 让 libass 对重叠双语字幕整块避让，彻底消除跨 Layer 主副语叠字碰撞。
+    if (primaryWrapped.length > 0 && secondaryWrapped.length > 0) {
+      lines.push(
+        `Dialogue: 0,${start},${end},PrimaryLang,${speaker},0,0,${secondaryMarginV},,${primaryWrapped}\\N{\\rSecondaryLang}${secondaryWrapped}`,
+      );
+    } else if (primaryWrapped.length > 0) {
+      lines.push(`Dialogue: 0,${start},${end},PrimaryLang,${speaker},0,0,${secondaryMarginV},,${primaryWrapped}`);
+    } else if (secondaryWrapped.length > 0) {
       lines.push(`Dialogue: 0,${start},${end},SecondaryLang,${speaker},0,0,0,,${secondaryWrapped}`);
     }
   }

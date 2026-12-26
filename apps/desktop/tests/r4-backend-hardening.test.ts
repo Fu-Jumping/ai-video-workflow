@@ -138,13 +138,29 @@ async function seedExtraShot(projectRoot: string, shotFolder: string, displayNam
     "utf8",
   );
 }
-function makeTinyJpeg(): Buffer {
-  // Minimal valid JPEG header carrying SOF0 (4×4) for container & dimension inspection.
-  return Buffer.from([
-    0xff, 0xd8,
-    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x04, 0x00, 0x04, 0x01, 0x01, 0x11, 0x00,
-    0xff, 0xd9,
+function make16BitPng(): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(2, 0);
+  ihdr.writeUInt32BE(2, 4);
+  ihdr[8] = 16; // 16-bit RGB PNG (valid container, unsupported by pure-Node 8-bit decoder)
+  ihdr[9] = 2;
+  const idat = deflateSync(Buffer.alloc(2 * (1 + 2 * 6)));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", idat),
+    pngChunk("IEND", Buffer.alloc(0)),
   ]);
+}
+
+function makeTinyJpeg(): Buffer {
+  // Minimal valid baseline 8x8 grayscale JPEG (DQT + DHT + SOF0 + SOS + EOI).
+  const dqt = Buffer.concat([Buffer.from([0xff, 0xdb, 0x00, 0x43, 0x00]), Buffer.alloc(64, 1)]);
+  const dhtDc = Buffer.concat([Buffer.from([0xff, 0xc4, 0x00, 0x14, 0x00, 0x01]), Buffer.alloc(15, 0), Buffer.from([0x00])]);
+  const dhtAc = Buffer.concat([Buffer.from([0xff, 0xc4, 0x00, 0x14, 0x10, 0x01]), Buffer.alloc(15, 0), Buffer.from([0x00])]);
+  const sof = Buffer.from([0xff, 0xc0, 0x00, 0x0b, 8, 0x00, 0x08, 0x00, 0x08, 1, 1, 0x11, 0]);
+  const sos = Buffer.from([0xff, 0xda, 0x00, 0x08, 1, 1, 0x00, 0x00, 0x3f, 0x00]);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), dqt, dhtDc, dhtAc, sof, sos, Buffer.from([0x00, 0xff, 0xd9])]);
 }
 
 afterEach(async () => {
@@ -584,7 +600,7 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
     expect(savedRecord?.notes).toBe("保留备注");
     expect(mediaRecordPath(identity)).toBeTruthy();
 
-    // cropReferenceImage on palette PNG -> invalid-media-format (no throw)
+    // cropReferenceImage on palette PNG (colorType=3) now succeeds cleanly (U-076)
     const imported = await importReferenceAsset(root, {
       bytesBase64: buildValidMockPngBuffer(4, 4, [10, 20, 30, 255]).toString("base64"),
       fileName: "base.png",
@@ -592,6 +608,14 @@ describe("Round 4 后端安全、结构、设定与编解码加固", () => {
     expect(imported.ok).toBe(true);
     if (!imported.ok) return;
     await writeFile(path.join(root, imported.item.relativePath), makePalettePng());
+    const paletteCrop = await cropReferenceImage(root, {
+      referenceId: imported.item.id,
+      rect: { x: 0, y: 0, width: 1, height: 1 },
+    });
+    expect(paletteCrop.ok).toBe(true);
+
+    // cropReferenceImage on 16-bit PNG without croppedPngBase64 -> invalid-media-format (no throw)
+    await writeFile(path.join(root, imported.item.relativePath), make16BitPng());
     const badPngCrop = await cropReferenceImage(root, {
       referenceId: imported.item.id,
       rect: { x: 0, y: 0, width: 1, height: 1 },

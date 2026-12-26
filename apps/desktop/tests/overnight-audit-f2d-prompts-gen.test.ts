@@ -74,18 +74,23 @@ import {
 import { createProjectSession, type ProjectSession } from "../src/service/project/session.js";
 import { createStep2SettingEntity } from "../src/service/project/setting-entities-service.js";
 import { assignReferenceToTarget } from "../src/service/references/assign.js";
+import { encodeRgbaToPng } from "../src/service/references/dedupe.js";
 import { importReferenceAsset } from "../src/service/references/library.js";
 import { createMockGenerationPlatform } from "../src/service/tasks/mock-platform.js";
 import { createHealthCheckFixture, type HealthCheckFixture } from "./helpers/project-fixture.js";
 
-const VALID_PNG_BYTES = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64",
-);
 const TOKEN = "f2d-audit-token";
 
 function makePng(tag: string): Buffer {
-  return Buffer.concat([VALID_PNG_BYTES, Buffer.from(tag, "utf8")]);
+  const digest = createHash("sha256").update(tag, "utf8").digest();
+  const rgba = Buffer.alloc(16);
+  for (let i = 0; i < 4; i += 1) {
+    rgba[i * 4] = digest[i * 3]!;
+    rgba[i * 4 + 1] = digest[i * 3 + 1]!;
+    rgba[i * 4 + 2] = digest[i * 3 + 2]!;
+    rgba[i * 4 + 3] = 255;
+  }
+  return encodeRgbaToPng(rgba, 2, 2);
 }
 
 function sha256Hex(buf: Buffer | string): string {
